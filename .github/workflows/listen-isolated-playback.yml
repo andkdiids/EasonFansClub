@@ -96,6 +96,22 @@ jobs:
           GUESS_SONG_QA_MIDSTREAM_STALL: '1'
           GUESS_SONG_QA_LATE_WAIT_ACK: '1'
         run: node --import tsx --test tests/guess-song-prepared-real-route-browser.test.ts
+      - name: Verify lost wait acknowledgement still reads the proved clock
+        env:
+          GUESS_SONG_ROUTE_BROWSER_QA: '1'
+          GUESS_SONG_QA_CHANNEL: chrome
+          GUESS_SONG_QA_MIDSTREAM_STALL: '1'
+          GUESS_SONG_QA_LATE_WAIT_ACK: '1'
+          GUESS_SONG_QA_WAIT_ACK_TIMEOUT: '1'
+        run: node --import tsx --test tests/guess-song-prepared-real-route-browser.test.ts
+      - name: Verify stale account generation cannot sync the old clock
+        env:
+          GUESS_SONG_ROUTE_BROWSER_QA: '1'
+          GUESS_SONG_QA_CHANNEL: chrome
+          GUESS_SONG_QA_MIDSTREAM_STALL: '1'
+          GUESS_SONG_QA_LATE_WAIT_ACK: '1'
+          GUESS_SONG_QA_STALE_WAIT_ACK: '1'
+        run: node --import tsx --test tests/guess-song-prepared-real-route-browser.test.ts
       - name: Verify manual pause cannot grant compensation
         env:
           GUESS_SONG_ROUTE_BROWSER_QA: '1'

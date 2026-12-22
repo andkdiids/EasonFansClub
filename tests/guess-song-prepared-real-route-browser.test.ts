@@ -33,6 +33,8 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
   const { getFfmpegPath } = await import('../lib/guess-song-audio')
   const stallMidstream = process.env.GUESS_SONG_QA_MIDSTREAM_STALL === '1'
   const manualPause = process.env.GUESS_SONG_QA_MANUAL_PAUSE === '1'
+  const waitAckTimeout = process.env.GUESS_SONG_QA_WAIT_ACK_TIMEOUT === '1'
+  const staleWaitAck = process.env.GUESS_SONG_QA_STALE_WAIT_ACK === '1'
   assert.ok(!(stallMidstream && manualPause))
   const recoveryEnabled = manualPause || (stallMidstream && process.env.GUESS_SONG_QA_LEGACY_STALL_BASELINE !== '1')
   process.env.GUESS_SONG_BUFFER_RECOVERY = recoveryEnabled ? '1' : '0'
@@ -59,6 +61,8 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
   let playableFetches = 0
   let routeTiming = ''
   let delayedWaitAckReleased = false
+  let delayedWaitAckAbandoned = false
+  let bufferSyncRequests = 0
   const routeErrors: unknown[] = []
   const audioRequests: {method?: string; range?: string; status: number; sessionCookie: boolean}[] = []
   globalThis.fetch = async (input, init) => {
@@ -110,8 +114,11 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
       const phase = path.endsWith('/play') ? JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}').phase : null
-      if (phase === 'buffer-sync' && process.env.GUESS_SONG_QA_LATE_WAIT_ACK === '1') {
-        assert.ok(delayedWaitAckReleased, 'buffer sync must not outrun the wait acknowledgement')
+      if (phase === 'buffer-sync') {
+        bufferSyncRequests++
+        if (process.env.GUESS_SONG_QA_LATE_WAIT_ACK === '1') {
+          assert.ok(delayedWaitAckReleased || delayedWaitAckAbandoned, 'buffer sync must wait for the acknowledgement or transport timeout')
+        }
       }
       const headers = new Headers(req.headers as Record<string,string>)
       const request = new NextRequest(origin + req.url,{method:req.method,headers,...(req.method==='POST'?{body:Buffer.concat(chunks).toString('utf8')}: {})})
@@ -123,9 +130,11 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
       if (path.endsWith('/audio')) audioRequests.push({method:req.method, range:req.headers.range, status:response.status, sessionCookie:(req.headers.cookie ?? '').split(';').some(value => value.trim().startsWith(authCookieName + '='))})
       if (path.endsWith('/audio') && response.ok) routeTiming = response.headers.get('server-timing') ?? ''
       if (stallMidstream && process.env.GUESS_SONG_QA_LATE_WAIT_ACK === '1' && phase === 'buffer-wait') {
+        res.once('close', () => { if (!res.writableEnded) delayedWaitAckAbandoned = true })
         await lastData
-        await delay(500)
+        await delay(waitAckTimeout || staleWaitAck ? 2_000 : 200)
         delayedWaitAckReleased = true
+        if (res.destroyed) return
       }
       response.headers.forEach((value,key)=>res.setHeader(key,value))
       res.writeHead(response.status)
@@ -210,6 +219,17 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
           assert.ok(after <= before - 1, 'baseline: visible time still elapses in genuine buffering')
         }
         assert.equal(during.answerDeadlineAt!.getTime(),played.answerDeadlineAt!.getTime())
+        if (staleWaitAck) {
+          await page.evaluate(() => window.dispatchEvent(new Event('ecfc:account-view-invalidated')))
+          finishMedia()
+          await delay(3_500)
+          assert.equal(bufferSyncRequests, 0, 'an invalidated generation cannot sync its old account deadline')
+          assert.equal((await prisma.guessSongSessionQuestion.findUniqueOrThrow({where:{id:qid}})).playCount, 1)
+          assert.equal(await prisma.guessSongPlayRequest.count({where:{sessionQuestionId:qid}}), 1)
+          assert.deepEqual(routeErrors,[])
+          await context.close()
+          return
+        }
         const sync = recoveryEnabled ? page.waitForResponse(response => response.url().endsWith('/play') && response.request().postDataJSON()?.phase === 'buffer-sync') : null
         finishMedia()
         await cassette.getByText('正在播放',{exact:true}).waitFor({timeout:8_000})
@@ -220,6 +240,11 @@ test('native browser audio, real Guess Song API routes and isolated MySQL agree 
           const credit = recovered.answerDeadlineAt!.getTime()-played.answerDeadlineAt!.getTime()
           assert.ok(credit>=500 && credit<=3000, 'server must persist bounded recovered time: '+credit)
           assert.equal(recovered.playCount,1)
+          assert.equal(bufferSyncRequests,1)
+          assert.equal(await prisma.guessSongPlayRequest.count({where:{sessionQuestionId:qid}}),1)
+          const totals = await prisma.guessSongSession.findUniqueOrThrow({where:{id},select:{score:true,wrongCount:true,totalPlayCount:true}})
+          assert.deepEqual(totals,{score:0,wrongCount:0,totalPlayCount:1})
+          if (waitAckTimeout) assert.ok(delayedWaitAckAbandoned, 'the deliberately delayed wait ACK must time out')
           assert.equal((await syncResponse!.json()).data.answerDeadlineAt,recovered.answerDeadlineAt!.toISOString())
           await delay(1_050)
           const resumed = Number.parseInt(await clock.innerText(),10)

@@ -434,9 +434,13 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
           bufferWaitReceipt = requestPlayback<{ waiting: boolean }>(preparation.requestKey, 'buffer-wait').then(result => {
             if (!result.waiting && isCurrentAudio()) setBufferHold(null)
             return result.waiting
-          }).catch(() => {
+          }).catch((reason: unknown) => {
             if (isCurrentAudio()) setBufferHold(null)
-            return false
+            // A lost transport acknowledgement may follow a committed wait. After
+            // native media advances, one authorized read-only sync can recover its
+            // clock; explicit API rejection must still fail closed.
+            return reason instanceof TypeError || (reason instanceof DOMException &&
+              (reason.name === 'TimeoutError' || reason.name === 'AbortError'))
           })
         }
       })
