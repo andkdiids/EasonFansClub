@@ -148,7 +148,7 @@ export function AccountSwitcherSettings(props: Props) {
   </div>
 
   return <>
-    <AccountSwitcherPanel snapshot={snapshot} ownerId={ownerId ?? undefined} beforeChange={beforeChange}
+    <AccountSwitcherPanel snapshot={snapshot} ownerId={ownerId ?? undefined} autoEstablish beforeChange={beforeChange}
       onIdentityChange={confirmedChange} onUncertainOutcome={uncertainOutcome} onRejected={rejected} />
     {draftNotice && <p className="px-4 pb-4 text-sm" role="status">{draftNotice}</p>}
     {choiceOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label="儲存草稿">

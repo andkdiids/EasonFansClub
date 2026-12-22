@@ -1,12 +1,16 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { InternationalPhoneInput } from '@/components/InternationalPhoneInput'
+import { PasswordInput } from '@/components/PasswordInput'
+import { DEFAULT_PHONE_COUNTRY, getPhoneValidationMessage, normalizePhoneNumber, type PhoneCountryCode } from '@/lib/phone-number'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { createBrowserAccountTransport, type BrowserAccountAction } from '@/lib/web-account-browser'
 import type { AccountSwitcherSnapshot, WebAccountRow } from '@/lib/web-account-snapshot'
 type Options = Readonly<{
   snapshot: AccountSwitcherSnapshot
   ownerId?: string
+  autoEstablish?: boolean
   beforeChange: (action: BrowserAccountAction['action']) => Promise<boolean>
   onIdentityChange: () => void
   onUncertainOutcome: () => void
@@ -27,13 +31,16 @@ const labels: Record<string, string> = {
 }
 
 /** Integration owns draft preservation and cleanup before it allows an identity change. */
-export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdentityChange, onUncertainOutcome, onRejected }: Options) {
+export function AccountSwitcherPanel({ snapshot, ownerId, autoEstablish = false, beforeChange, onIdentityChange, onUncertainOutcome, onRejected }: Options) {
   const [transport] = useState(() => createBrowserAccountTransport())
   const [working, setWorking] = useState(false)
   const [message, setMessage] = useState('')
   const [manage, setManage] = useState(false)
   const [login, setLogin] = useState<'add' | WebAccountRow | null>(null)
   const [identifierType, setIdentifierType] = useState<'email' | 'phone'>('email')
+  const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY)
+  const [phoneValue, setPhoneValue] = useState('')
+  const establishmentAttempted = useRef(false)
   const [confirm, setConfirm] = useState<WebAccountRow | 'all' | 'current' | null>(null)
   useEffect(() => {
     if (window.location.hash === '#logout') setManage(true)
@@ -41,7 +48,7 @@ export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdenti
   const locked = useRef(false)
   const accounts = [...snapshot.accounts].sort((a, b) => Number(b.current) - Number(a.current))
 
-  async function submit(action: BrowserAccountAction, row?: WebAccountRow) {
+  const submit = useCallback(async (action: BrowserAccountAction, row?: WebAccountRow) => {
     if (locked.current) return
     locked.current = true
     setWorking(true)
@@ -71,16 +78,25 @@ export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdenti
         setWorking(false)
       }
     }
-  }
+  }, [beforeChange, transport, snapshot.view, onIdentityChange, onUncertainOutcome, onRejected])
+
+  useEffect(() => {
+    if (!autoEstablish || snapshot.view || !ownerId || establishmentAttempted.current) return
+    establishmentAttempted.current = true
+    void submit({ action: 'establish', expectedUserId: ownerId })
+  }, [autoEstablish, snapshot.view, ownerId, submit])
 
   function submitLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (locked.current || !login) return
     const form = event.currentTarget
     const data = new FormData(form)
+    const rawIdentifier = (identifierType === 'phone' ? phoneValue : String(data.get('identifier') ?? '')).trim()
+    const phone = identifierType === 'phone' ? normalizePhoneNumber(rawIdentifier, phoneCountry) : null
+    if (identifierType === 'phone' && !phone) { setMessage(getPhoneValidationMessage(phoneCountry)); return }
     const passwordInput = form.elements.namedItem('password')
     if (passwordInput instanceof HTMLInputElement) passwordInput.value = ''
-    const credentials = { identifierType, identifier: String(data.get('identifier') ?? '').trim(), password: String(data.get('password') ?? '') }
+    const credentials = { identifierType, identifier: phone?.e164 ?? rawIdentifier, ...(phone ? { phoneCountry: phone.country } : {}), password: String(data.get('password') ?? '') }
     void submit(login === 'add' ? { action: 'add', login: credentials } : { action: 'reverify', slotId: login.slotId, login: credentials })
   }
 
@@ -133,10 +149,10 @@ export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdenti
             </select>
           </label>
           <label className="block space-y-1"><span className="text-sm">{identifierType === 'email' ? '電子郵件' : '手機號碼（境外號碼請含國碼）'}</span>
-            <input required name="identifier" className={fieldClass} autoComplete="username" disabled={working} inputMode={identifierType === 'email' ? 'email' : 'tel'} />
+            {identifierType === 'phone' ? <InternationalPhoneInput name="identifier" country={phoneCountry} value={phoneValue} onChange={setPhoneValue} onCountryChange={setPhoneCountry} inputClassName={fieldClass} autoComplete="username" required disabled={working} /> : <input required name="identifier" className={fieldClass} autoComplete="username" disabled={working} type="email" />}
           </label>
           <label className="block space-y-1"><span className="text-sm">密碼</span>
-            <input required name="password" className={fieldClass} autoComplete="current-password" disabled={working} type="password" />
+            <PasswordInput required name="password" className={fieldClass} autoComplete="current-password" disabled={working} />
           </label>
           <div className="flex gap-2"><button className={actionClass} disabled={working}>驗證並切換</button>
             <button type="button" className={actionClass} disabled={working} onClick={() => setLogin(null)}>取消</button></div>
