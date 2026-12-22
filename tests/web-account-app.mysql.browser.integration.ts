@@ -9,6 +9,8 @@ import { readFileSync,writeFileSync,existsSync,readdirSync,mkdtempSync,realpathS
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PrismaClient } from '@prisma/client'
+import { SignJWT } from 'jose'
+import { authCookieName } from '../lib/auth-cookie'
 import { chromium,webkit,type Page,type BrowserContext } from 'playwright'
 import { hashPassword } from '../lib/password'
 import { isIsolatedWebAccountQa } from '../lib/web-account-qa-env'
@@ -17,6 +19,7 @@ import { webAccountCookieName } from '../lib/web-account-web-policy'
 const url=process.env.WEB_ACCOUNT_TEST_DATABASE_URL
 const parsed=url?new URL(url):null
 const isolated=process.env.WEB_ACCOUNT_REAL_APP_QA==='1'&&parsed?.hostname==='127.0.0.1'&&parsed.pathname==='/ecfc_web_account_qa'
+const supportOnly=process.env.WEB_ACCOUNT_SUPPORT_ONLY_QA==='1'
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 async function freePort(){
   const server=createServer();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -34,7 +37,7 @@ function isolatedEnv(port:number,publicOrigin='http://127.0.0.1:'+port){
       if(key)env[key]=''
     }
   }
-  Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_MULTI_ACCOUNT_V1:'1',
+  Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1:'1',WEB_MULTI_ACCOUNT_V1:supportOnly?'0':'1',
     WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
     MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',REDEMPTION_PACKET_SECRET:'isolated-packet-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:publicOrigin,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
   assert.ok(isIsolatedWebAccountQa(env));return env
@@ -153,7 +156,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.ok(logs.includes('Next + realtime server listening'),'real app did not listen')
     for(const host of ['ecfc.fans','www.ecfc.fans']){
       const approved=await proxyAdmission(port,host,'https://'+host)
-      assert.equal(approved.code,'REAUTH_REQUIRED',JSON.stringify({host,approved}))
+      assert.equal(approved.code,supportOnly?'DISABLED':'REAUTH_REQUIRED',JSON.stringify({host,approved}))
     }
     for(const rejected of [await proxyAdmission(port,'ecfc.fans','https://www.ecfc.fans'),await proxyAdmission(port,'ecfc.fans','https://ecfc.fans','www.ecfc.fans')]){assert.equal(rejected.status,403,JSON.stringify(rejected));assert.ok(['CSRF_BLOCKED','INVALID_ORIGIN'].includes(rejected.code),JSON.stringify(rejected))}
     console.info('[isolated actual Next proxy] both production Host origins admitted only up to explicit login proof; sibling/spoofed forwarding refused')
@@ -172,6 +175,35 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const context=await engine.launchPersistentContext(profileDir,browserOptions);browserContext=context
     await context.route('**/*',route=>{const target=new URL(route.request().url());return target.origin===origin?route.continue():route.abort()})
     const page=await context.newPage()
+    if(supportOnly){
+      // Pre-deployment cookie format: legacy signed claims with no sessionNonce.
+      const issued=Date.now()-60_000
+      const jwt=await new SignJWT({id:a.id,uid:a.uid,username:a.id,nickname:a.name,role:a.role,sessionIssuedAtMs:issued})
+        .setProtectedHeader({alg:'HS256'}).setIssuedAt(Math.floor(issued/1000)).setExpirationTime(Math.floor(issued/1000)+3600)
+        .sign(new TextEncoder().encode('isolated-real-next-account-qa-secret-20261222'))
+      await context.addCookies([{name:authCookieName,value:jwt,url:origin,httpOnly:true,secure:origin.startsWith('https:'),sameSite:'Lax',expires:Math.floor(issued/1000)+3600}])
+      await page.goto(origin+'/settings',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
+      await assertPrivate(page,a,b)
+      const disabled=await call(page,endpoint,{method:'POST',body:{action:'establish',expectedUserId:a.id}})
+      assert.equal(disabled.body?.code,'DISABLED')
+      await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+      assert.equal(await page.locator('section[aria-labelledby="web-account-heading"]').count(),0)
+      await page.goto(origin+'/settings',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
+      assert.equal((await context.cookies()).some(c=>c.name===webAccountCookieName),false)
+      assert.equal(await db.webAccountContainer.count(),0)
+      await nativeMe()
+      await context.close();browserContext=undefined
+      const reopened=await engine.launchPersistentContext(profileDir,browserOptions);browserContext=reopened
+      await reopened.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
+      const restored=await reopened.newPage();await restored.goto(origin+'/settings',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(restored,a.id)
+      await assertPrivate(restored,a,b)
+      assert.equal((await reopened.cookies()).some(c=>c.name===webAccountCookieName),false)
+      console.info('[isolated support-only] predeployment legacy JWT, private pages, native and persistent restart passed; no enrollment or new cookie')
+      return
+    }
     await page.goto(origin+'/login',{waitUntil:'domcontentloaded',timeout:120000})
     const login=await call(page,'/api/auth/login',{method:'POST',body:{identifierType:'email',identifier:a.email,password}})
     assert.equal(login.status,200)

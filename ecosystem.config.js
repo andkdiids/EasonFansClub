@@ -17,7 +17,10 @@ module.exports = {
         FRAME_CREATOR_WEEKLY_SALARY_V2: "1",
         DAILY_PRESCRIPTION_SPECIAL_V2: "1",
         DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: "1",
-        ANGEL_GIFT_CD_MUSIC_ENABLED: "1"
+        ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
+        // First release recognizes browser containers without enrolling new users.
+        WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1: "1",
+        WEB_MULTI_ACCOUNT_V1: "0"
       }
     },
     {

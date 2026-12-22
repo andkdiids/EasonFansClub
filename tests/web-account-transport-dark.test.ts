@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NextRequest } from 'next/server'
 import { GET, HEAD, POST } from '../app/api/auth/web-accounts/route'
+import { isWebAccountRuntimeEnabled,isWebAccountSessionSupported } from '../lib/web-account-runtime'
 
-test('nonintegrated multi-account route does not expose a session or return set-cookie even if flag is set', async () => {
+test('multi-account route without session support does not expose a session or return set-cookie even if flag is set', async () => {
   const before = process.env.WEB_MULTI_ACCOUNT_V1
   process.env.WEB_MULTI_ACCOUNT_V1 = '1'
   try {
@@ -26,7 +27,7 @@ test('nonintegrated multi-account route does not expose a session or return set-
   }
 })
 
-test('account settings page is unavailable even if an operator sets the incomplete feature flag', async () => {
+test('account settings page is unavailable when enrollment is set but session support has not been enabled', async () => {
   const before = process.env.WEB_MULTI_ACCOUNT_V1
   process.env.WEB_MULTI_ACCOUNT_V1 = '1'
   try {
@@ -37,5 +38,24 @@ test('account settings page is unavailable even if an operator sets the incomple
   } finally {
     if (before === undefined) delete process.env.WEB_MULTI_ACCOUNT_V1
     else process.env.WEB_MULTI_ACCOUNT_V1 = before
+  }
+})
+
+test('existing session transport remains enabled during an enrollment pause',()=>{
+  const support=process.env.WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1,enrollment=process.env.WEB_MULTI_ACCOUNT_V1
+  try{
+    process.env.WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1='0'
+    process.env.WEB_MULTI_ACCOUNT_V1='1'
+    assert.equal(isWebAccountSessionSupported(),false)
+    assert.equal(isWebAccountRuntimeEnabled(),false)
+    process.env.WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1='1'
+    process.env.WEB_MULTI_ACCOUNT_V1='0'
+    assert.equal(isWebAccountSessionSupported(),true)
+    assert.equal(isWebAccountRuntimeEnabled(),false)
+    process.env.WEB_MULTI_ACCOUNT_V1='1'
+    assert.equal(isWebAccountRuntimeEnabled(),true)
+  }finally{
+    if(support===undefined)delete process.env.WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1;else process.env.WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1=support
+    if(enrollment===undefined)delete process.env.WEB_MULTI_ACCOUNT_V1;else process.env.WEB_MULTI_ACCOUNT_V1=enrollment
   }
 })
