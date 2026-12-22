@@ -864,6 +864,26 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
       const onPauseAll = () => {
         if (audio === audioRef.current) audio.pause()
       }
+      const retireAccountView = () => {
+        if (audio !== audioRef.current) return
+        prepareGenerationRef.current += 1
+        clearLoadingTimeout()
+        // Accounting remains tied to the old document; never restart or
+        // continue an old account's source under the replacement identity.
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
+        fullPlaybackRef.current = false
+        canAnalyzeAudioRef.current = false
+        setCanAnalyzeAudio(false)
+        setPlaying(false)
+        setLoading(false)
+        setEnded(false)
+        setError(null)
+        setElapsed(0)
+        setTrack(null)
+      }
+      window.addEventListener('ecfc:account-view-invalidated', retireAccountView)
       audio.addEventListener('timeupdate', onTimeUpdate)
       audio.addEventListener('loadedmetadata', onLoadedMetadata)
       audio.addEventListener('playing', onPlaying)
@@ -874,6 +894,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
       audioBindingRef.current = {
         audio,
         dispose: () => {
+          window.removeEventListener('ecfc:account-view-invalidated', retireAccountView)
           window.removeEventListener('easmusic:pause-all', onPauseAll)
           audio.removeEventListener('timeupdate', onTimeUpdate)
           audio.removeEventListener('loadedmetadata', onLoadedMetadata)

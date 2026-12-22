@@ -65,6 +65,23 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
       cue.close()
     }
   },[driver,scope,viewerId,legacy,owned,cue])
+  const resetTray=transport.reset
+  useEffect(()=>{
+    const retire=()=>{
+      latest.current=++seq.current
+      selection.current=null
+      driver.invalidateIdentity()
+      cue.stopTransport()
+      owned.current=null
+      setReady(null)
+      resetTray()
+      setExpanded(false)
+      setProgress({elapsed:0,duration:0})
+      setLevels([])
+    }
+    window.addEventListener('ecfc:account-view-invalidated',retire)
+    return()=>window.removeEventListener('ecfc:account-view-invalidated',retire)
+  },[driver,cue,owned,resetTray])
   useEffect(()=>{
     if(state.state==='playing'){played.current=state.serial;cue.stopTransport(state.serial??undefined)}
     if(state.state==='empty'){const audio=current.current.audioRef.current;if(audio&&legacyVolume.current!==null)audio.volume=legacyVolume.current;legacyVolume.current=null;owned.current=null;current.current.releaseExternalMedia?.()}

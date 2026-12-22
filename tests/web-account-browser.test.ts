@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { accountViewHeaders, createBrowserAccountTransport, openBrowserAccountInvalidation, readBrowserAccountView } from '../lib/web-account-browser'
+import { accountViewHeaders, createBrowserAccountTransport, openBrowserAccountInvalidation, probeWebAccountDocument, readBrowserAccountView } from '../lib/web-account-browser'
 
 const oldView = { containerId: 'example-group', generation: '1' }
 
@@ -69,4 +69,23 @@ test('list requests carry the document fence and establishment carries the origi
   assert.equal(calls.length, 1)
   await transport.change({ action: 'establish', expectedUserId: 'fixture-original-owner' })
   assert.deepEqual(JSON.parse(String(calls[1].body)), { action: 'establish', expectedUserId: 'fixture-original-owner' })
+})
+test('background identity probe distinguishes current, changed and transient errors without returning account data', async () => {
+  const statuses = [204, 409, 401, 503, 404]
+  const outcomes = ['current', 'changed', 'changed', 'unknown', 'unknown']
+  for (const [index, status] of statuses.entries()) {
+    const result = await probeWebAccountDocument({ ownerId: 'fixture-a', view: oldView }, async (_input, init) => {
+      assert.equal(init?.method, 'HEAD')
+      assert.equal(init?.cache, 'no-store')
+      assert.equal(new Headers(init?.headers).get('x-ecfc-account-generation'), oldView.generation)
+      assert.equal(new Headers(init?.headers).has('x-ecfc-account-legacy-owner'), false)
+      return new Response(null, { status })
+    })
+    assert.equal(result, outcomes[index])
+  }
+  await probeWebAccountDocument({ ownerId: 'fixture-a', view: null }, async (_input, init) => {
+    assert.equal(new Headers(init?.headers).get('x-ecfc-account-legacy-owner'), 'fixture-a')
+    return new Response(null, { status: 204 })
+  })
+  assert.equal(await probeWebAccountDocument({ ownerId: 'fixture-a', view: oldView }, async () => { throw Error('network offline') }), 'unknown')
 })

@@ -71,6 +71,30 @@ async function validatedLegacyProof(request: NextRequest) {
   })
 }
 
+// Minimal focus/resume probe. No saved-account metadata and no mutation.
+export async function HEAD(request: NextRequest) {
+  const result = (status: number) => new NextResponse(null, { status, headers: privateHeaders })
+  if (!isWebAccountRuntimeEnabled()) return result(404)
+  const fetchSite = request.headers.get('sec-fetch-site')
+  if (request.headers.has('authorization') || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return result(403)
+  const cookie = cookieHandle(request)
+  if (cookie.invalid) return result(401)
+  const container = request.headers.get('x-ecfc-account-container')
+  const generation = request.headers.get('x-ecfc-account-generation')
+  const legacyOwner = request.headers.get('x-ecfc-account-legacy-owner')
+  try {
+    if (cookie.handle) {
+      if (legacyOwner !== null || !normalizedId(container) || parseWebAccountViewGeneration(generation) === null) return result(409)
+      const actor = await store.resolve(cookie.handle)
+      if (!actor) return result(401)
+      return actor.containerId === container && actor.generation === parseWebAccountViewGeneration(generation) ? result(204) : result(409)
+    }
+    if (container !== null || generation !== null || !normalizedId(legacyOwner)) return result(409)
+    const proof = await validatedLegacyProof(request)
+    if (!proof) return result(401)
+    return proof.userId === legacyOwner ? result(204) : result(409)
+  } catch { return result(503) }
+}
 export async function GET(request: NextRequest) {
   const policy = webAccountPolicy()
   if (!isWebAccountRuntimeEnabled()) return reply('DISABLED')

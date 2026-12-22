@@ -13,7 +13,7 @@ const prize={id:'prize-fixture',badgeId:'fixture-badge',type:'BADGE',title:'Synt
 const legacy={id:'fixture-legacy',title:'Synthetic legacy',artist:'Fixture',previewDuration:8,previewUrl:'/fixture-legacy.wav',canAnalyzeAudio:true}
 function Test(){
  const cd=useCdMusicHost(),music=useMusicPlayer()
- window.cdRootProof=()=>({source:music.audioRef.current?.currentSrc,paused:music.audioRef.current?.paused,time:music.audioRef.current?.currentTime,
+ window.cdRootProof=()=>({source:music.audioRef.current?.currentSrc,hasSource:music.audioRef.current?.hasAttribute('src'),networkState:music.audioRef.current?.networkState,paused:music.audioRef.current?.paused,time:music.audioRef.current?.currentTime,
    same:window.firstAudio===music.audioRef.current, tray:cd.transport.tray?.phase,state:cd.playback?.state, legacy:music.playing})
  useEffect(()=>{requestAnimationFrame(()=>{window.firstAudio=music.audioRef.current})},[])
  return <><button id="legacy" onClick={()=>void music.playTrack(legacy)}>Play legacy</button>
@@ -28,7 +28,7 @@ function FixtureApp(){
 }
 createRoot(document.getElementById('root')).render(<FixtureApp/>)
 `
-type Proof={source:string;paused:boolean;time:number;same:boolean;tray:string;state:string;legacy:boolean}
+type Proof={source:string;hasSource:boolean;networkState:number;paused:boolean;time:number;same:boolean;tray:string;state:string;legacy:boolean}
 type Setup={onResolve(options:{filter:RegExp},fn:(args:{path:string})=>{path:string;namespace:string}):void;onLoad(options:{filter:RegExp;namespace:string},fn:(args:{path:string})=>{contents:string;loader:string;resolveDir:string}):void}
 test('Production CD root: authentic playback, unavailable disc isolation, route persistence and legacy takeover',{skip:process.env.ANGEL_GIFT_CD_LIVE_ROOT_BROWSER!=='1',timeout:60000},async t=>{
  const esbuild=createRequire(require.resolve('tsx/package.json'))('esbuild') as {build(options:Record<string,unknown>):Promise<{outputFiles:{path:string;text:string}[]}>}
@@ -84,6 +84,13 @@ test('Production CD root: authentic playback, unavailable disc isolation, route 
     const p=window as unknown as {departedAudio?:HTMLAudioElement;cdRootProof?:()=>Proof}
     return p.departedAudio?.paused===true&&!p.departedAudio.hasAttribute('src')&&!p.cdRootProof?.().source
   })
+  await page.locator('#insert').click()
+  await page.waitForFunction(()=>{const p=(window as unknown as {cdRootProof:()=>Proof}).cdRootProof();return p.state==='playing'&&p.time>.1})
+  await page.evaluate(()=>window.dispatchEvent(new Event('ecfc:account-view-invalidated')))
+  await page.waitForTimeout(500)
+  const retired=await proof()
+  assert.equal(retired.paused,true,JSON.stringify({retired,errors}))
+  assert.ok(!retired.state&&!retired.tray&&!retired.hasSource&&retired.networkState===0,JSON.stringify({retired,errors}))
   assert.equal(errors.length,0,errors.join('\n'))
  }finally{await browser.close()}
 })

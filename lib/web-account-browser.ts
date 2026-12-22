@@ -1,3 +1,5 @@
+import { openWebAccountTabChannel } from './web-account-tab-channel'
+
 export type BrowserAccountView = Readonly<{ containerId: string; generation: string }>
 type LoginProof = Readonly<{ identifierType: 'phone' | 'email'; identifier: string; phoneCountry?: string; password: string }>
 
@@ -104,10 +106,28 @@ export function createBrowserAccountTransport(send: typeof fetch = fetch) {
 
 /** Cross-tab listeners only invalidate; always reacquire identity from the server. */
 export function openBrowserAccountInvalidation(onInvalidate: () => void) {
-  if (typeof BroadcastChannel === 'undefined') return null
-  const channel = new BroadcastChannel(transitionChannel)
-  channel.onmessage = (event) => {
-    if (event.data === transitionNotice) onInvalidate()
-  }
-  return { notify: () => channel.postMessage(transitionNotice), close: () => channel.close() }
+  const channel = openWebAccountTabChannel(transitionChannel, (value) => {
+    if (value === transitionNotice) onInvalidate()
+  })
+  return channel ? { notify: () => channel.post(transitionNotice), close: () => channel.close() } : null
+}
+
+/** Re-check only the pinned document identity, never fetch other account rows.
+ * A network/temporary server failure is not a logout or an invalidation.
+ */
+export async function probeWebAccountDocument(
+  identity: Readonly<{ ownerId: string; view: BrowserAccountView | null }>,
+  send: typeof fetch = fetch,
+): Promise<'current' | 'changed' | 'unknown'> {
+  const view = readBrowserAccountView(identity.view)
+  if ((identity.view && !view) || (!view && !idFormat.test(identity.ownerId))) return 'unknown'
+  try {
+    const response = await send(endpoint, {
+      method: 'HEAD', cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+      headers: view ? accountViewHeaders(view) : { 'x-ecfc-account-legacy-owner': identity.ownerId },
+    })
+    if (response.status === 204) return 'current'
+    if (response.status === 401 || response.status === 409) return 'changed'
+    return 'unknown'
+  } catch { return 'unknown' }
 }

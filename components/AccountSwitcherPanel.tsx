@@ -10,6 +10,7 @@ type Options = Readonly<{
   beforeChange: (action: BrowserAccountAction['action']) => Promise<boolean>
   onIdentityChange: () => void
   onUncertainOutcome: () => void
+  onRejected?: () => void
 }>
 
 const actionClass = 'min-h-11 rounded-xl border border-current/15 px-4 text-sm font-medium transition-colors hover:bg-current/5 disabled:cursor-not-allowed disabled:opacity-50'
@@ -26,7 +27,7 @@ const labels: Record<string, string> = {
 }
 
 /** Integration owns draft preservation and cleanup before it allows an identity change. */
-export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdentityChange, onUncertainOutcome }: Options) {
+export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdentityChange, onUncertainOutcome, onRejected }: Options) {
   const [transport] = useState(() => createBrowserAccountTransport())
   const [working, setWorking] = useState(false)
   const [message, setMessage] = useState('')
@@ -62,6 +63,7 @@ export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdenti
       if (!superseded) setMessage('未能完成操作，請稍後再試。')
     } finally {
       if (!superseded) {
+        onRejected?.()
         locked.current = false
         setWorking(false)
       }

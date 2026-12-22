@@ -8,6 +8,14 @@ type ActiveDraft = Readonly<{
   save: () => Promise<boolean>
   /** Only local unstored changes may be discarded. */
   discard: () => boolean
+  /** Immutable snapshot of the unsaved editor state for a deferred discard. */
+  fingerprint?: () => string
+}>
+
+export type AccountDraftTransitionPlan = Readonly<{
+  valid: () => boolean
+  confirm: () => boolean
+  cancel: () => void
 }>
 
 /** Own one instance per document and retain the old owner until reconciliation finishes. */
@@ -23,6 +31,69 @@ export function createAccountDraftGuard() {
       return () => {
         if (active.delete(key)) revision += 1
       }
+    },
+    status(ownerId: string): AccountDraftStatus {
+      if (!ownerId || running) return 'busy'
+      try {
+        const drafts = [...active.values()]
+        if (drafts.some((draft) => draft.ownerId !== ownerId || draft.status() === 'busy')) return 'busy'
+        return drafts.some((draft) => draft.status() === 'unsaved') ? 'unsaved' : 'clean'
+      } catch { return 'busy' }
+    },
+    /** Save first if requested; defer all local discard until a successful
+     * server identity change. Failed/uncertain mutation never discards content. */
+    async plan(ownerId: string, choose: (numberOfDrafts: number) => Promise<AccountDraftChoice>): Promise<AccountDraftTransitionPlan | null> {
+      if (!ownerId || running) return null
+      running = true
+      let handedOff = false
+      try {
+        const original = revision
+        const drafts = [...active.values()]
+        if (drafts.some((draft) => draft.ownerId !== ownerId || draft.status() === 'busy')) return null
+        const unsaved = drafts.filter((draft) => draft.status() === 'unsaved')
+        const choice = unsaved.length ? await choose(unsaved.length) : 'save'
+        if (original !== revision || choice === 'cancel' || (choice !== 'save' && choice !== 'discard')) return null
+        const deferred = new Map<ActiveDraft, string>()
+        for (const draft of unsaved) {
+          if (original !== revision || draft.status() === 'busy') return null
+          if (draft.status() === 'clean') continue
+          if (choice === 'save') {
+            if (!await draft.save()) return null
+          } else {
+            if (!draft.fingerprint) return null
+            deferred.set(draft, draft.fingerprint())
+          }
+        }
+        let closed = false
+        const valid = () => {
+          if (closed || original !== revision) return false
+          try {
+            return drafts.every((draft) => draft.status() === 'clean' ||
+              (draft.status() === 'unsaved' && deferred.has(draft) && draft.fingerprint?.() === deferred.get(draft)))
+          } catch { return false }
+        }
+        const cancel = () => {
+          if (closed) return
+          closed = true
+          running = false
+        }
+        if (!valid()) return null
+        handedOff = true
+        return {
+          valid,
+          cancel,
+          confirm() {
+            try {
+              if (!valid()) return false
+              for (const draft of deferred.keys()) {
+                if (draft.status() === 'unsaved' && !draft.discard()) return false
+              }
+              return true
+            } finally { cancel() }
+          },
+        }
+      } catch { return null }
+      finally { if (!handedOff) running = false }
     },
     async prepare(ownerId: string, choose: (numberOfDrafts: number) => Promise<AccountDraftChoice>) {
       if (!ownerId || running) return false

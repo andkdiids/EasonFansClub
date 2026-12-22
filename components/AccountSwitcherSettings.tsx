@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { AccountSwitcherPanel } from './AccountSwitcherPanel'
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
 import { createBrowserAccountTransport, openBrowserAccountInvalidation, type BrowserAccountView } from '@/lib/web-account-browser'
-import { webAccountDocumentDraftGuard, type AccountDraftChoice } from '@/lib/web-account-draft-guard'
+import { webAccountDocumentDraftGuard, type AccountDraftChoice, type AccountDraftTransitionPlan } from '@/lib/web-account-draft-guard'
 import { snapshotForSettingsDocument, type AccountSwitcherSnapshot } from '@/lib/web-account-snapshot'
+import { prepareOtherDocumentDrafts } from '@/lib/web-account-cross-tab-draft'
 
 type Props = Readonly<{ ownerId: string; uid: number; view: BrowserAccountView | null }>
 
@@ -15,10 +16,12 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
   const [expected] = useState(() => ({ ownerId, uid, view }))
   const [snapshot, setSnapshot] = useState<AccountSwitcherSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
+  const [draftNotice, setDraftNotice] = useState('')
   const [stale, setStale] = useState(false)
   const [retry, setRetry] = useState(0)
   const [choiceOpen, setChoiceOpen] = useState(false)
   const resolveChoice = useRef<((choice: AccountDraftChoice) => void) | null>(null)
+  const draftPlan = useRef<AccountDraftTransitionPlan | null>(null)
   const invalidated = useRef(false)
   const invalidation = useRef<ReturnType<typeof openBrowserAccountInvalidation>>(null)
 
@@ -37,6 +40,8 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
   useEffect(() => {
     invalidation.current = openBrowserAccountInvalidation(() => {
       invalidated.current = true
+      draftPlan.current?.cancel()
+      draftPlan.current = null
       setSnapshot(null)
       setStale(true)
       setLoading(false)
@@ -46,18 +51,27 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
     })
     return () => {
       invalidation.current?.close()
+      draftPlan.current?.cancel()
       resolveChoice.current?.('cancel')
       resolveChoice.current = null
     }
   }, [])
 
   async function beforeChange() {
+    setDraftNotice('')
     if (stale || invalidated.current) return false
-    const prepared = await webAccountDocumentDraftGuard.prepare(expected.ownerId, () => new Promise<AccountDraftChoice>((resolve) => {
+    const prepared = await webAccountDocumentDraftGuard.plan(expected.ownerId, () => new Promise<AccountDraftChoice>((resolve) => {
       resolveChoice.current = resolve
       setChoiceOpen(true)
     }))
-    return prepared && !invalidated.current
+    if (!prepared || invalidated.current || !prepared.valid()) { prepared?.cancel(); return false }
+    if (!await prepareOtherDocumentDrafts() || invalidated.current || !prepared.valid()) {
+      prepared.cancel()
+      setDraftNotice('另一个标签页可能有未保存内容，请处理后再切换。')
+      return false
+    }
+    draftPlan.current = prepared
+    return true
   }
 
   function choose(choice: AccountDraftChoice) {
@@ -70,13 +84,23 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
     // Only after a confirmed server transition, retire view caches (not UID-
     // scoped drafts), tell other documents to reconcile, and replace the document.
     invalidated.current = true
+    const preserved = draftPlan.current?.confirm() ?? false
+    draftPlan.current = null
     invalidation.current?.notify()
+    window.dispatchEvent(new Event('ecfc:account-view-invalidated'))
+    if (!preserved) { setSnapshot(null); setStale(true); setLoading(false); return }
     const clear = Promise.resolve().then(clearNavigationCache).catch(() => undefined)
     void Promise.race([clear, new Promise<void>((resolve) => window.setTimeout(resolve, 500))])
       .finally(() => window.location.replace('/settings/accounts'))
   }
 
+  function rejected() {
+    draftPlan.current?.cancel()
+    draftPlan.current = null
+  }
+
   function uncertainOutcome() {
+    rejected()
     // Do not replay writes, clear drafts, or silently adopt an unknown identity.
     invalidated.current = true
     setSnapshot(null)
@@ -96,7 +120,8 @@ export function AccountSwitcherSettings({ ownerId, uid, view }: Props) {
 
   return <>
     <AccountSwitcherPanel snapshot={snapshot} ownerId={ownerId} beforeChange={beforeChange}
-      onIdentityChange={confirmedChange} onUncertainOutcome={uncertainOutcome} />
+      onIdentityChange={confirmedChange} onUncertainOutcome={uncertainOutcome} onRejected={rejected} />
+    {draftNotice && <p className="px-4 pb-4 text-sm" role="status">{draftNotice}</p>}
     {choiceOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label="儲存草稿">
       <section className="w-full max-w-sm space-y-4 rounded-xl bg-[var(--surface)] p-5 text-[var(--foreground)]">
         <p>当前内容尚未保存，是否保存草稿后切换账号？</p>

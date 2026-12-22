@@ -69,7 +69,7 @@ export function withWebAccountIngress(
     if (handles.length !== 1 || !handles[0]) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
 
     const path = request.url?.split('?')[0]
-    if (path === '/api/auth/web-accounts' && (request.method === 'GET' || request.method === 'POST')) {
+    if (path === '/api/auth/web-accounts' && (request.method === 'GET' || request.method === 'HEAD' || request.method === 'POST')) {
       return handle(request, response)
     }
     if (!enabled() || request.headers.authorization !== undefined) {

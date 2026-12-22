@@ -10,6 +10,7 @@ import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, Comp
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { webAccountDocumentDraftGuard, type AccountDraftStatus } from '@/lib/web-account-draft-guard'
 import { PostComposerVideos, type WorkflowVideosState, type PostComposerVideosHandle, type VideoPublishReadiness } from '@/components/posts/PostComposerVideos'
 import { ContentImageUploader, type WorkflowPhoto, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
@@ -713,6 +714,50 @@ export function PostCreateForm({
       if (mountedRef.current) setIsExplicitSaving(false)
     }
   }
+
+  // Register the actual active editor in the current document's private draft
+  // registry. Existing save/autosave behavior remains unchanged when no
+  // multi-account transition occurs.
+  const accountDraftCallbacks = useRef({
+    status: (): AccountDraftStatus => 'busy',
+    save: async (): Promise<boolean> => false,
+    discard: (): boolean => false,
+    fingerprint: (): string => '',
+  })
+  accountDraftCallbacks.current = {
+    status: () => {
+      if (draftPublishedRef.current || draftExitedAfterSaveRef.current) return 'clean'
+      if (!draftReady || draftConflictRef.current || remoteDeletedRef.current || explicitSaveRef.current ||
+        submitGuard.current || saveInFlightRef.current || editorMediaBusyRef.current ||
+        videosUploaderRef.current?.hasLocalOnlyVideo() || imagesUploaderRef.current?.getUploadState().blocked ||
+        imagesUploaderRef.current?.getUploadState().pendingCount) return 'busy'
+      const payload = currentPayloadRef.current
+      if (!hasMeaningfulPostDraftContent(payload)) return 'clean'
+      return draftIdRef.current && draftVersionRef.current !== null &&
+        lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload) ? 'clean' : 'unsaved'
+    },
+    save: () => saveDraftNow(false, userId),
+    discard: () => {
+      if (accountDraftCallbacks.current.status() !== 'unsaved') return false
+      // Server already confirmed the identity change. Do not delete any
+      // existing cloud draft or separately saved local copy.
+      draftExitedAfterSaveRef.current = true
+      queuedSaveRef.current = null
+      if (!localCopyKey && fresh && freshId) {
+        try { window.localStorage.removeItem(localStorageKey) } catch { /* keep recovery copy */ }
+      }
+      return true
+    },
+    fingerprint: () => postDraftPayloadKey(currentPayloadRef.current) + ':' + (draftIdRef.current ?? '') + ':' + (draftVersionRef.current ?? ''),
+  }
+
+  useEffect(() => webAccountDocumentDraftGuard.add({
+    ownerId: userId,
+    status: () => accountDraftCallbacks.current.status(),
+    save: () => accountDraftCallbacks.current.save(),
+    discard: () => accountDraftCallbacks.current.discard(),
+    fingerprint: () => accountDraftCallbacks.current.fingerprint(),
+  }), [userId])
 
   function chooseCreateRequestKey() {
     if (attemptRef.current?.key) return attemptRef.current.key

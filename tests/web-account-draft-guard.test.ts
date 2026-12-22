@@ -32,3 +32,25 @@ test('a newly opened editor or concurrent transition invalidates a previously ap
   resolve('save')
   assert.equal(await pending, false)
 })
+
+test('deferred discard runs only after a confirmed transition and not after editor changes', async () => {
+  const guard = createAccountDraftGuard()
+  let state: AccountDraftStatus = 'unsaved'
+  let content = 'one'
+  let discarded = 0
+  guard.add({ ownerId: 'fixture', status: () => state, fingerprint: () => content,
+    save: async () => false, discard: () => { discarded++; state = 'clean'; return true } })
+  const cancelled = await guard.plan('fixture', async () => 'discard')
+  assert.ok(cancelled?.valid())
+  assert.equal(discarded, 0)
+  cancelled.cancel()
+  assert.equal(discarded, 0)
+  const stale = await guard.plan('fixture', async () => 'discard')
+  content = 'two'
+  assert.equal(stale?.valid(), false)
+  assert.equal(stale?.confirm(), false)
+  assert.equal(discarded, 0)
+  const approved = await guard.plan('fixture', async () => 'discard')
+  assert.equal(approved?.confirm(), true)
+  assert.equal(discarded, 1)
+})

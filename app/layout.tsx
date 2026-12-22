@@ -12,6 +12,10 @@ import { MusicPlayerProvider } from '@/components/music/MusicPlayerProvider'
 import { CdMusicRoot } from '@/components/CdMusicRoot'
 import { cookies } from 'next/headers'
 import { authCookieName } from '@/lib/auth-cookie'
+import { getWebAccountRequestActor } from '@/lib/web-account-ingress'
+import { webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
+import { isWebAccountRuntimeEnabled } from '@/lib/web-account-runtime'
+import { WebAccountDocumentBoundary } from '@/components/WebAccountDocumentBoundary'
 import { createHash } from 'node:crypto'
 import { VirtualKeyboardManager } from '@/components/VirtualKeyboardManager'
 import { hasAdminPermission } from '@/lib/admin-permissions'
@@ -106,8 +110,10 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     : emptyUnreadSummary
   const ecenterFeatures = sessionUser ? await getEcenterFeaturesForUser(Boolean(canAccessAdmin), sessionUser.id) : []
   const logoUrl = publicImageUrl(appearance?.images.navLogoUrl || appearance?.images.logoUrl)
+  const accountActor = getWebAccountRequestActor()
+  const documentView = accountActor && accountActor.userId === sessionUser?.id ? { containerId: accountActor.containerId, generation: String(accountActor.generation) } : null
   const cdEnabled=process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'&&Boolean(sessionUser)
-  const cdScope=cdEnabled?createHash('sha256').update((await cookies()).getAll(authCookieName).map(c=>c.value).join('\n')).digest('hex'):''
+  const cdScope=cdEnabled?createHash('sha256').update(documentView ? 'web-account:'+documentView.containerId+':'+documentView.generation : (await cookies()).getAll(authCookieName).map(c=>c.value).join('\n')).digest('hex'):''
   const shellUser = sessionUser ? {
     id: sessionUser.id,
     uid: sessionUser.uid,
@@ -116,12 +122,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     equippedBadges: sessionUser.equippedBadges,
     equippedBadge: sessionUser.equippedBadge,
   } : null
-  return (
-    <html lang="zh-CN" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()` }} />
-      </head>
-      <body>
+  const application = <>
         <DisableNativeImageDrag />
         <PerformanceAudit />
         <AuthSessionRestore initialUserId={sessionUser?.id || null} />
@@ -142,6 +143,17 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         </NotificationProvider>
         <NotificationToast enabled={Boolean(sessionUser)} />
         {sessionUser && shunItemsFeatureEnabled() && <ShunDropToast key={sessionUser.id} userId={sessionUser.id} />}
+  </>
+  return (
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        {documentView && <script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap(documentView) }} />}
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()` }} />
+      </head>
+      <body>
+        {sessionUser && isWebAccountRuntimeEnabled() ? (
+          <WebAccountDocumentBoundary ownerId={sessionUser.id} view={documentView}>{application}</WebAccountDocumentBoundary>
+        ) : application}
       </body>
     </html>
   )
