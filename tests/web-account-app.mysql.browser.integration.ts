@@ -242,7 +242,38 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       console.info('[isolated support-only] predeployment legacy JWT, private pages, native and persistent restart passed; no enrollment or new cookie')
       return
     }
-    await page.goto(origin+'/login',{waitUntil:'domcontentloaded',timeout:120000})
+    // Legacy JWTs remain valid for the ordinary site for 30 days. Privileged
+    // multi-account enrollment is separately limited to 24h. Reproduce the
+    // original 401 without ever changing a real account or credential.
+    const agedIssue=Date.now()-25*3600_000
+    const agedCookie=async (u:typeof a|typeof b)=>new SignJWT({id:u.id,uid:u.uid,username:u.id,nickname:u.name,role:u.role,sessionIssuedAtMs:agedIssue})
+      .setProtectedHeader({alg:'HS256'}).setIssuedAt(Math.floor(agedIssue/1000)).setExpirationTime(Math.floor(agedIssue/1000)+30*86400)
+      .sign(new TextEncoder().encode('isolated-real-next-account-qa-secret-20261222'))
+    const expiredAdmin=await agedCookie(a),stillValidMember=await agedCookie(b)
+    await context.addCookies([{name:authCookieName,value:expiredAdmin,url:origin,httpOnly:true,secure:origin.startsWith('https:'),sameSite:'Lax'}])
+    // Simulate one network/server failure; Retry must then use the true route,
+    // whose policy rejection is not an outage and must not sign out.
+    let transient=true
+    await page.route(origin+endpoint,async route=>{
+      if(transient&&route.request().method()==='GET'){transient=false;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({ok:false,code:'IDENTITY_UNAVAILABLE'})})}
+      else await route.continue()
+    })
+    await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+    await page.getByRole('button',{name:'重試',exact:true}).click({timeout:30000})
+    const reauth=page.getByRole('link',{name:'重新驗證目前帳號'})
+    await reauth.waitFor({timeout:30000})
+    assert.equal(await reauth.getAttribute('href'),'/login?next=%2Fsettings%2Faccounts')
+    const denied=await call(page,endpoint);assert.equal(denied.status,401);assert.equal(denied.body?.code,'REAUTH_REQUIRED')
+    await waitIdentity(page,a.id)
+    assert.equal((await context.cookies()).find(c=>c.name===authCookieName)?.value,expiredAdmin)
+    assert.equal(await db.webAccountContainer.count(),0)
+    const member=await fetch(backendOrigin+endpoint,{headers:{cookie:authCookieName+'='+stillValidMember}})
+    assert.equal(member.status,200);assert.equal((await member.json()).code,'NOT_ENROLLED')
+    await page.unroute(origin+endpoint)
+    console.info('[isolated legacy enrollment] 25h privileged proof requires explicit verification while original site login remains; ordinary same-age proof valid; transient retry recovers')
+    await reauth.click()
+    await page.waitForURL(url=>url.pathname==='/login',{timeout:120000})
+    assert.equal((await context.cookies()).find(c=>c.name===authCookieName)?.value,expiredAdmin)
     const login=await call(page,'/api/auth/login',{method:'POST',body:{identifierType:'email',identifier:a.email,password}})
     assert.equal(login.status,200)
     assert.equal(login.body?.user?.id,a.id)
@@ -327,6 +358,20 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const versionAfter=await page.locator('html').getAttribute('data-ecfc-account-scope');assert.ok(versionAfter?.startsWith(containerId+':'))
     const state=await call(page,endpoint);assert.equal(state.status,200);assert.equal(state.body?.data?.accounts?.length,2)
     assert.ok(!JSON.stringify(state.body).includes(groupCookie.value))
+    // Expiry of just the active privileged slot must not remove another
+    // already verified account. The container version and other slot remain.
+    const activeSlot=await db.webAccountSlot.findUniqueOrThrow({where:{containerId_userId:{containerId,userId:a.id}}})
+    await db.webAccountSlot.update({where:{id:activeSlot.id},data:{expiresAt:new Date(Date.now()-1000)}})
+    try{
+      const recoveryHeaders={cookie:syntheticCookie,'x-ecfc-account-container':state.body.data.view.containerId,'x-ecfc-account-generation':state.body.data.view.generation}
+      const recovery=await context.request.get(origin+endpoint,{headers:recoveryHeaders})
+      assert.equal(recovery.status(),200)
+      const rows=(await recovery.json()).data.accounts
+      assert.equal(rows.find((row:{uid:number})=>row.uid===a.uid)?.status,'EXPIRED')
+      assert.equal(rows.find((row:{uid:number})=>row.uid===b.uid)?.status,'VALID')
+      assert.equal((await context.request.get(origin+'/api/auth/me',{headers:recoveryHeaders})).status(),401)
+    }finally{await db.webAccountSlot.update({where:{id:activeSlot.id},data:{expiresAt:activeSlot.expiresAt}})}
+    console.info('[isolated account recovery] expired administrator slot retained beside valid member; no business actor admitted')
 
     if(draftLifecycleQa){
       const view=state.body.data.view
