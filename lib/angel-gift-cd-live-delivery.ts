@@ -31,20 +31,31 @@ export async function resolveLiveCdGrant(viewer:Viewer,query:Lookup):Promise<Gra
         (query.by==='clip'&&query.target.clipId!==clip.revision))return null
       const owned=Boolean(await prisma.userBadge.findFirst({where:{userId:viewer.id,badgeId:clip.badgeId,status:'ACTIVE',revokedAt:null,
         OR:[{expiresAt:null},{expiresAt:{gt:now}}]},select:{id:true}}))
-      const prize=await prisma.pharmacyPrize.findFirst({where:{
+      // Existing opened/paused/ended rights remain unchanged.
+      const requested=query.by==='selection'?{id:query.selection.prizeId,campaignId:query.selection.campaignId}:{}
+      let prize=await prisma.pharmacyPrize.findFirst({where:{
         type:'BADGE',badgeId:clip.badgeId,enabled:true,weight:{gt:0},
-        // The campaign page derives ACTIVE from published SCHEDULED + elapsed
-        // start time. Do not require an administrator to rewrite the stored
-        // enum after opening. Future or malformed schedules and DRAFT remain
-        // denied, including direct revision audio requests.
         Campaign:{OR:[
           {status:{in:['ACTIVE','PAUSED','ENDED']},OR:[{startsAt:null},{startsAt:{lte:now}}]},
           {status:'SCHEDULED',startsAt:{lte:now}},
         ]},
         Badge:{isActive:true,isEnabled:true,...(!owned?{visibility:'PUBLIC'}:{})},
-        ...(!owned?{isHidden:false}:{}),
-        ...(query.by==='selection'?{id:query.selection.prizeId,campaignId:query.selection.campaignId}:{})
+        ...(!owned?{isHidden:false}:{}), ...requested,
       },select:{id:true,campaignId:true},orderBy:{id:'asc'}})
+      if(!prize){
+        // Only the already announced next round may expose future clips.
+        // Neither ownership nor a guessed clip revision grants hidden art/audio.
+        const upcoming=await prisma.pharmacyCampaign.findFirst({where:{
+          status:{notIn:['DRAFT','ENDED']},startsAt:{gt:now},OR:[{endsAt:null},{endsAt:{gt:now}}],
+        },orderBy:[{startsAt:'asc'},{createdAt:'asc'},{id:'asc'}],select:{id:true}})
+        if(upcoming&&(query.by!=='selection'||query.selection.campaignId===upcoming.id)){
+          prize=await prisma.pharmacyPrize.findFirst({where:{
+            type:'BADGE',badgeId:clip.badgeId,enabled:true,weight:{gt:0},isHidden:false,
+            Campaign:{id:upcoming.id,status:{notIn:['DRAFT','ENDED']},startsAt:{gt:now},OR:[{endsAt:null},{endsAt:{gt:now}}]},
+            Badge:{isActive:true,isEnabled:true,visibility:'PUBLIC'}, ...requested,
+          },select:{id:true,campaignId:true},orderBy:{id:'asc'}})
+        }
+      }
       if(!prize)return null
       const identity={clipId:clip.revision,revision:clip.revision,songId:clip.songId}
       return {
