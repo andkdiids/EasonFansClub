@@ -1006,7 +1006,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
       </div></> : campaignLoading ? <p className="angel-gift-campaign-loading" role="status" aria-live="polite">正在加载所选主题的奖池与参与记录…</p> : <>{upcomingPreview}<section className="angel-gift-empty-state"><h2>药房尚未开出本期处方</h2><p>当前暂无正在进行的主题，待开始主题仅作为下期预告展示。</p></section></>}
 
       {cdPreview ? <CdPrizeDetails selection={cdPreview} reduced={reducedMotion}
-        onClose={() => { gestures.cancel(); setCdPreview(null) }} deck={deck} overlay={deckSurface} /> : result && !phase ? null : deckSurface}
+        onClose={() => { gestures.cancel(); setCdPreview(null) }} deck={deck} overlay={deckSurface} loadedBadgeId={loaded?.disc.badgeId} /> : result && !phase ? null : deckSurface}
       {drawConfirmation ? <DrawConfirmationModal drawCount={drawConfirmation} campaignComplete={campaignComplete} cost={campaign?.drawCost || 0} onCancel={cancelDrawConfirmation} onConfirm={confirmDraw} /> : null}
       {recycleAllConfirm ? <RecycleAllConfirmationModal recyclableCount={data.duplicate.recyclableCount} recyclableTypeCount={data.duplicate.recyclableTypeCount} rewardAmount={data.duplicate.recyclableReward} onCancel={() => setRecycleAllConfirm(false)} onConfirm={() => { setRecycleAllConfirm(false); void recycleAll() }} /> : null}
 

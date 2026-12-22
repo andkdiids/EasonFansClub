@@ -74,8 +74,9 @@ export function CdPrizeArt({ prize, play, admin = false, className = '', waitFor
   </span>
 }
 
-export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false, deck, overlay }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean; deck?: CdDeckInteraction; overlay?: ReactNode }) {
+export function CdPrizeDetails({ selection, onClose, admin = false, reduced = false, deck, overlay, loadedBadgeId }: { selection: CdInspectSelection; onClose: () => void; admin?: boolean; reduced?: boolean; deck?: CdDeckInteraction; overlay?: ReactNode; loadedBadgeId?: string | null }) {
   const { prize, origin, index, theme, caseTitle, opener, cabinet, printSource } = selection
+  const discInPlayer=!!loadedBadgeId && prize.type==='BADGE' && prize.badgeId===loadedBadgeId
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const savedFocus = useRef<HTMLElement | null>(null)
@@ -96,6 +97,11 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const staticBadge = interactiveBadge && !prize.motion
   const discPrintZoom = (staticBadge ? 1.28 / (.94 * .92) : 1.28) * Math.max(artAspect, 1 / artAspect)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
+  useEffect(()=>{
+    if(!discInPlayer)return
+    if(view!=='opening'&&view!=='disc')setView('disc')
+    setMotionStatus('static')
+  },[discInPlayer,view])
   // Return to the exact captured shelf print before the case travels home.
   // Keep one plate across seating instead of fading back to the shelf poster mid-preview.
   // Mount a still print behind the closed lid. The first open disc and the
@@ -125,7 +131,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     if (initiated.current) return
     initiated.current = true
     if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
-    const needsMorph = view === 'badge' || view === 'to-badge' || view === 'to-disc'
+    const needsMorph = !discInPlayer && (view === 'badge' || view === 'to-badge' || view === 'to-disc')
     setReturningBadge(needsMorph)
     // The live slot can reflow while the dialog is open. The opening snapshot is not a landing target.
     const face = opener.querySelector('[data-cd-case-front]') ?? opener
@@ -140,7 +146,7 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
       } as CSSProperties)
     }
     setClosing(true)
-    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1840)
+    timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : discInPlayer || view === 'disc' ? 900 : 1840)
   }
   const closeAction = useRef(close)
   closeAction.current = close
@@ -174,12 +180,12 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     }
   }, [historyKey, opener])
 
-  return <dialog ref={ref} className={css.inspectDialog} style={landingStyle ? { ...sourceStyle, ...landingStyle } : sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
+  return <dialog ref={ref} className={css.inspectDialog} style={landingStyle ? { ...sourceStyle, ...landingStyle } : sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-disc-in-player={discInPlayer || undefined} data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className={css.inspectFlight} data-inspect-flight="">
-      {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
-      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil inspection={
+      {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} emptyDisc={discInPlayer} /></div> : null}
+      <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil emptyDisc={discInPlayer} inspection={discInPlayer ? undefined :
         <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge) || undefined}>
           <div className={css.inspectTexture} style={{'--disc-print-zoom':discPrintZoom} as CSSProperties} data-static-print={staticBadge || undefined} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}
             onPointerDownCapture={deck?.canLoad(prize) && view === 'badge' ? event => {
@@ -202,11 +208,11 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     </div>
     <div className={css.inspectControls}>
       <button ref={closeRef} type="button" className={css.detailClose} onClick={() => close()} aria-label="关闭奖品详情">×</button>
-      {prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
+      {!discInPlayer && prize.motion && (motionStatus === 'loading' || motionStatus === 'failed') ? <span className={css.peekMotion} role="status">{motionStatus === 'loading' ? '动态素材加载中…' : '暂时无法播放动态素材，此处显示静态封面。'}</span> : null}
       {view === "badge" && !closing ? <>
       {prize.type !== 'BADGE' ? <div className={css.inspectMeta}><strong>{prize.title}</strong></div> : null}
       </> : null}
-      {deck&&(deck.canQuickPlay?.(prize)??deck.canLoad(prize)) ? <CdLoadButton deck={deck} prize={prize}
+      {!discInPlayer&&deck&&(deck.canQuickPlay?.(prize)??deck.canLoad(prize)) ? <CdLoadButton deck={deck} prize={prize}
         blocked={closing || (view !== 'disc' && view !== 'badge') || preparingGif}
         onLift={() => { if(view === 'badge') setView(reduced ? 'disc' : 'to-disc') }}
         onRollback={view === 'badge' ? () => setView(reduced ? 'badge' : 'to-badge') : undefined} /> : null}
@@ -334,14 +340,14 @@ function DrawDiscMark() {
 }
 
 type MysteryProps = {
-  inspection?: ReactNode; showDiscTexture?: boolean; showDiscFoil?: boolean; theme: CdShelfTheme } & (
+  inspection?: ReactNode; showDiscTexture?: boolean; showDiscFoil?: boolean; emptyDisc?: boolean; theme: CdShelfTheme } & (
   { title: string; browsing?: never } |
   { title?: never; browsing: { prize: CdPrize; palette: string; cabinet: boolean; caseTitle: string; printSource?: string } }
 )
 
-function Mystery({ title, theme, browsing, inspection, showDiscTexture, showDiscFoil }: MysteryProps) {
+function Mystery({ title, theme, browsing, inspection, showDiscTexture, showDiscFoil, emptyDisc }: MysteryProps) {
   return <div className={css.mystery}>
-    <div className={css.tray} data-inspect-tray={Boolean(browsing) || undefined}>{browsing ? <SleeveImage prize={browsing.prize} /> : null}<JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" /><div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} backingOnly={showDiscTexture} printSource={browsing.printSource} showFoil={showDiscFoil} /> : null}<DiscHub />{browsing ? <span className={css.discEtching} /> : null}</div>{inspection}</div>
+    <div className={css.tray} data-inspect-tray={Boolean(browsing) || undefined} data-empty-disc={emptyDisc || undefined}>{browsing ? <SleeveImage prize={browsing.prize} /> : null}<JewelEdges caseTitle={browsing?.caseTitle ?? title} /><span className={css.trayHub} aria-hidden="true" />{!emptyDisc?<div className={css.disc} data-printed={Boolean(browsing) || undefined}>{browsing ? <CdDiscInk prize={browsing.prize} cabinet={browsing.cabinet} backingOnly={showDiscTexture} printSource={browsing.printSource} showFoil={showDiscFoil} /> : null}<DiscHub />{browsing ? <span className={css.discEtching} /> : null}</div>:null}{inspection}</div>
     <div className={css.lid} data-inspect-lid={Boolean(browsing) || undefined}>
       <JewelEdges lid />
       {browsing ? <JewelFront prize={browsing.prize} palette={browsing.palette} cabinet={browsing.cabinet} hinged /> : <>
