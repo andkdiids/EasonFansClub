@@ -81,18 +81,25 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
   const complete = useRef(onClose)
   complete.current = onClose
   const timer = useRef(0)
-  const settleTimer = useRef(0)
   const initiated = useRef(false)
   const historyKey = useId()
   const [closing, setClosing] = useState(false)
   const [view, setView] = useState<'opening' | 'disc' | 'to-badge' | 'badge' | 'to-disc'>(reduced ? 'disc' : 'opening')
   const [returningBadge, setReturningBadge] = useState(false)
-  const [returningPrint, setReturningPrint] = useState(false)
+  const [revealedPlate, setRevealedPlate] = useState(false)
+  const [landingStyle, setLandingStyle] = useState<CSSProperties>()
   const [artAspect, setArtAspect] = useState(1)
   const interactiveBadge = Boolean(prize.badgeId && prize.image)
+  // Bare museum art occupies 94% of its stage, then 92% of the art well.
+  // Match the original print's full-bleed 1.28 scale when the still badge seats.
+  const staticBadge = interactiveBadge && !prize.motion
+  const discPrintZoom = (staticBadge ? 1.28 / (.94 * .92) : 1.28) * Math.max(artAspect, 1 / artAspect)
   const [motionStatus, setMotionStatus] = useState<BadgeMuseumMotionStatus>('static')
   // Return to the exact captured shelf print before the case travels home.
-  const nativePrint = !returningPrint && view !== 'opening' && (motionStatus === 'playing' || view !== 'disc')
+  // Keep one plate across seating instead of fading back to the shelf poster mid-preview.
+  // Mount a still print behind the closed lid. The first open disc and the
+  // returned disc now use the same cropped pixels, not poster vs. museum art.
+  const nativePrint = staticBadge || (view !== 'opening' && (motionStatus === 'playing' || revealedPlate || view !== 'disc'))
   const expanded = !closing && (view === 'to-badge' || view === 'badge')
   // Do not begin a mask transition while the shared plate is about to swap its poster for a GIF.
   const preparingGif = !reduced && !!(prize.motion && prize.badgeId && prize.image) && (motionStatus === 'static' || motionStatus === 'loading')
@@ -119,9 +126,19 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     if (!alreadyBack && history.state?.ecfcCdInspection === historyKey) history.back()
     const needsMorph = view === 'badge' || view === 'to-badge' || view === 'to-disc'
     setReturningBadge(needsMorph)
+    // The live slot can reflow while the dialog is open. The opening snapshot is not a landing target.
+    const face = opener.querySelector('[data-cd-case-front]') ?? opener
+    const destination = face.isConnected ? face.getBoundingClientRect() : null
+    if (destination && destination.width > 0 && destination.height > 0) {
+      const width = Math.min(216, window.innerWidth * .48)
+      setLandingStyle({
+        '--return-x': 'calc(' + (destination.x + destination.width / 2) + 'px - 50vw)',
+        '--return-y': 'calc(' + (destination.y + destination.height / 2) + 'px - 49dvh)',
+        '--return-scale-x': Math.max(.05, destination.width / width),
+        '--return-scale-y': Math.max(.05, destination.height / (width / 1.13)),
+      } as CSSProperties)
+    }
     setClosing(true)
-    if (!needsMorph || reduced) setReturningPrint(true)
-    else settleTimer.current = window.setTimeout(() => setReturningPrint(true), 940)
     timer.current = window.setTimeout(() => complete.current(), reduced ? 0 : view === 'opening' ? 0 : view === 'disc' ? 900 : 1840)
   }
   const closeAction = useRef(close)
@@ -146,7 +163,6 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     // Body position is restored even if a mobile browser adjusts it for a modal.
     return () => {
       window.clearTimeout(timer.current)
-      window.clearTimeout(settleTimer.current)
       window.removeEventListener('popstate', handleBack)
       if (dialog.open) dialog.close()
       if (Math.abs(window.scrollY - originalY) > 1) window.scrollTo(originalX, originalY)
@@ -157,27 +173,30 @@ export function CdPrizeDetails({ selection, onClose, admin = false, reduced = fa
     }
   }, [historyKey, opener])
 
-  return <dialog ref={ref} className={css.inspectDialog} style={sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
+  return <dialog ref={ref} className={css.inspectDialog} style={landingStyle ? { ...sourceStyle, ...landingStyle } : sourceStyle} aria-label={prize.type === 'BADGE' ? prize.title + '勋章收藏卡' : prize.title} data-inspecting="" data-closing={closing || undefined} data-returning-badge={returningBadge || undefined} data-reduced={reduced || undefined}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className={css.inspectFlight} data-inspect-flight="">
       {closing && !reduced && view !== "opening" ? <div className={css.inspectLanding} data-inspect-landing="" aria-hidden="true"><JewelFront prize={prize} palette={swatches[index % swatches.length]} cabinet={cabinet} printSource={printSource} /></div> : null}
       <Mystery theme={theme} browsing={{ prize, palette: swatches[index % swatches.length], cabinet, caseTitle, printSource }} showDiscTexture={nativePrint} showDiscFoil inspection={
-        <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge && !returningPrint) || undefined}>
-          <div className={css.inspectTexture} style={{'--disc-print-zoom':1.28*Math.max(artAspect,1/artAspect)} as CSSProperties} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}
+        <div className={css.inspectReel} data-inspect-reel="" data-view={view} data-expanded={expanded || undefined} data-returning-disc={(!closing && view === "to-disc" || closing && returningBadge) || undefined}>
+          <div className={css.inspectTexture} style={{'--disc-print-zoom':discPrintZoom} as CSSProperties} data-static-print={staticBadge || undefined} data-native-print={nativePrint || undefined} data-turnable={interactiveBadge && view === 'badge' && !closing || undefined} data-grayscale={cabinet && !prize.owned && prize.type === "BADGE" && !expanded || undefined}
             onPointerDownCapture={deck?.canLoad(prize) && view === 'badge' ? event => {
-              if(event.pointerType === 'mouse' && !event.altKey) return // unmodified mouse drag still turns the badge
+              if(event.pointerType === 'mouse' && !event.altKey) return
               deck.begin(event,prize,()=>setView(reduced ? 'disc' : 'to-disc'),()=>setView(reduced ? 'badge' : 'to-badge'))
             } : undefined}
             onClickCapture={deck?.preventDragClick}>
-            {view === 'opening' ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
+            {view === 'opening' && !staticBadge ? null : prize.badgeId && prize.image ? <BadgeMuseumPreview name={prize.title} imageUrl={prize.image} maskUrl={getMuseumFoilMask(prize.image)} motionBadgeId={prize.motion ? prize.badgeId : undefined} adminMotion={admin} hideCaption bareArt onMotionStatus={setMotionStatus} onArtAspect={setArtAspect} onBareTap={view === 'badge' && !closing ? ()=>setView(reduced ? 'disc' : 'to-disc') : undefined} /> : <CdPrizeArt prize={prize} play={prize.motion} admin={admin} />}
           </div>
           <button type="button" className={css.inspectToggle} aria-label={view === "badge" ? "返回唱片" : "查看完整勋章"}
             data-manual={interactiveBadge && view === 'badge' || undefined}
             disabled={closing || (view !== "disc" && view !== "badge") || (view === "disc" && preparingGif)}
             onPointerDown={deck?.canLoad(prize) && view === 'disc' ? event => deck.begin(event,prize) : undefined}
             onClickCapture={deck?.preventDragClick}
-            onClick={() => setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))} />
+            onClick={() => {
+              if (view === "disc") setRevealedPlate(true)
+              setView(view === "badge" ? (reduced ? "disc" : "to-disc") : (reduced ? "badge" : "to-badge"))
+            }} />
         </div>} />
     </div>
     <div className={css.inspectControls}>

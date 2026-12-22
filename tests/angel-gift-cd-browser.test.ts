@@ -401,16 +401,37 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const shadow = await lid.evaluate(el=>getComputedStyle(el).boxShadow)
         assert.match(shadow, /inset/)
         assert.equal(shadow.split(/\),/).length, 1, "transparent lid has no detached cast shadow")
+        // Force real slot reflow while the case is out; the outgoing case must not land at its old size.
+        await page.locator('[data-borrowed] [data-cd-case-front]').evaluate((el:HTMLElement)=>{ el.style.width='87%';el.style.height='91%' })
         await details.locator("button[class*=detailClose]").click()
         const landing = details.locator("[data-inspect-landing] [data-disc-art]")
         await landing.waitFor({state:"attached"})
         const ink = await landing.evaluate(el=>{
           const source = document.querySelector("[data-borrowed] [data-disc-art]")!
+          const sourceFace=source.closest('[data-cd-case-front]')!.getBoundingClientRect()
+          const clone=el.closest('[data-inspect-landing]') as HTMLElement
+          const flight=clone.parentElement!
+          const fly=flight.getAnimations()[0]
+          const reveal=clone.getAnimations()[0]
+          if (!fly || !reveal) throw Error('missing return flight')
+          const beforeFlight=fly.effect!.getTiming().delay
+          const flightEnd=fly.effect!.getComputedTiming().endTime
+          if (beforeFlight === undefined || flightEnd === undefined) throw Error("missing return flight timing")
+          const originalFlyTime=fly.currentTime, originalRevealTime=reveal.currentTime
+          reveal.currentTime=beforeFlight
+          const opacityBeforeFlight=Number(getComputedStyle(clone).opacity)
+          fly.currentTime=flightEnd
+          const cloneFace=el.closest('[data-cd-case-front]')!.getBoundingClientRect()
+          fly.currentTime=originalFlyTime;reveal.currentTime=originalRevealTime
           return {source:source.getAttribute("src"),returning:el.getAttribute("src"),
-            scale:getComputedStyle(source).transform,landingScale:getComputedStyle(el).transform}
+            scale:getComputedStyle(source).transform,landingScale:getComputedStyle(el).transform,opacityBeforeFlight,
+            sizeError:Math.max(Math.abs(sourceFace.width-cloneFace.width),Math.abs(sourceFace.height-cloneFace.height)),
+            positionError:Math.max(Math.abs(sourceFace.x-cloneFace.x),Math.abs(sourceFace.y-cloneFace.y))}
         })
         assert.equal(ink.returning, ink.source, "final frame uses the exact on-shelf print")
         assert.equal(ink.landingScale, ink.scale, "no new zoom at the shelf hand-off")
+        assert.ok(ink.opacityBeforeFlight>.99, 'same print must already be settled before return movement')
+        assert.ok(ink.sizeError<2 && ink.positionError<2,'single-pose landing matches live slot: '+JSON.stringify(ink))
         await details.waitFor({state:"hidden"})
       }
       if (screenshotOnly) {
@@ -477,12 +498,57 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         const lid = (await detail.locator('[data-inspect-lid]').boundingBox())!
         assert.ok(lid.x >= 0 && lid.x + lid.width <= width, 'opened cover outside viewport: '+ JSON.stringify(lid))
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-art-wip.png')})
+        const discFace = detail.locator('[data-inspect-tray] [data-cd-disc-ink]')
+        const freezeFoil = {style:'[data-inspect-tray] :is([data-disc-foil],canvas,[data-badge-museum-motion-foil]) {visibility:hidden!important}'}
+        await reel.locator('img:not([alt=""]):not([hidden])').first().evaluate((img:HTMLImageElement)=>img.decode())
+        await page.waitForTimeout(260)
+        const beforeBounds=await discFace.boundingBox()
+        const beforeFace=await discFace.screenshot(freezeFoil)
         await verifyDiscMorph(detail, false)
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-badge-wip.png')})
-        await returnFromBadge(detail.locator('[data-inspect-reel]'))
+        const inAirTexture=await reel.locator('[data-native-print]').elementHandle()
+        assert.ok(inAirTexture,'revealed badge has a live plate')
+        await returnFromBadge(reel)
         await detail.locator('[data-view="disc"]').waitFor()
+        const seated=await reel.locator('[data-native-print]').evaluate((element,original)=>{
+          const backing=element.closest('[data-inspect-tray]')?.querySelector('[data-print-replaced]')
+          return {same:element===original,opacity:Number(getComputedStyle(element).opacity),holdsBacking:Boolean(backing)}
+        },inAirTexture)
+        assert.deepEqual(seated,{same:true,opacity:.84,holdsBacking:true},'no second fade or poster swap when seated')
+        const printFit=await reel.evaluate(el=>{
+          const art=el.querySelector<HTMLImageElement>('img:not([alt=""]):not([hidden])')!
+          const poster=el.closest('[data-inspect-tray]')!.querySelector<HTMLImageElement>('[data-disc-art]')!
+          const a=art.getBoundingClientRect(), b=poster.getBoundingClientRect()
+          return {ratio:a.width/b.width, dx:a.x+a.width/2-b.x-b.width/2, dy:a.y+a.height/2-b.y-b.height/2}
+        })
+        assert.ok(Math.abs(printFit.ratio-1)<.065 && Math.abs(printFit.dx)<3 && Math.abs(printFit.dy)<(width<=600?5:3),
+          'the still badge returns to the full-bleed imprint with the intentional mobile offset: '+JSON.stringify(printFit))
+        assert.deepEqual(await discFace.boundingBox(),beforeBounds,'the disc returns to the exact same position')
+        const afterFace=await discFace.screenshot(freezeFoil)
+        if(output){await writeFile(join(output,'disc-'+name+'-before.png'),beforeFace);await writeFile(join(output,'disc-'+name+'-after.png'),afterFace)}
+        const sharp=(await import('sharp')).default
+        const frames=await Promise.all([beforeFace,afterFace].map(png=>sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true})))
+        const [beforeRaster,afterRaster]=frames
+        assert.deepEqual(afterRaster.info,beforeRaster.info,'seating never changes the physical disc bounds')
+        const {width:discWidth,height:discHeight,channels}=beforeRaster.info
+        const lowerEdge=Math.floor(discHeight*.81)*discWidth*channels
+        // Browser subpixel compositing may vary by a few values on desktop.
+        // A badge outline emerging below the disc changes a band of pixels.
+        const bottomDelta=afterRaster.data.subarray(lowerEdge).reduce((sum,value,i)=>sum+Math.abs(value-beforeRaster.data[lowerEdge+i]),0)
+        assert.ok(bottomDelta/(afterRaster.data.length-lowerEdge)<.45,'no visible badge outline appears at the bottom after seating')
+        const delta=afterRaster.data.reduce((sum,value,i)=>sum+Math.abs(value-beforeRaster.data[i]),0)
+        assert.ok(delta/afterRaster.data.length<1,'the rest of the disc stays visually aligned, allowing live reflections')
+        await inAirTexture.dispose()
         if(output) await page.screenshot({path:join(output,'cd-'+name+'-disc-return.png')})
-        await detail.getByRole('button',{name:'关闭奖品详情'}).click()
+        await verifyDiscMorph(detail, false)
+        const closePlate=await reel.locator('[data-native-print]').elementHandle()
+        assert.ok(closePlate)
+        await page.keyboard.press('Escape')
+        await detail.locator('[data-inspect-landing]').waitFor({state:'attached'})
+        await page.waitForTimeout(1020)
+        assert.ok(await reel.locator('[data-native-print]').evaluate((element,original)=>element===original,closePlate),
+          'direct close must keep the same plate as the lid starts closing')
+        await closePlate.dispose()
         await detail.waitFor({state:'hidden'})
         assert.equal(await stage.locator('[data-borrowed]').count(),0)
         await page.getByRole('button',{name:/Recording Sessions II/}).click()
@@ -1050,10 +1116,26 @@ async function verifyAnimatedDisc(page:Page, details:import('playwright').Locato
   await page.waitForTimeout(230)
   const inAir=await returning.evaluate(el=>{
     const plate=el.querySelector('[data-native-print]')!
-    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim()}
+    const art=plate.querySelector('figure,.art')!
+    return {transform:Array.from(new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array()),hole:getComputedStyle(plate).getPropertyValue('--ecfc-inspect-hole').trim(),artScale:new DOMMatrixReadOnly(getComputedStyle(art).transform).a}
   })
   assert.ok(inAir.transform.every((value,index)=>Math.abs(value-raised[index])<.01),'the badge stays at the viewing position while its center hole forms')
   assert.ok(parseFloat(inAir.hole)>0,'the disc aperture starts forming before the reward moves toward the tray')
+  assert.ok(Math.abs(inAir.artScale-1)<.02,'the disc art must not enlarge in the air: '+inAir.artScale)
+  const scalePath=await returning.evaluate(el=>{
+    const art=el.querySelector('[data-native-print] > :is(figure,.art)')!
+    const animations=el.getAnimations()
+    const previous=animations.map(animation=>animation.currentTime)
+    const result=[0,120,230,460,535,595,675,755,880].map(ms=>{
+      for(const animation of animations)animation.currentTime=ms
+      const parent=new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      const child=new DOMMatrixReadOnly(getComputedStyle(art).transform)
+      return Math.hypot(parent.m11,parent.m12,parent.m13)*child.a
+    })
+    animations.forEach((animation,index)=>{animation.currentTime=previous[index]})
+    return result
+  })
+  assert.ok(Math.max(...scalePath)<=Math.max(scalePath[0],scalePath.at(-1)!)+.015,'no transient zoom above the two intended poses: '+JSON.stringify(scalePath))
   await reel.and(details.locator('[data-view="disc"]')).waitFor()
   assert.ok(await gif.evaluate((el,previous)=>el===previous,node),'same motion node after closing back to disc')
   assert.equal(await gif.evaluate((el:HTMLImageElement)=>el.currentSrc),initial.src,'same GIF timeline URL')
