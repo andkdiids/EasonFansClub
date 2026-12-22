@@ -59,7 +59,8 @@ jobs:
           pnpm install --frozen-lockfile
           git show "$LISTEN_BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/listen-base.prisma"
           pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$RUNNER_TEMP/listen-base.prisma" --script > "$RUNNER_TEMP/listen-base.sql"
-          pnpm exec prisma db execute --file "$RUNNER_TEMP/listen-base.sql" --schema prisma/schema.prisma
+          # Explicit client encoding preserves non-BMP defaults (e.g. BirthdayMessage.title).
+          mysql --default-character-set=utf8mb4 --protocol=TCP -h 127.0.0.1 -P 33426 -uroot ecfc_guess_song_qa < "$RUNNER_TEMP/listen-base.sql"
           pnpm exec prisma db execute --file prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma db execute --file prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code

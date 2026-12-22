@@ -434,7 +434,8 @@ test('用户播放使用同源受保护音频接口而不是COS临时签名URL',
   const route = source('app/api/entertainment/guess-song/sessions/[sessionId]/audio/route.ts')
   assert.match(service, /audioUrl = `\/api\/entertainment\/guess-song\/sessions/)
   assert.match(route, /requireRequestUser\(request\)/)
-  assert.match(route, /streamProtectedGuessSongAudio\(request, source\.storagePath\)/)
+  assert.match(route, /streamProtectedGuessSongAudio\(request, source\.storagePath, \{ reportListenTiming: true \}\)/)
+  assert.match(route, /streamAuthorizedGuessSongAudioGet\(request, source\.storagePath, legacy\)/)
   assert.doesNotMatch(service, /createGuessSongSignedUrl/)
 })
 
