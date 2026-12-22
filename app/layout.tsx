@@ -12,8 +12,9 @@ import { MusicPlayerProvider } from '@/components/music/MusicPlayerProvider'
 import { CdMusicRoot } from '@/components/CdMusicRoot'
 import { cookies } from 'next/headers'
 import { authCookieName } from '@/lib/auth-cookie'
-import { getWebAccountRequestActor, getWebAccountRecoveryView } from '@/lib/web-account-ingress'
-import { webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
+import { getWebAccountRequestActor, getWebAccountRecoveryView, getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
+import { legacyAccountDocumentBootstrap, webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
+import { legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
 import { isWebAccountRuntimeEnabled } from '@/lib/web-account-runtime'
 import { WebAccountDocumentBoundary } from '@/components/WebAccountDocumentBoundary'
 import { createHash } from 'node:crypto'
@@ -120,6 +121,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const logoUrl = publicImageUrl(appearance?.images.navLogoUrl || appearance?.images.logoUrl)
   const accountActor = getWebAccountRequestActor()
   const documentView = accountActor && accountActor.userId === sessionUser?.id ? { containerId: accountActor.containerId, generation: String(accountActor.generation) } : null
+  const legacyView = !documentView && isWebAccountRuntimeEnabled() && sessionUser && cookieUser?.id === sessionUser.id
+    ? getLegacyAccountRequestActor()?.view ?? legacyAccountViewFromTokenClaims(cookieUser) : null
   const cdEnabled=process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'&&Boolean(sessionUser)
   const cdScope=cdEnabled?createHash('sha256').update(documentView ? 'web-account:'+documentView.containerId+':'+documentView.generation : (await cookies()).getAll(authCookieName).map(c=>c.value).join('\n')).digest('hex'):''
   const shellUser = sessionUser ? {
@@ -156,6 +159,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view={documentView ? "1" : undefined} data-ecfc-account-scope={documentView ? documentView.containerId + ":" + documentView.generation : undefined}>
       <head>
         {documentView && <script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap(documentView) }} />}
+        {legacyView && <script dangerouslySetInnerHTML={{ __html: legacyAccountDocumentBootstrap(legacyView) }} />}
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
       </head>
       <body>

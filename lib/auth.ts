@@ -12,7 +12,7 @@ import { hasPasswordInvalidation } from '@/lib/auth-password-invalidation'
 import { publicModerationUserName } from '@/lib/content-moderation'
 import { getEquippedBadgesForUser } from '@/lib/badge-service'
 import type { EquippedBadgeView } from '@/lib/badge-types'
-import { getWebAccountRequestActor } from '@/lib/web-account-ingress'
+import { getWebAccountRequestActor, getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
 import { webAccountCookieName } from '@/lib/web-account-web-policy'
 
 export { authCookieName, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
@@ -125,6 +125,8 @@ async function getWebCookieIdentity(cookieStore: Awaited<ReturnType<typeof cooki
 }
 
 export async function getSessionUserFromCookie() {
+  const pinned = getLegacyAccountRequestActor()
+  if (pinned) return pinned.user
   const cookieStore = await cookies()
   const enrolled = await getWebCookieIdentity(cookieStore)
   return enrolled ? enrolled.user : (await getLegacySessionUsersFromCookie(cookieStore))[0] || null
@@ -239,6 +241,8 @@ export async function getCurrentUserById(userId: string) {
 }
 
 export async function getCurrentUser() {
+  const pinned = getLegacyAccountRequestActor()
+  if (pinned) return pinned.user
   const cookieStore = await cookies()
   const enrolled = await getWebCookieIdentity(cookieStore)
   if (enrolled) return enrolled.user

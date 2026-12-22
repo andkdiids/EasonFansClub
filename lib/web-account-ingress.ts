@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { LegacyAccountActor } from './web-account-legacy-view'
+import { authCookieName } from './auth-cookie'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebAccountActor, WebAccountRecoveryView } from './web-account-store'
 import { parseWebAccountViewGeneration } from './web-account-session-fence'
@@ -16,16 +18,21 @@ const recoveryScope = recoveryShared[recoveryKey] ??= new AsyncLocalStorage<WebA
 export const getWebAccountRecoveryView = () => recoveryScope.getStore()
 
 export const getWebAccountRequestActor = () => scope.getStore()
+const legacyKey = Symbol.for('ecfc.web-account.legacy-view-context.v1')
+const legacyShared = globalThis as typeof globalThis & { [legacyKey]?: AsyncLocalStorage<LegacyAccountActor> }
+const legacyScope = legacyShared[legacyKey] ??= new AsyncLocalStorage<LegacyAccountActor>()
+export const getLegacyAccountRequestActor = () => legacyScope.getStore()
 
 type Resolver = (handle: string) => Promise<WebAccountActor | null>
 type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>
 
-export function webAccountCookieValues(cookieHeader?: string) {
+export function webAccountCookieValues(cookieHeader?: string) { return namedCookieValues(cookieHeader, webAccountCookieName) }
+function namedCookieValues(cookieHeader: string | undefined, name: string) {
   return (cookieHeader ?? '').split(';').flatMap((entry) => {
     const trimmed = entry.trim()
-    if (trimmed === webAccountCookieName) return ['']
-    if (!trimmed.startsWith(webAccountCookieName + '=')) return []
-    return [trimmed.slice(webAccountCookieName.length + 1)]
+    if (trimmed === name) return ['']
+    if (!trimmed.startsWith(name + '=')) return []
+    return [trimmed.slice(name.length + 1)]
   })
 }
 
@@ -77,6 +84,7 @@ export function withWebAccountIngress(
   edgeSecret?: () => string | undefined,
   resolveRecovery?: (handle: string) => Promise<WebAccountRecoveryView | null>,
   paths?: WebAccountDocumentPaths,
+  resolveLegacy?: (tokens: string[]) => Promise<LegacyAccountActor | null>,
 ): Handler {
   return async (request, response) => {
     // Never trust an admission header supplied by a client, even on legacy traffic.
@@ -85,19 +93,33 @@ export function withWebAccountIngress(
       if (request.rawHeaders[i].toLowerCase() === webAccountAdmissionHeader) request.rawHeaders.splice(i, 2)
     }
     const handles = webAccountCookieValues(request.headers.cookie)
+    const path = request.url?.split('?')[0]
+    const legacyOwner = request.headers['x-ecfc-account-legacy-owner']
+    const legacyVersion = request.headers['x-ecfc-account-legacy-session']
+    const hasLegacyView = legacyOwner !== undefined || legacyVersion !== undefined
     const mediaRead = readWebAccountMediaReadView(request.url ?? '')
     if (mediaRead.present && (!mediaRead.view || !['GET','HEAD'].includes(request.method ?? ''))) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     if (handles.length === 0) {
       if (mediaRead.present || request.headers['x-ecfc-account-container'] !== undefined
         || request.headers['x-ecfc-account-generation'] !== undefined) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+      // Older unpinned management HEAD probes are independently verified by
+      // the route and cannot return private user data.
+      if (hasLegacyView && !(path === '/api/auth/web-accounts' && request.method === 'HEAD' && legacyVersion === undefined)) {
+        if (!enabled() || !resolveLegacy || request.headers.authorization !== undefined || typeof legacyOwner !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(legacyOwner) || typeof legacyVersion !== 'string' || !/^[a-f0-9]{64}$/.test(legacyVersion)) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+        let pinned: LegacyAccountActor | null
+        try { pinned = await resolveLegacy(namedCookieValues(request.headers.cookie, authCookieName)) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+        if (!pinned || pinned.view.ownerId !== legacyOwner || pinned.view.sessionVersion !== legacyVersion || pinned.user.id !== legacyOwner) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+        response.setHeader('cache-control', 'private, no-store')
+        return legacyScope.run(Object.freeze({ ...pinned }), () => handle(request, response))
+      }
       return handle(request, response)
     }
     if (handles.length !== 1 || !handles[0]) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
 
-    const path = request.url?.split('?')[0]
     if (path === '/api/auth/web-accounts' && (request.method === 'GET' || request.method === 'HEAD' || request.method === 'POST')) {
       return handle(request, response)
     }
+    if (hasLegacyView) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     // Once enrolled, legacy login/register/logout cannot replace the group
     // or pretend to log out while other sessions remain. Use management only.
     if (request.method === 'POST' && path && ['/api/auth/login', '/api/auth/register', '/api/auth/logout'].includes(path)) {

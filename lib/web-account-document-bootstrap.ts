@@ -61,3 +61,34 @@ export function webAccountDocumentBootstrap(view: BrowserAccountView) {
     };
   })();`
 }
+/** Existing sessions keep their normal JWT; once rendered, a legacy document
+ * is pinned to its original effective owner and session issue version. */
+export function legacyAccountDocumentBootstrap(view: Readonly<{ ownerId:string;sessionVersion:string }>) {
+  if(!/^[a-z0-9_-]{1,80}$/i.test(view.ownerId)||!/^[a-f0-9]{64}$/.test(view.sessionVersion))throw new TypeError('Invalid legacy document view')
+  return `(function(){
+    var view=${JSON.stringify(view)};
+    var send=window.fetch.bind(window);
+    var origin=window.location.origin;
+    var retired=false;
+    window.addEventListener("ecfc:account-view-invalidated",function(){retired=true;});
+    var stale=function(){return Promise.resolve(new Response(JSON.stringify({ok:false,code:"STALE_ACCOUNT_VIEW"}),{status:409,headers:{"content-type":"application/json","cache-control":"no-store"}}));};
+    window.fetch=function(input,init){
+      var request=input instanceof Request?input:null;
+      var url;
+      try{url=new URL(request?request.url:input instanceof URL?input.href:input,window.location.href)}catch(e){return send(input,init)}
+      if(url.origin!==origin)return send(input,init);
+      var credentials=init&&init.credentials!==undefined?init.credentials:request?request.credentials:"same-origin";
+      if(credentials==="omit")return send(input,init);
+      if(retired)return stale();
+      var mode=init&&init.mode!==undefined?init.mode:request?request.mode:"cors";
+      if(mode==="no-cors")return stale();
+      var headers=new Headers(init&&init.headers!==undefined?init.headers:request?request.headers:undefined);
+      var owner=headers.get("x-ecfc-account-legacy-owner");
+      var version=headers.get("x-ecfc-account-legacy-session");
+      if((owner!==null&&owner!==view.ownerId)||(version!==null&&version!==view.sessionVersion)||headers.has("x-ecfc-account-container")||headers.has("x-ecfc-account-generation"))return stale();
+      headers.set("x-ecfc-account-legacy-owner",view.ownerId);
+      headers.set("x-ecfc-account-legacy-session",view.sessionVersion);
+      return send(input,Object.assign({},init,{headers:headers,redirect:"error"}));
+    };
+  })();`
+}

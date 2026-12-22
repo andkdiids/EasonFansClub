@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import next from 'next'
 import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/dist/compiled/ws'
-import { authCookieName, getCurrentUserFromSessionToken } from './lib/auth'
+import { legacyAccountViewFromTokenClaims, type LegacyAccountActor } from './lib/web-account-legacy-view'
+import { authCookieName, getCurrentUserFromSessionToken, verifySessionToken } from './lib/auth'
 import { getClientIpFromHeaders } from './lib/client-ip'
 import { webAccountCookieValues, withWebAccountIngress } from './lib/web-account-ingress'
 import { admitWebAccountSocketMessage, attachWebAccountSocketFence, authorizeWebAccountSocketLease, readWebAccountSocketProtocol, sendWebAccountSocketFrame, type WebAccountSocketLease } from './lib/web-account-socket-fence'
@@ -279,6 +280,18 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
   }
 }
 
+async function resolveLegacyAccountView(tokens: string[]): Promise<LegacyAccountActor | null> {
+  for (const token of tokens) {
+    const claims = await verifySessionToken(token)
+    const view = legacyAccountViewFromTokenClaims(claims)
+    if (!claims) continue
+    const user = await getCurrentUserFromSessionToken(token)
+    if (!user) continue
+    return view && user.id === view.ownerId ? { view, user } : null
+  }
+  return null
+}
+
 async function start() {
   ensureRuntimeObservability()
   const dev = process.env.NODE_ENV === 'development'
@@ -302,7 +315,7 @@ async function start() {
     : null
 
   const accountDocumentPaths = isWebAccountRuntimeEnabled() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
-  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths)
+  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountRuntimeEnabled, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths, resolveLegacyAccountView)
   const server = createServer((request, response) => {
     void dispatch(request, response)
   })
