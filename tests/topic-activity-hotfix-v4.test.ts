@@ -1031,6 +1031,21 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   ])
   assert.ok(comparableBlocks.delete('WebAccountContainer'));assert.ok(comparableBlocks.delete('WebAccountSlot'))
   assert.equal(execFileSync('git',['hash-object','prisma/migrations/20261221070000_web_account_container/migration.sql'],gitOptions).trim(),'bdd7f1588c8f591a59aee6b09771e696c606e03d','exact reviewed additive Web account DDL')
+  assert.deepEqual(comparableBlocks.get('GuessSongPlaybackPreparation'), [
+    'sessionQuestionId String @id', 'requestKey String', 'audioVariantId String', 'expectedPlayCount Int',
+    'expiresAt DateTime', 'mediaFirstByteAt DateTime?', 'stallObservedAt DateTime?', 'stallCreditedAt DateTime?',
+    'GuessSongSessionQuestion GuessSongSessionQuestion @relation(fields: [sessionQuestionId], references: [id], onDelete: Cascade)',
+    '@@index([expiresAt])',
+  ])
+  assert.ok(comparableBlocks.delete('GuessSongPlaybackPreparation'))
+  const questionFields = comparableBlocks.get('GuessSongSessionQuestion')!
+  const preparationInverse = 'GuessSongPlaybackPreparation GuessSongPlaybackPreparation?'
+  assert.equal(questionFields.filter(field => field === preparationInverse).length, 1)
+  comparableBlocks.set('GuessSongSessionQuestion', questionFields.filter(field => field !== preparationInverse))
+  for (const [path, digest] of [
+    ['prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql', 'e18a6eba9cf9320cae4df77d874e8f11fb648a4f4d411d317474e9b079191576'],
+    ['prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql', '25b63f4fac1b9c83e9f9e49014fe27cf365da3a6bb0e4f7543d6a0d6a4685e8b'],
+  ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path)
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

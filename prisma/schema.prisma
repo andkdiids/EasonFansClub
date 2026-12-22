@@ -2449,6 +2449,20 @@ model UndercoverMatchResult {
   @@index([userId, createdAt])
 }
 
+model GuessSongPlaybackPreparation {
+  sessionQuestionId        String                   @id
+  requestKey               String
+  audioVariantId           String
+  expectedPlayCount        Int
+  expiresAt                DateTime
+  mediaFirstByteAt         DateTime?
+  stallObservedAt          DateTime?
+  stallCreditedAt          DateTime?
+  GuessSongSessionQuestion GuessSongSessionQuestion @relation(fields: [sessionQuestionId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
 model GuessSongPlayRequest {
   id                       String                   @id @default(cuid())
   requestKey               String
@@ -2562,6 +2576,7 @@ model GuessSongSessionQuestion {
   createdAt                DateTime               @default(now())
   sessionId                String
   questionId               String
+  GuessSongPlaybackPreparation GuessSongPlaybackPreparation?
   GuessSongPlayRequest     GuessSongPlayRequest[]
   GuessSongQuestion        GuessSongQuestion      @relation(fields: [questionId], references: [id])
   GuessSongSession         GuessSongSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)

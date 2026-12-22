@@ -21,7 +21,11 @@ module.exports = {
         ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
         // Keep existing browser groups supported even if enrollment is paused.
         WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1: "1",
-        WEB_MULTI_ACCOUNT_V1: "1"
+        WEB_MULTI_ACCOUNT_V1: "1",
+        // Deploy the additive Listen schema/reader first; activate only after protected media QA.
+        GUESS_SONG_PREPARED_PLAYBACK: "0",
+        GUESS_SONG_BUFFER_RECOVERY: "0",
+        GUESS_SONG_SINGLE_GET_AUDIO: "0"
       }
     },
     {
