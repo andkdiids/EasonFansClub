@@ -65,9 +65,10 @@ test('天使的礼物二次确认按药柜完成度和抽数统一判断', () =>
 test('天使的礼物今日提醒使用上海业务日并按主题隔离', () => {
   assert.equal(getAngelGiftShanghaiDateKey(new Date('2026-09-21T15:59:59.000Z')), '2026-09-21')
   assert.equal(getAngelGiftShanghaiDateKey(new Date('2026-09-21T16:00:00.000Z')), '2026-09-22')
-  assert.equal(getAngelGiftDrawConfirmationStorageKey('campaign-a', '2026-09-21'), 'angel-gift-confirm-suppress:campaign-a:2026-09-21')
-  assert.notEqual(getAngelGiftDrawConfirmationStorageKey('campaign-a', '2026-09-21'), getAngelGiftDrawConfirmationStorageKey('campaign-b', '2026-09-21'))
-  assert.notEqual(getAngelGiftDrawConfirmationStorageKey('campaign-a', '2026-09-21'), getAngelGiftDrawConfirmationStorageKey('campaign-a', '2026-09-22'))
+  assert.equal(getAngelGiftDrawConfirmationStorageKey('owner-a','campaign-a','2026-09-21'), 'angel-gift-confirm-suppress:v2:["owner-a","campaign-a","2026-09-21"]')
+  assert.notEqual(getAngelGiftDrawConfirmationStorageKey('owner-a','campaign-a','2026-09-21'), getAngelGiftDrawConfirmationStorageKey('owner-a','campaign-b','2026-09-21'))
+  assert.notEqual(getAngelGiftDrawConfirmationStorageKey('owner-a','campaign-a','2026-09-21'), getAngelGiftDrawConfirmationStorageKey('owner-a','campaign-a','2026-09-22'))
+  assert.notEqual(getAngelGiftDrawConfirmationStorageKey('owner-a','campaign-a','2026-09-21'),getAngelGiftDrawConfirmationStorageKey('owner-b','campaign-a','2026-09-21'))
 })
 
 test('管理员配置要求启用时提供正整数，关闭时旧主题保持默认关闭', () => {
@@ -107,7 +108,7 @@ test('批量事务先锁用户并预校验完整费用与每日/主题额度', (
 test('前端确认在抽取 API 之前，并使用单一 campaign 今日抑制偏好', () => {
   const client = read('components/AngelGiftClient.tsx')
   assert.match(client, /shouldConfirmAngelGiftDraw/)
-  assert.match(client, /getAngelGiftDrawConfirmationStorageKey\(campaignId, dateKey\)/)
+  assert.match(client, /getAngelGiftDrawConfirmationStorageKey\(user\.id,campaignId,dateKey\)/)
   assert.match(client, /setDrawConfirmation\(requestedCount\)/)
   assert.match(client, /onConfirm=\{confirmDraw\}/)
   assert.match(client, /collection\.collectionComplete/)

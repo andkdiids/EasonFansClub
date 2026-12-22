@@ -764,20 +764,20 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   }
 
   function isDrawConfirmationSuppressedToday(campaignId: string) {
-    if (typeof window === 'undefined') return false
+    if (typeof window === 'undefined'||!user?.id) return false
     try {
       const dateKey = getAngelGiftShanghaiDateKey()
-      return window.localStorage.getItem(getAngelGiftDrawConfirmationStorageKey(campaignId, dateKey)) === '1'
+      return window.localStorage.getItem(getAngelGiftDrawConfirmationStorageKey(user.id,campaignId,dateKey)) === '1'
     } catch {
       return false
     }
   }
 
   function suppressDrawConfirmationToday(campaignId: string) {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined'||!user?.id) return
     try {
       const dateKey = getAngelGiftShanghaiDateKey()
-      window.localStorage.setItem(getAngelGiftDrawConfirmationStorageKey(campaignId, dateKey), '1')
+      window.localStorage.setItem(getAngelGiftDrawConfirmationStorageKey(user.id,campaignId,dateKey), '1')
     } catch {
       // Private browsing and blocked storage should not prevent drawing.
     }

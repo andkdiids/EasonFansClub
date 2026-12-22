@@ -206,7 +206,7 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
         const expiresAt = new Date(now.getTime() + lifetimeSeconds * 1000)
         const container = await tx.webAccountContainer.create({ data: { handleDigest: digest, expiresAt, createdAt:now }, select: containerSelect })
         const slot = await tx.webAccountSlot.create({
-          data: { ...login, containerId: container.id, lastUsedAt: now, expiresAt: new Date(Math.min(login.expiresAt.getTime(), expiresAt.getTime())) },
+          data: { userId:login.userId, authenticatedAt:login.authenticatedAt, containerId: container.id, lastUsedAt: now, expiresAt: new Date(Math.min(login.expiresAt.getTime(), expiresAt.getTime())) },
           select: slotSelect,
         })
         await tx.webAccountContainer.update({ where: { id: container.id }, data: { activeSlotId: slot.id } })

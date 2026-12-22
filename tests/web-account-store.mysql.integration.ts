@@ -149,7 +149,7 @@ test('eight simultaneous enrollment attempts converge into one browser group, an
   const db=new PrismaClient({datasources:{db:{url}}})
   const now=new Date('2098-04-01T00:00:00Z')
   const a='synthetic-enrollment-a',b='synthetic-enrollment-b'
-  const proof={userId:a,authenticatedAt:now,expiresAt:new Date(now.getTime()+600000)}
+  const proof={userId:a,authenticatedAt:now,expiresAt:new Date(now.getTime()+600000),sessionNonce:'00000000-0000-4000-8000-000000000001'}
   const handle=deriveWebAccountEnrollmentHandle(proof,'https://ecfc.fans','fixture-only-secret-0123456789abcdef')!
   const digest=digestWebAccountHandle(handle)!
   try {

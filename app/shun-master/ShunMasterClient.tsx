@@ -185,13 +185,13 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       setBox(data)
       if (data.enabled) {
         const acquisition = data.history.find((entry) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(entry.type))
-        try { setNewItems(!!acquisition && sessionStorage.getItem('ecfc-shun-last-viewed-item') !== acquisition.id) }
+        try { setNewItems(!!acquisition && (!sessionUserId||sessionStorage.getItem('ecfc-shun-last-viewed-item:'+sessionUserId) !== acquisition.id)) }
         catch { setNewItems(false) }
       }
     } catch {
       // A box refresh is independent of fee settlement and the letter flow.
     }
-  }, [])
+  }, [sessionUserId])
   useEffect(() => {
     const refresh = () => void loadItems()
     window.addEventListener('shun-item-acquired', refresh)
@@ -201,10 +201,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     if (!boxOpen || !box?.enabled) return
     const entry = box.history.find((row) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(row.type))
     if (entry) {
-      try { sessionStorage.setItem('ecfc-shun-last-viewed-item', entry.id) } catch { /* optional session storage */ }
+      try { if(sessionUserId)sessionStorage.setItem('ecfc-shun-last-viewed-item:'+sessionUserId, entry.id) } catch { /* optional session storage */ }
     }
     setNewItems(false)
-  }, [box, boxOpen])
+  }, [box, boxOpen,sessionUserId])
 
   const statusRequest = useRef(0)
   const loadStatus = useCallback(async () => {
