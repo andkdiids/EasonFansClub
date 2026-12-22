@@ -39,8 +39,9 @@ jobs:
       DATABASE_URL: mysql://root:local_guess_song_qa_463553f4@127.0.0.1:33426/ecfc_guess_song_qa
       GUESS_SONG_PREPARATION_QA_PORT: '33426'
       MYSQL_PWD: local_guess_song_qa_463553f4
-      # This is the exact official schema before combining the reviewed Listen commits.
-      LISTEN_BASE_SHA: ea3feacfa852d7e604f37de92cf9438309fa2983
+      # Use the actual PR base so unrelated additive migrations already merged into
+      # main (e.g. draft lifecycle) are in the isolated baseline, not counted as Listen drift.
+      LISTEN_BASE_SHA: ${{ github.event.pull_request.base.sha || '240c161d136d88bb8d71f11784793eec412b9fb1' }}
     steps:
       - uses: actions/checkout@v4
         with:
