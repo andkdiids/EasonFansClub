@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
 import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
 import { isWebAccountRuntimeEnabled, webAccountStore as store } from '@/lib/web-account-runtime'
+import { revokeWebAccountSockets } from '@/lib/web-account-socket-fence'
 import { parseWebAccountViewGeneration } from '@/lib/web-account-session-fence'
 import { sameOriginWebAccountMutation, webAccountCookieName, webAccountCookieOptions, webAccountPolicy } from '@/lib/web-account-web-policy'
 
@@ -180,6 +181,7 @@ export async function POST(request: NextRequest) {
     if (body.action === 'switch') {
       if (!slotId || ['active', 'all'].includes(slotId)) return reply('INVALID_INPUT')
       const result = await store.switch(handle, view, slotId)
+      if (result.code === 'SWITCHED') revokeWebAccountSockets(containerId, result.actor.generation)
       return result.code === 'SWITCHED' ? reply(result.code, { view: { containerId, generation: String(result.actor.generation) } }) : reply(result.code)
     }
     if (body.action === 'add' || body.action === 'reverify') {
@@ -193,6 +195,7 @@ export async function POST(request: NextRequest) {
       if (proof.code === 'INVALID_INPUT') return reply(proof.code, { errors: proof.errors, message: proof.message })
       if (proof.code !== 'VERIFIED') return reply(proof.code)
       const result = await store.addOrReverify(handle, view, proof.login, policy.maxSlots, body.action === 'reverify' ? slotId! : undefined)
+      if (result.code === 'SAVED') revokeWebAccountSockets(containerId, result.actor.generation)
       return result.code === 'SAVED' ? reply(result.code, { view: { containerId, generation: String(result.actor.generation) } }) : reply(result.code)
     }
     if (body.action === 'remove' || body.action === 'logout-active' || body.action === 'logout-all') {
@@ -200,6 +203,8 @@ export async function POST(request: NextRequest) {
       if (body.action === 'logout-all' && body.confirmed !== true) return reply('INVALID_INPUT')
       const target = body.action === 'logout-all' ? 'all' : body.action === 'logout-active' ? 'active' : slotId!
       const result = await store.remove(handle, view, target)
+      if (result.code === 'REMOVED') revokeWebAccountSockets(containerId, result.generation)
+      else if (result.code === 'LOGGED_OUT') revokeWebAccountSockets(containerId)
       const response = result.code === 'REMOVED'
         ? reply(result.code, { view: { containerId, generation: String(result.generation) }, hasActiveAccount: Boolean(result.activeSlotId) })
         : reply(result.code)

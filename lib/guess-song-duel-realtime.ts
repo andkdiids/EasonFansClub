@@ -1,3 +1,4 @@
+import { sendWebAccountSocketFrame } from './web-account-socket-fence'
 import type { WebSocket } from 'next/dist/compiled/ws'
 import {
   finalizeDuelQuestion,
@@ -35,13 +36,7 @@ type DuelSocket = WebSocket & {
 type MatchTimer = ReturnType<typeof setTimeout>
 
 function safeSend(socket: DuelSocket, event: DuelRealtimeEvent) {
-  if (socket.readyState !== OPEN_STATE) return false
-  try {
-    socket.send(JSON.stringify(event))
-    return true
-  } catch {
-    return false
-  }
+  return sendWebAccountSocketFrame(socket, JSON.stringify(event))
 }
 
 function errorMessage(error: unknown) {

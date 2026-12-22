@@ -79,8 +79,9 @@ function AccountNotificationProvider({ children, userId, initialSummary }: Notif
     }
 
     const tabId = tabIdRef.current || (tabIdRef.current = createTabId())
+    const accountScope = document.documentElement.dataset.ecfcAccountScope
     const realtimeChannel = 'BroadcastChannel' in window
-      ? new BroadcastChannel(`eason-realtime:${userId}`)
+      ? new BroadcastChannel(`eason-realtime:${userId}${accountScope ? ':' + accountScope : ''}`)
       : null
     const privateChannel = 'BroadcastChannel' in window
       ? new BroadcastChannel(`eason-private-sync:${userId}`)

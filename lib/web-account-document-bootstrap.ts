@@ -15,7 +15,30 @@ export function webAccountDocumentBootstrap(view: BrowserAccountView) {
     var send=window.fetch.bind(window);
     var origin=window.location.origin;
     var retired=false;
-    window.addEventListener("ecfc:account-view-invalidated",function(){retired=true;});
+    var liveSockets=new Set();
+    window.addEventListener("ecfc:account-view-invalidated",function(){
+      retired=true;
+      liveSockets.forEach(function(socket){try{socket.close(1000,"account-view-changed")}catch(e){}});
+      liveSockets.clear();
+    });
+    var NativeSocket=window.WebSocket;
+    if(typeof NativeSocket==="function"){
+      window.WebSocket=class extends NativeSocket{
+        constructor(input,protocols){
+          var target=new URL(input,window.location.href);
+          var privateSocket=(target.protocol==="wss:"||target.protocol==="ws:"||target.protocol==="https:"||target.protocol==="http:")
+            && target.host===window.location.host
+            && ((window.location.protocol==="https:"&&(target.protocol==="wss:"||target.protocol==="https:"))||(window.location.protocol==="http:"&&(target.protocol==="ws:"||target.protocol==="http:")))
+            && ["/ws","/ws/duel","/ws/undercover","/ws/undercover-chat"].includes(target.pathname);
+          if(privateSocket){
+            if(retired||target.search||target.hash||protocols!==undefined)throw new Error("STALE_ACCOUNT_VIEW");
+            super(input,"ecfc-account-view-v1."+view.containerId+"."+view.generation);
+            liveSockets.add(this);
+            this.addEventListener("close",()=>liveSockets.delete(this),{once:true});
+          }else if(protocols===undefined)super(input);else super(input,protocols);
+        }
+      };
+    }
     var stale=function(){return Promise.resolve(new Response(JSON.stringify({ok:false,code:"STALE_ACCOUNT_VIEW"}),{status:409,headers:{"content-type":"application/json","cache-control":"no-store"}}));};
     window.fetch=function(input,init){
       var request=input instanceof Request?input:null;

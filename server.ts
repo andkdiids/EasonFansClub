@@ -6,6 +6,7 @@ import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/
 import { authCookieName, getCurrentUserFromSessionToken } from './lib/auth'
 import { getClientIpFromHeaders } from './lib/client-ip'
 import { webAccountCookieValues, withWebAccountIngress } from './lib/web-account-ingress'
+import { admitWebAccountSocketMessage, attachWebAccountSocketFence, authorizeWebAccountSocketLease, readWebAccountSocketProtocol, sendWebAccountSocketFrame, type WebAccountSocketLease } from './lib/web-account-socket-fence'
 import { loadWebAccountDocumentPaths } from './lib/web-account-document-paths'
 import { isWebAccountRuntimeEnabled, webAccountStore } from './lib/web-account-runtime'
 import { hasValidRequestOrigin } from './lib/security'
@@ -192,8 +193,34 @@ async function authorizeUpgrade(request: IncomingMessage, socket: Duplex) {
     return null
   }
 
-  // Enrolled sockets require a separate live identity check; never use a legacy cookie.
-  if (!mobileAttempted && webAccountCookieValues(request.headers.cookie).length > 0) {
+  // The subprotocol is an immutable, non-secret document precondition.
+  // It never replaces the browser cookie or allows a legacy fallback.
+  const accountHandles = webAccountCookieValues(request.headers.cookie)
+  const accountProtocol = readWebAccountSocketProtocol(request.headers['sec-websocket-protocol'])
+  if (accountHandles.length) {
+    if (!isWebAccountRuntimeEnabled() || accountHandles.length !== 1 || !accountHandles[0] || request.headers.authorization !== undefined || !accountProtocol) {
+      rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
+      return null
+    }
+    try {
+      const webAccountLease = await authorizeWebAccountSocketLease(accountHandles[0], request.headers['sec-websocket-protocol'], webAccountStore.resolve)
+      if (!webAccountLease) {
+        rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
+        return null
+      }
+      const { actor } = webAccountLease
+      if ((activeConnectionsByUser.get(actor.userId) || 0) >= maxConnectionsPerUser) {
+        rejectUpgrade(socket, 429, 'Too Many Requests', url.pathname)
+        return null
+      }
+      return { user: { id: actor.userId }, ip, channel: url.pathname === duelWebsocketPath ? 'duel' as const : url.pathname === undercoverWebsocketPath ? 'undercover' as const : url.pathname === undercoverChatWebsocketPath ? 'undercover-chat' as const : 'summary' as const, webAccountLease }
+    } catch {
+      rejectUpgrade(socket, 503, 'Service Unavailable', url.pathname)
+      return null
+    }
+  }
+  const rawProtocols = request.headers['sec-websocket-protocol']
+  if (accountProtocol || (typeof rawProtocols === 'string' && rawProtocols.toLowerCase().includes('ecfc-account-view-v1.'))) {
     rejectUpgrade(socket, 401, 'Unauthorized', url.pathname)
     return null
   }
@@ -286,8 +313,9 @@ async function start() {
     perMessageDeflate: false,
   })
 
-  websocketServer.on('connection', (socket: RealtimeSocket, request: IncomingMessage, auth: { user: { id: string }; ip: string; channel: 'summary' | 'duel' | 'undercover' | 'undercover-chat'; mobileSessionId?: string }) => {
+  websocketServer.on('connection', (socket: RealtimeSocket, request: IncomingMessage, auth: { user: { id: string }; ip: string; channel: 'summary' | 'duel' | 'undercover' | 'undercover-chat'; mobileSessionId?: string; webAccountLease?: WebAccountSocketLease }) => {
     const { user, ip } = auth
+    const accountFence = auth.webAccountLease ? attachWebAccountSocketFence(socket, auth.webAccountLease, webAccountStore.resolve) : null
     const path = requestUrl(request).pathname
     socket.isAlive = true
     socket.realtimeUserId = user.id
@@ -328,6 +356,7 @@ async function start() {
       if (closed) return
       closed = true
       if (reauthTimer) clearTimeout(reauthTimer)
+      accountFence?.dispose()
       realtimeSockets.delete(socket)
       removeFromHub()
       decrement(activeConnectionsByUser, user.id)
@@ -335,10 +364,10 @@ async function start() {
     }
 
     socket.on('pong', () => { socket.isAlive = true })
-    socket.on('message', (data: Buffer | string) => {
+    const handleMessage = (data: Buffer | string) => {
       const payload = String(data)
       if (payload === 'ping') {
-        if (socket.readyState === WsWebSocket.OPEN) socket.send('pong')
+        sendWebAccountSocketFrame(socket, 'pong')
         return
       }
       if (auth.channel === 'duel') {
@@ -354,6 +383,15 @@ async function start() {
         return
       }
       socket.close(1008, 'read-only realtime channel')
+    }
+    let pendingAccountMessages = 0
+    socket.on('message', (data: Buffer | string) => {
+      if (!accountFence) { handleMessage(data); return }
+      // Each command is admitted by the current container; never use a newly
+      // active actor to complete queued work from the previous document.
+      if (pendingAccountMessages >= 32) { accountFence.retire(1011); return }
+      pendingAccountMessages++
+      void admitWebAccountSocketMessage(socket).then(valid => { if (valid && accountFence.isLive()) handleMessage(data) }).finally(() => { pendingAccountMessages-- })
     })
     socket.on('close', (code) => {
       cleanup()
@@ -398,7 +436,7 @@ async function start() {
         continue
       }
       socket.isAlive = false
-      socket.ping()
+      void admitWebAccountSocketMessage(socket).then(valid => { if (valid && socket.readyState === WsWebSocket.OPEN) socket.ping() })
     }
   }, heartbeatIntervalMs)
 

@@ -1,3 +1,4 @@
+import { sendWebAccountSocketFrame } from './web-account-socket-fence'
 import { getUnreadSummaryAfterCurrentLoad, type UnreadSummary } from '@/lib/notifications'
 import { prisma } from '@/lib/prisma'
 import type { RealtimeChange, RealtimeEvent } from '@/lib/realtime-protocol'
@@ -8,7 +9,6 @@ export type RealtimeSocket = {
   close?: (code?: number, reason?: string) => void
 }
 
-const OPEN_STATE = 1
 const REALTIME_DEBOUNCE_MS = 650
 const REALTIME_MAX_WAIT_MS = 2500
 
@@ -37,13 +37,7 @@ function createPendingUpdate(): PendingRealtimeUpdate {
 }
 
 function safeSend(socket: RealtimeSocket, event: RealtimeEvent) {
-  if (socket.readyState !== OPEN_STATE) return false
-  try {
-    socket.send(JSON.stringify(event))
-    return true
-  } catch {
-    return false
-  }
+  return sendWebAccountSocketFrame(socket, JSON.stringify(event))
 }
 
 export class RealtimeHub {
