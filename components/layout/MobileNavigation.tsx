@@ -1,5 +1,6 @@
 'use client'
 import { DecorationSlot } from '@/components/decorations/DecorationSlot'
+import { navigateToWebAccountSettings } from '@/lib/web-account-settings-navigation'
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -17,7 +18,7 @@ import { EcenterEditButton, EcenterShortcutEditorPanel } from './EcenterShortcut
 import type { EcenterFeatureItem } from '@/lib/ecenter-features'
 import { isAppNavigationActive, primaryNavigation } from './navigation'
 
-export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures }: Readonly<{ unreadCount: number | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
+export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures, webAccountSettingsEnabled = false, ownerId = '' }: Readonly<{ unreadCount: number | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[]; webAccountSettingsEnabled?: boolean; ownerId?: string }>) {
   const pathname = usePathname()
   const router = useRouter()
   const [centerOpen, setCenterOpen] = useState(false)
@@ -47,7 +48,8 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
       setCenterOpen(false)
       const href = pendingHref.current
       pendingHref.current = ''
-      if (href) router.push(href)
+      if (href === '/settings/accounts') window.location.assign(href)
+      else if (href) router.push(href)
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('popstate', onPopState)
@@ -136,7 +138,8 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
       return
     }
     setCenterOpen(false)
-    router.push(href)
+    if (href === '/settings/accounts') window.location.assign(href)
+    else router.push(href)
   }
 
   const centerOverlay = centerOpen && typeof document !== 'undefined' ? createPortal(
@@ -152,6 +155,7 @@ export function MobileNavigation({ unreadCount, canAccessAdmin, ecenterFeatures 
         <header>
           <div><p>EASON FANS CLUB</p><h2 id="mobile-center-title">{centerEditing ? '编辑 E院中心' : 'E院中心'}</h2></div>
           <div className="mobile-center-header-actions">
+            {!centerEditing && webAccountSettingsEnabled ? <button type="button" className="ecenter-edit-button" onClick={() => void navigateToWebAccountSettings(ownerId, () => navigateFromCenter('/settings/accounts'))}>切换账号</button> : null}
             {!centerEditing ? <EcenterEditButton onClick={() => setCenterEditing(true)}>编辑</EcenterEditButton> : null}
             <button type="button" onClick={closeCenter} aria-label="关闭 E院中心">×</button>
           </div>
