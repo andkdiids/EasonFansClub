@@ -6,7 +6,7 @@ import css from './angelGiftCdDeck.module.css'
 export type CdDeckPoint = { x: number; y: number }
 export type CdDeckPhase = 'loading' | 'seated' | 'ejecting'
 export type CdDeckTray<T> = { serial: number; disc: T; phase: CdDeckPhase; from?: CdDeckPoint }
-export type CdDeckPlayback = { serial: number; title?: string; autoplay?: boolean; state: 'ready' | 'playing' | 'paused'; levels?: readonly number[]; requestPlay: (serial: number) => void; requestPause: (serial: number) => void }
+export type CdDeckPlayback = { serial: number; title?: string; autoplay?: boolean; state: 'ready' | 'playing' | 'paused'; levels?: readonly number[]; elapsed?:number;duration?:number;volume?:number;muted?:boolean;requestStop?:(serial:number)=>void;requestVolume?:(value:number)=>void;requestMute?:()=>void; requestPlay: (serial: number) => void; requestPause: (serial: number) => void }
 type DeckProps = {
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
@@ -37,9 +37,10 @@ export function useCdDeckTray<T>(active: boolean, reduced: boolean) {
     document.addEventListener('visibilitychange', hidden)
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', hidden) }
   }, [active, reduced, tray])
-  const load = (disc: T, from?: CdDeckPoint) => {
+  const load = (disc: T, from?: CdDeckPoint, reservedSerial?: number) => {
     if (!active) return
-    const serial = ++sequence.current
+    const serial = reservedSerial ?? ++sequence.current
+    sequence.current=Math.max(sequence.current,serial)
     setTray({ serial, disc, from, phase: reduced || document.hidden ? 'seated' : 'loading' })
     return serial
   }
@@ -132,6 +133,7 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
     return () => { run.cancel(); document.removeEventListener('visibilitychange', hidden) }
   }, [expanded, from, phase, reduced, serial])
 
+  const timestamp=(seconds:number)=>String(Math.floor(Math.max(0,seconds)/60)).padStart(2,'0')+':'+String(Math.floor(Math.max(0,seconds)%60)).padStart(2,'0')
   const status = dropState === 'over' ? '可放入' : dropState === 'armed' ? '等待唱片' :
     phase === 'loading' ? '正在装入' : phase === 'ejecting' ? '正在退碟' : phase === 'seated' ? '已装入' : '空载'
   return <aside className={css.deck} data-cd-deck="" data-expanded={expanded || undefined} data-compact={!expanded ? tray ? 'mini' : 'empty' : undefined} aria-label="CD 唱片机">
@@ -140,6 +142,7 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
       {tray && !expanded ? <><span className={css.miniDisc}><span className={css.rotor} data-spinning={spinning || undefined}>{tray.face}</span></span><span className={css.miniTitle}>{player?.title || status}</span></> : <><TrayMark /><span>CD</span></>}
       <i aria-hidden="true" />
     </button>
+    {!expanded&&player&&<button type="button" aria-label={state==="playing"?"暂停唱片":"播放唱片"} className={css.miniControl} onClick={toggle}>{state==="playing"?"Ⅱ":"▶"}</button>}
     <section id={id} className={css.chassis} aria-label="唱片机托盘" hidden={!expanded}>
       <header className={css.header}>
         <strong>唱片机</strong>
@@ -163,6 +166,7 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
       <footer className={css.controls}>
         <div className={css.readout} data-cd-readout="" aria-live="polite">
           {player?.title ? <strong title={player.title}>{player.title}</strong> : null}
+          {player?.duration?<small>{timestamp(player.elapsed??0)} / {timestamp(player.duration)}</small>:null}
           <span>{dropState === 'over' ? '松手放入' : dropState === 'armed' ? '拖到唱盘上方' : state === 'playing' ? '正在播放' :
             state === 'paused' ? '已暂停' : phase === 'loading' ? '唱片正在落座' : phase === 'ejecting' ? '唱片正在退出' :
             player ? '可以试听' : phase === 'seated' ? '试听尚未启用' : '等待放入唱片'}</span>
@@ -175,6 +179,11 @@ export default function AngelGiftCdDeck({ expanded, onExpandedChange, dropTarget
         </button>
         <button type="button" aria-label="退出唱片" className={css.eject} disabled={!tray || phase==='ejecting'} onClick={() => { setArmed(null); setCancelled(serial ?? null); onEject() }}><TrayMark eject /></button>
       </footer>
+      {player&&player.requestVolume&&<div className={css.volumeRow}>
+        <button type="button" className={css.eject} aria-label="停止唱片" onClick={()=>player.requestStop?.(player.serial)}>■</button>
+        <button type="button" className={css.eject} aria-label={player.muted?'取消静音':'静音'} onClick={player.requestMute}>{player.muted?'静音':'音量'}</button>
+        <input type="range" min="0" max="1" step=".05" aria-label="唱片音量" value={player.volume??1} onChange={e=>player.requestVolume?.(Number(e.target.value))}/>
+      </div>}
     </section>
   </aside>
 }

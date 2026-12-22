@@ -364,6 +364,7 @@ const drawSelect = {
 type DrawRow = Prisma.PharmacyDrawGetPayload<{ select: typeof drawSelect }>
 
 export type PharmacyDrawView = {
+  playbackPrizeId?: string
   id: string
   campaignId: string
   campaignTitle: string
@@ -400,6 +401,7 @@ function serializeDraw(row: DrawRow): PharmacyDrawView {
   return {
     id: row.id,
     campaignId: row.campaignId,
+    playbackPrizeId: row.prizeId ?? undefined,
     campaignTitle: row.campaignTitle,
     drawCost: row.drawCost,
     prizeType: row.prizeType,

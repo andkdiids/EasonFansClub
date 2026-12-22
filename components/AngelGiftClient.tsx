@@ -10,13 +10,14 @@ import { DEFAULT_CD_THEME, isVisibleCdPrize, isHiddenCdBadge, cdPrizeTierLabel, 
 import cdStyles from './angelGiftCd.module.css'
 import AngelGiftCdDeck, { useCdDeckTray } from './AngelGiftCdDeck'
 import { useAngelGiftCdDrag } from './useAngelGiftCdDrag'
+import { useCdMusicHost } from './CdMusicRoot'
 
 type GiftPhase = 'waiting' | 'revealing'
 const CD_SOUND_KEY = 'angel-gift:cd-sound:v1'
 
 function toCdDraw(draw: PharmacyDrawView): CdPrize {
   return {
-    id: draw.id, title: draw.prizeName, type: draw.prizeType, rewardAmount: draw.rewardAmount,
+    id: draw.id, playbackPrizeId:draw.playbackPrizeId, title: draw.prizeName, type: draw.prizeType, rewardAmount: draw.rewardAmount,
     image: draw.badge?.imageUrl, badgeId: draw.badge?.id, motion: draw.badge?.motion, serial: draw.badge?.serial,
     rarity: draw.animationRarity ?? 'white', isHiddenBadge: ('isHiddenBadge' in draw && draw.isHiddenBadge === true) || undefined,
   }
@@ -351,14 +352,22 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   const [skipAnimation, setSkipAnimation] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(false)
   // This opt-in belongs only to the isolated browser fixture; no route, setting, or query enables it.
-  const deckEnabled = isolatedDeckPreview && data.isAuthenticated && !!data.user
+  const cdHost=useCdMusicHost()
+  const deckEnabled = Boolean(cdHost || isolatedDeckPreview) && data.isAuthenticated && !!data.user
   const deckTarget = useRef<HTMLDivElement>(null)
-  const [deckOpen, setDeckOpen] = useState(false)
+  const [localDeckOpen,setLocalDeckOpen]=useState(false)
+  const deckOpen=cdHost?.expanded??localDeckOpen;const setDeckOpen=cdHost?.setExpanded??setLocalDeckOpen
   const openBeforeDrag = useRef(false)
-  const transport = useCdDeckTray<CdPrize>(deckEnabled, reducedMotion)
+  const localTransport=useCdDeckTray<CdPrize>(deckEnabled&&!cdHost,reducedMotion)
+  const transport=cdHost?.transport??localTransport
   const canLoad = (prize: CdPrize) => prize.type === 'BADGE' && Boolean(prize.image)
   function loadDisc(prize: CdPrize, trusted: boolean, from?: {x:number;y:number}) {
     if (!canLoad(prize)) return
+    if(cdHost){
+      const campaignId=data.campaign?.id
+      if(campaignId)void cdHost.requestLoad(campaignId,prize,trusted&&audible,from).then(ok=>{if(!ok)setError('这张唱片暂未收录可用歌曲')})
+      return
+    }
     const serial = transport.load(prize, from)
     if (serial !== undefined) cdAudio.acceptedLoad(serial, trusted && audible)
   }
@@ -392,8 +401,9 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     <AngelGiftCdDeck expanded={deckOpen} onExpandedChange={open=>{gestures.cancel();setDeckOpen(open)}}
       dropTargetRef={deckTarget} dropState={gestures.drag ? gestures.drag.over ? 'over' : 'armed' : 'idle'} reduced={reducedMotion}
       tray={loaded ? { serial:loaded.serial, title:loaded.disc.title, phase:loaded.phase, from:loaded.from, face:<CdDeckDisc prize={loaded.disc} /> } : undefined}
-      onPlaybackStarted={cdAudio.stopTransport}
-      onEject={()=>{cdAudio.stopTransport(loaded?.serial);transport.eject()}} />
+      playback={cdHost?.playback}
+      onPlaybackStarted={cdHost?.cue.stopTransport??cdAudio.stopTransport}
+      onEject={cdHost?.eject??(()=>{cdAudio.stopTransport(loaded?.serial);transport.eject()})} />
     {gestures.drag ? <div ref={gestures.ghost} className={cdStyles.deckGhost} data-deck-ghost="" aria-hidden="true"><CdDeckDisc prize={gestures.drag.disc} /></div> : null}
   </> : null
   const [recycleBusyByCampaign, setRecycleBusyByCampaign] = useState<Record<string, boolean>>({})

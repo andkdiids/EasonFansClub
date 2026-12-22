@@ -38,7 +38,7 @@ export function cdLiveDelivery(request:Request){
         OR:[{expiresAt:null},{expiresAt:{gt:now}}]},select:{id:true}}))
       const prize=await prisma.pharmacyPrize.findFirst({where:{
         type:'BADGE',badgeId:clip.badgeId,enabled:true,weight:{gt:0},
-        Campaign:{status:{in:['ACTIVE','PAUSED','ENDED']},startsAt:{lte:now}},
+        Campaign:{status:{in:['ACTIVE','PAUSED','ENDED']},OR:[{startsAt:null},{startsAt:{lte:now}}]},
         Badge:{isActive:true,isEnabled:true,...(!owned?{visibility:'PUBLIC'}:{})},
         ...(!owned?{isHidden:false}:{}),
         ...(query.by==='selection'?{id:query.selection.prizeId,campaignId:query.selection.campaignId}:{})

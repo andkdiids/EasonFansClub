@@ -101,6 +101,7 @@ export function createCdPlayerBridge(host: Host) {
 
   return {
     activeSnapshot: () => snapshot,
+    activeDetails:()=>active&&current(active)?{preview:active.lease.preview,elapsed:active.audio.currentTime}:null,
     pendingSnapshot: () => attempt?.ready && !attempt.stage.signal.aborted
       ? Object.freeze({ serial: attempt.serial, title: attempt.ready.preview.title, state: 'ready' as const }) : null,
     syncIdentity(scope: Scope) {
@@ -172,6 +173,15 @@ export function createCdPlayerBridge(host: Host) {
       binding.playAttempt += 1
       binding.audio.pause()
       publish(serial, 'paused', binding.lease.preview.title)
+      return true
+    },
+    stop(serial:number){
+      const binding=active
+      if(!binding||binding.serial!==serial||!current(binding))return false
+      binding.playAttempt+=1
+      binding.audio.pause()
+      binding.audio.currentTime=0
+      publish(serial,'paused',binding.lease.preview.title)
       return true
     },
     resume(serial: number) {

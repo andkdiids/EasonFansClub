@@ -26,11 +26,13 @@ export const streamPath = endpoint + '/clip-fixture/audio?revision=revision-blue
 export const selection = { campaignId: 'campaign-fixture', prizeId: 'prize-fixture' }
 export const authorized = { cookie: 'fixture-user=viewer-a' }
 
-export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: number; staticResponse?: (request: Request) => Response | undefined } = {}) {
+export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: number; initialNow?:number; validMs?:number; staticResponse?: (request: Request) => Response | undefined } = {}) {
   const durationMs = options.durationMs ?? 1000
   const audio = syntheticWave(durationMs)
   let origin = ''
-  let now = 1000
+  const baseNow=options.initialNow??1000
+  const expiry=baseNow+(options.validMs??500)
+  let now = baseNow
   let enabled = true
   let revoked = false
   let hide = false
@@ -84,7 +86,7 @@ export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: 
           binding: { ...clip, enabled: true, requestedMs: durationMs, startMs: 5000 },
           song: { id: clip.songId, published: true, title: 'Generated tone', artist: 'Synthetic' },
           rights: { ...clip, approved: true, revoked, scope: 'ANGEL_GIFT_CD_PREVIEW', viewerInScope: true,
-            startsAtMs: 500, expiresAtMs: 1500, excerptStartMs: 5000, excerptEndMs: 5000 + durationMs, evidenceRef: 'fixture-evidence-only' },
+            startsAtMs: baseNow-500, expiresAtMs: expiry, excerptStartMs: 5000, excerptEndMs: 5000 + durationMs, evidenceRef: 'fixture-evidence-only' },
           clip: { ...clip, storage: 'PRIVATE_PRECLIPPED', verified: true, sourceStartMs: 5000, playableDurationMs: durationMs },
         },
       }
@@ -107,6 +109,6 @@ export async function cdDeliveryFixture(t: TestContext, options: { durationMs?: 
     method: 'POST', headers: { ...authorized, origin, 'content-type': 'application/json' }, body: JSON.stringify(body), ...overrides,
   })
   return { audio, opened, url, preflight, getReads: () => reads, getAuthorizations: () => authorizations,
-    hide: () => { hide = true }, revoke: () => { revoked = true }, expire: () => { now = 1500 },
+    hide: () => { hide = true }, revoke: () => { revoked = true }, expire: () => { now = expiry },
     disable: () => { enabled = false }, driftDuringStat: () => { switchInStat = true }, wrongObject: () => { wrongObject = true }, driftDuringOpen: () => { switchInOpen = true }, getCancels: () => cancels }
 }

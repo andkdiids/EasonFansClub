@@ -89,3 +89,9 @@
 .drawer[data-transport=loading] .windowReflection {opacity:.45;transition:opacity .2s ease;}
 .indicator[data-seated] i {background:#b99a72;box-shadow:0 0 5px #d9af7460;}
 @media(prefers-reduced-motion:reduce) {.well,.drawer[data-transport=loading] .windowReflection {transition:none;}}
+
+.miniControl {position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:13px;padding:4px 7px;color:#fff0d5;background:#4d4237;border:1px solid #a08b6d;border-radius:5px;}
+.deck[data-compact=mini] .compact {padding-right:42px;}
+.volumeRow {display:flex;gap:8px;align-items:center;margin:5px 3px 0;color:#fff0d5;}
+.volumeRow input {min-width:0;flex:1;accent-color:#c6a470;}
+.volumeRow button {padding:3px 6px;font-size:11px;}

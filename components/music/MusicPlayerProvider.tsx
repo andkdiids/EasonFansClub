@@ -216,6 +216,9 @@ type PlayerContextValue = {
   elapsed: number
   duration: number
   audioRef: RefObject<HTMLAudioElement | null>
+  prepareExternalMedia?:()=>void
+  suspendForExternalMedia?: () => void
+  releaseExternalMedia?: () => void
   analyserNode: AnalyserNode | null
   audioAnalysisMode: AudioAnalysisMode
   canAnalyzeAudio: boolean
@@ -244,15 +247,18 @@ type OwnedMediaObserver = Readonly<{
   onEvent(audio: HTMLAudioElement, event: 'timeupdate' | 'loadedmetadata' | 'playing' | 'pause' | 'ended' | 'error'): void
 }>
 
-export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
+export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResolvedStart }: Readonly<{
   children: React.ReactNode
   // Explicit opt-in seam only; no production caller passes an observer.
   ownedMediaObserver?: OwnedMediaObserver
+  onLegacyResolvedStart?:()=>void
 }>) {
   const pathname = usePathname()
   const isImmersiveGameRoute = /^\/games\/[^/]+\/play(?:\/|$)/.test(pathname || '')
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const ownedMediaObserverRef = useRef(ownedMediaObserver)
+  const suspendedLegacy=useRef<{id:string;position:number}|null>(null)
+  const [externalPlaying,setExternalPlaying]=useState(false)
   ownedMediaObserverRef.current = ownedMediaObserver
   const analysisRef = useRef<AudioAnalysis | null>(null)
   const queueRef = useRef<MusicPreviewTrack[]>([])
@@ -912,9 +918,12 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
   async function playResolvedTrack(nextTrack: MusicPreviewTrack, queue = queueRef.current) {
     let audio = audioRef.current
     if (!audio) return
+    const displaced=ownedMediaObserverRef.current?.owns(audio)
+    onLegacyResolvedStart?.()
+    setExternalPlaying(false)
     const generation = ++prepareGenerationRef.current
     audio.muted = muted
-    if (trackRef.current?.id === nextTrack.id && audio.currentSrc) {
+    if (!displaced && !ownedMediaObserverRef.current?.owns(audio) && trackRef.current?.id === nextTrack.id && audio.currentSrc) {
       if (audio.paused) {
         if (audio.ended || ended) {
           audio.currentTime = 0
@@ -928,7 +937,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
         try {
           await audio.play()
           if (prepareGenerationRef.current !== generation || audioRef.current !== audio) {
-            audio.pause()
+            if(!ownedMediaObserverRef.current?.owns(audio))audio.pause()
             return
           }
         } catch (playError) {
@@ -968,13 +977,16 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
     if (prepareGenerationRef.current !== generation || audioRef.current !== audio) return
     audio.muted = muted
     audio.src = nextTrack.previewUrl
-    audio.currentTime = 0
     audio.load()
+    const resumeAt=suspendedLegacy.current?.id===nextTrack.id?suspendedLegacy.current.position:0
+    suspendedLegacy.current=null
+    audio.currentTime=resumeAt
+    setElapsed(resumeAt)
     resumeAudioContext()
     try {
       await audio.play()
       if (prepareGenerationRef.current !== generation || audioRef.current !== audio) {
-        audio.pause()
+        if(!ownedMediaObserverRef.current?.owns(audio))audio.pause()
         return
       }
     } catch (playError) {
@@ -1032,7 +1044,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
     // Resuming an already resolved source stays on the click path. This also
     // lets a second click recover from a browser NotAllowedError without a
     // second playback API request.
-    if (trackRef.current?.id === nextTrack.id && audio.currentSrc) {
+    if (!ownedMediaObserverRef.current?.owns(audio) && trackRef.current?.id === nextTrack.id && audio.currentSrc) {
       primeAudioAnalysisForGesture(audio)
       await playResolvedTrack(nextTrack, queue)
       return
@@ -1040,7 +1052,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
 
     prepareGenerationRef.current += 1
     const generation = prepareGenerationRef.current
-    audio.pause()
+    if(!ownedMediaObserverRef.current?.owns(audio))audio.pause()
     setLoading(true)
     startLoadingTimeout()
     // Create/resume the analysis context while the click gesture is still
@@ -1075,6 +1087,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
   }
 
   async function prepareTrack(nextTrack: MusicPreviewTrack, queue = queueRef.current) {
+    if(audioRef.current&&ownedMediaObserverRef.current?.owns(audioRef.current))return
     const generation = ++prepareGenerationRef.current
     try {
       const resolution = await requestPlayback(nextTrack)
@@ -1121,7 +1134,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
 
   function seek(nextSeconds: number) {
     const audio = audioRef.current
-    if (!audio || !Number.isFinite(nextSeconds)) return
+    if (!audio || ownedMediaObserverRef.current?.owns(audio) || !Number.isFinite(nextSeconds)) return
     flushListeningSegment(true)
     const nextTime = Math.max(0, Math.min(durationRef.current, nextSeconds))
     audio.currentTime = nextTime
@@ -1162,14 +1175,27 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
     elapsed,
     duration,
     audioRef,
+    prepareExternalMedia:()=>{const audio=audioRef.current;if(audio&&(audio.paused||analysisRef.current))primeAudioAnalysisForGesture(audio)},
+    suspendForExternalMedia:()=>{
+      const audio=audioRef.current
+      if(!audio)return
+      prepareGenerationRef.current+=1
+      clearLoadingTimeout()
+      if(!ownedMediaObserverRef.current?.owns(audio)){
+        if(trackRef.current)suspendedLegacy.current={id:trackRef.current.id,position:audio.currentTime}
+        flushListeningSegment(true)
+      }
+      setPlaying(false);setLoading(false);setExternalPlaying(true)
+    },
+    releaseExternalMedia:()=>setExternalPlaying(false),
     analyserNode,
     audioAnalysisMode,
     canAnalyzeAudio,
     reportAudioAnalysisMode,
     prepareTrack,
     playTrack,
-    pause: () => audioRef.current?.pause(),
-    eject: () => stop(true),
+    pause: () => {const audio=audioRef.current;if(audio&&!ownedMediaObserverRef.current?.owns(audio))audio.pause()},
+    eject: () => {if(!audioRef.current||!ownedMediaObserverRef.current?.owns(audioRef.current))stop(true)},
     toggleMuted: () => {
       const nextMuted = !muted
       if (audioRef.current) audioRef.current.muted = nextMuted
@@ -1186,7 +1212,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver }: Readonly<{
   return (
     <MusicPlayerContext.Provider value={value}>
       {children}
-      {track && !isImmersiveGameRoute ? (
+      {track && !externalPlaying && !isImmersiveGameRoute ? (
         <MusicMiniPlayer
           title={track.title}
           artist={track.albumName || track.artist}
