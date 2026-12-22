@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createBadgeGifSourceDisk } from '../lib/badge-gif-source-disk'
-import { badgeGifPublicDisplayKey } from '../lib/badge-gif-public-display'
+import { badgeGifPublicDetailPosterKey, badgeGifPublicDisplayKey } from '../lib/badge-gif-public-display'
 
 const id = '12345678-abcd-abcd-abcd-123456789abc'
 const lease = '87654321-abcd-abcd-abcd-123456789abc'
@@ -12,6 +12,9 @@ test('only verified output keys have a public media mapping', () => {
   const display = 'badge-gif/ready/' + id + '/' + lease + '/display.gif'
   assert.equal(badgeGifPublicDisplayKey(display, id), 'badges/motion/' + id + '/' + lease + '/display.gif')
   assert.equal(badgeGifPublicDisplayKey(display, lease), null)
+  assert.equal(badgeGifPublicDetailPosterKey(display, id), 'badges/motion/' + id + '/' + lease + '/detail-v1.webp')
+  assert.equal(badgeGifPublicDetailPosterKey(display, lease), null)
+  assert.equal(badgeGifPublicDetailPosterKey('badge-gif/raw/' + id + '/original.gif'), null)
   assert.equal(badgeGifPublicDisplayKey('badge-gif/raw/' + id + '/original.gif'), null)
   assert.equal(badgeGifPublicDisplayKey(display.replace(lease, '..')), null)
 })

@@ -1,0 +1,116 @@
+name: Isolated packet HTTP runtime
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/packet-runtime-isolated.yml'
+      - 'server.ts'
+      - 'middleware.ts'
+      - 'next.config.ts'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'prisma/**'
+      - 'app/api/redemption-codes/**'
+      - 'app/api/auth/web-accounts/**'
+      - 'lib/redemption-*'
+      - 'lib/web-account-*'
+      - 'lib/auth*'
+      - 'lib/mobile-auth*'
+      - 'lib/security*'
+      - 'lib/client-ip.ts'
+      - 'lib/prisma.ts'
+      - 'lib/users.ts'
+      - 'lib/deployment-db-maintenance-hold.ts'
+      - 'scripts/packet-http.ts'
+      - 'scripts/deploy-safety.sh'
+      - 'scripts/deploy-production-git.sh'
+      - 'scripts/rollback-production-git.sh'
+      - 'deploy/nginx/ecfc-packet-http-*'
+      - 'deploy/systemd/ecfc-packet-http.service.example'
+      - 'tests/*packet*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: isolated-packet-runtime-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CI: '1'
+  NEXT_TELEMETRY_DISABLED: '1'
+  # Build keeps the normal schema-only placeholder. The focused test below
+  # uses only its fresh runner-local disposable MySQL service.
+  DATABASE_URL: mysql://schema_validate_only:placeholder@127.0.0.1:3306/schema_validate_only
+jobs:
+  packet-runtime:
+    name: Packet HTTP runtime isolated MySQL and gateway
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_packet_runtime_qa
+        ports:
+          - '127.0.0.1:33391:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pnpm (repository-declared version)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - name: Set up Node.js with dependency cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install locked dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Prisma generate
+        shell: bash
+        run: pnpm exec prisma generate
+      - name: Cache Next.js compiler output
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: packet-next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            packet-next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Next.js production build
+        shell: bash
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          set -euo pipefail
+          pnpm build
+      - name: Test built isolated packet HTTP and MySQL
+        env:
+          DATABASE_URL: mysql://root@127.0.0.1:33391/ecfc_packet_runtime_qa
+          PACKET_RUNTIME_TEST_DATABASE_URL: mysql://root@127.0.0.1:33391/ecfc_packet_runtime_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/packet-schema.sql"
+          pnpm exec prisma db execute --file "$RUNNER_TEMP/packet-schema.sql" --schema prisma/schema.prisma
+          pnpm exec tsx --test tests/redemption-packet-runtime.mysql.integration.ts
+          bash tests/packet-runtime-deploy.test.sh
+          bash -n scripts/deploy-production-git.sh
+          bash -n scripts/rollback-production-git.sh
+          bash -n scripts/deploy-safety.sh
+          if ! command -v nginx >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y nginx
+          fi
+          bash tests/packet-runtime-nginx.test.sh

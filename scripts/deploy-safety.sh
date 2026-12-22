@@ -643,3 +643,44 @@ deploy_prescription_title_writes_dump_matches() {
     } catch { process.exit(1); }
   ' "$1"
 }
+
+# Isolated packet runtime supervision; called only under the existing deploy lock.
+packet_http_stop() {
+  packet_http_managed=true
+  packet_http_stopped=false
+  sudo -n systemctl stop ecfc-packet-http.service || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p MainPID --value)" = 0 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ActiveState --value)" = inactive ] || return 1
+  # systemctl stop can succeed even after SIGKILL or non-zero process exit.
+  # Only CLD_EXITED (1), exit status 0 and successful unit result prove drain.
+  [ "$(systemctl show ecfc-packet-http.service -p ExecMainCode --value)" = 1 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ExecMainStatus --value)" = 0 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p Result --value)" = success ] || return 1
+  packet_http_stopped=true
+  echo "PACKET_HTTP_DRAINED=YES"
+}
+
+packet_http_start() {
+  local sha="$1" attempt response pid
+  [ "${packet_http_managed}" = true ] || return 0
+  packet_http_stopped=false
+  if ! sudo -n systemctl start ecfc-packet-http.service; then
+    packet_http_stop || true
+    return 1
+  fi
+  for attempt in $(seq 1 12); do
+    response="$(curl -fsS --max-time 3 http://127.0.0.1:3012/healthz || true)"
+    pid="$(systemctl show ecfc-packet-http.service -p MainPID --value)"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
+      [ "$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)" = "$(readlink -f "$current_link")" ] &&
+      systemctl is-active --quiet ecfc-packet-http.service &&
+      printf '%s' "$response" | node -e 'try {const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.ok===true&&d.service==="redemption-packet-http"&&d.release===process.argv[1]?0:1)}catch{process.exit(1)}' "$sha"; then
+      packet_http_stopped=false
+      echo "PACKET_HTTP_RELEASE_SHA_MATCH=$sha"
+      return 0
+    fi
+    sleep 2
+  done
+  packet_http_stop || true
+  return 1
+}

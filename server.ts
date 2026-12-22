@@ -1,5 +1,6 @@
 import 'next/dist/server/node-environment'
 import { createServer, type IncomingMessage } from 'node:http'
+import { createPacketHttpServer } from './lib/redemption-packet-http'
 import type { Duplex } from 'node:stream'
 import next from 'next'
 import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/dist/compiled/ws'
@@ -331,6 +332,24 @@ async function start() {
   const app = next({ dev, hostname, port })
   const handle = app.getRequestHandler()
   await app.prepare()
+  const accountDocumentPaths = isWebAccountSessionSupported() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
+  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountSessionSupported, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths, resolveLegacyAccountView, webAccountStore.resolveDocument,isWebAccountRuntimeEnabled)
+  if(process.env.REDEMPTION_PACKET_HTTP_RUNTIME==='1'){
+    // Reuse exactly the same cookie, generation and mobile authentication
+    // ingress. Return before starting Web jobs and WebSockets.
+    const db=new URL(process.env.DATABASE_URL??'')
+    if(dev||hostname!=='127.0.0.1'||db.searchParams.get('connection_limit')!=='4'||db.searchParams.get('pool_timeout')!=='2'||!isWebAccountSessionSupported())throw Error('Packet runtime bootstrap required')
+    const packet=createPacketHttpServer(dispatch,releaseSha(),isDeploymentDbMaintenanceHeld)
+    for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>{
+      void packet.drain().then(drained=>{
+        if(!drained)console.error('[packet-http] drain timed out before all dispatches settled')
+        process.exit(drained?0:1)
+      })
+    })
+    packet.on('error',()=>{console.error('[packet-http] listener failed');process.exitCode=1})
+    packet.listen(port,'127.0.0.1',()=>console.info('[packet-http] ready on loopback',port,releaseSha()))
+    return
+  }
   const stopGlobalPointsGrantWorker = process.env.NODE_ENV === 'production'
     ? startGlobalPointsGrantWorker()
     : null
@@ -345,8 +364,6 @@ async function start() {
     ? startMobilePushWorker()
     : null
 
-  const accountDocumentPaths = isWebAccountSessionSupported() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
-  const dispatch = withWebAccountIngress(handle, webAccountStore.resolve, isWebAccountSessionSupported, () => process.env.JWT_SECRET, webAccountStore.resolveRecovery, accountDocumentPaths, resolveLegacyAccountView, webAccountStore.resolveDocument,isWebAccountRuntimeEnabled)
   const server = createServer((request, response) => {
     void dispatch(request, response)
   })
