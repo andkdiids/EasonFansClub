@@ -20,6 +20,7 @@ const url=process.env.WEB_ACCOUNT_TEST_DATABASE_URL
 const parsed=url?new URL(url):null
 const isolated=process.env.WEB_ACCOUNT_REAL_APP_QA==='1'&&parsed?.hostname==='127.0.0.1'&&parsed.pathname==='/ecfc_web_account_qa'
 const supportOnly=process.env.WEB_ACCOUNT_SUPPORT_ONLY_QA==='1'
+const draftLifecycleQa=process.env.WEB_ACCOUNT_DRAFT_LIFECYCLE_QA==='1'
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 async function freePort(){
   const server=createServer();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -38,7 +39,7 @@ function isolatedEnv(port:number,publicOrigin='http://127.0.0.1:'+port){
     }
   }
   Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1:'1',WEB_MULTI_ACCOUNT_V1:supportOnly?'0':'1',
-    WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
+    POST_DRAFT_LIFECYCLE_V2:draftLifecycleQa?'1':'0',WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
     MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',REDEMPTION_PACKET_SECRET:'isolated-packet-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:publicOrigin,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
   assert.ok(isIsolatedWebAccountQa(env));return env
 }
@@ -223,6 +224,18 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const groupPerformance=await measureIdentity(page,a.id)
     console.info('[isolated dev warmed auth latency ms] '+JSON.stringify({legacy:legacyPerformance,group:groupPerformance}))
     await assertPrivate(page,a,b)
+    const draftQaId=randomUUID()
+    const draftQaBody={title:'synthetic native draft',content:'Cross-device isolated native text',imageUrls:[],draftId:draftQaId,expectedVersion:null}
+    const draftQaPath='/api/posts/draft'
+    const lifecycleHeaders={'x-post-draft-lifecycle':'2','content-type':'application/json'}
+    const exactDraftPath=draftQaPath+'?id='+draftQaId
+    const nativeDraftRequest=(method:string,path=exactDraftPath,data?:unknown)=>fetch(backendOrigin+path,{method,headers:{...nativeHeaders,...lifecycleHeaders},...(data!==undefined?{body:JSON.stringify(data)}:{})})
+    if(draftLifecycleQa){
+      const created=await nativeDraftRequest('PUT',draftQaPath,draftQaBody)
+      assert.equal(created.status,200,'native draft: '+await created.clone().text())
+      const visible=await context.request.get(origin+exactDraftPath,{headers:{...lifecycleHeaders,cookie:webAccountCookieName+'='+groupCookie.value,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation}})
+      assert.equal(visible.status(),200);assert.equal((await visible.json()).drafts[0]?.draft?.title,draftQaBody.title)
+    }
     const other=await context.newPage();await other.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
     await waitIdentity(other,a.id)
     await page.getByRole('button',{name:/添加帳號|添加账号/}).click()
@@ -259,6 +272,16 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(staleWrite.status(),409)
     assert.equal((await db.postDraft.findUnique({where:{userId:a.id}}))?.title,a.id+'-draft')
     assert.equal((await db.postDraft.findUnique({where:{userId:b.id}}))?.title,b.id+'-draft')
+    if(draftLifecycleQa){
+      const currentHeaders={...lifecycleHeaders,cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1],origin}
+      const invisible=await context.request.get(origin+exactDraftPath,{headers:currentHeaders})
+      assert.equal(invisible.status(),200);assert.deepEqual((await invisible.json()).drafts,[])
+      const staleDelete=await context.request.delete(origin+draftQaPath,{headers:{...staleHeaders,...lifecycleHeaders},data:{drafts:[{id:draftQaId,version:1}]}})
+      assert.equal(staleDelete.status(),409)
+      const foreignDelete=await context.request.delete(origin+draftQaPath,{headers:currentHeaders,data:{drafts:[{id:draftQaId,version:1}]}})
+      assert.equal(foreignDelete.status(),409)
+      assert.equal((await (await nativeDraftRequest('GET')).json()).drafts[0]?.state,'ACTIVE')
+    }
     await page.locator('section[aria-labelledby="web-account-heading"]').getByRole('button').filter({hasText:a.name}).first().click()
     await waitIdentity(page,a.id);await waitIdentity(other,a.id)
     await assertPrivate(page,a,b)
@@ -267,6 +290,17 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const versionAfter=await page.locator('html').getAttribute('data-ecfc-account-scope');assert.ok(versionAfter?.startsWith(containerId+':'))
     const state=await call(page,endpoint);assert.equal(state.status,200);assert.equal(state.body?.data?.accounts?.length,2)
     assert.ok(!JSON.stringify(state.body).includes(groupCookie.value))
+
+    if(draftLifecycleQa){
+      const view=state.body.data.view
+      const ownHeaders={...lifecycleHeaders,cookie:syntheticCookie,'x-ecfc-account-container':view.containerId,'x-ecfc-account-generation':view.generation,origin}
+      const removed=await context.request.delete(origin+draftQaPath,{headers:ownHeaders,data:{drafts:[{id:draftQaId,version:1}]}})
+      assert.equal(removed.status(),200);assert.deepEqual((await removed.json()).deleted,[draftQaId])
+      const gone=await nativeDraftRequest('GET');assert.equal(gone.status,200);assert.equal((await gone.json()).drafts[0]?.state,'DELETED')
+      assert.equal((await nativeDraftRequest('PUT',draftQaPath,draftQaBody)).status,409)
+      console.info('[isolated actual Next drafts] native create → Web same-owner read; B cannot read/delete; old generation rejected; Web exact delete → native tombstone/no resurrection')
+      return
+    }
 
     // Real material exchange route: wait for its admitted A transaction to block on A's row.
     const materialId='synthetic-next-account-material',requestKey='material-synthetic-next-account-material-qa-exclusive'
