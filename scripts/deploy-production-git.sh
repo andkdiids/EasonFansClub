@@ -121,6 +121,9 @@ legacy_instagram_worker_was_running=false
 legacy_web_stopped=false
 legacy_web_was_running=false
 PNPM_CMD=()
+packet_http_managed=false
+packet_http_stopped=false
+
 
 prune_worktrees() {
   [ "${deploy_lock_acquired}" = true ] || return 0
@@ -605,6 +608,12 @@ on_exit() {
     fi
   fi
 
+  if [ "${deployment_succeeded}" != true ] && [ "${packet_http_managed}" = true ] &&
+     [ "${packet_http_stopped}" = true ] && [ "${safe_previous_release_verified}" = true ] &&
+     [ "$active_target" = "$previous_normalized" ] && [ ! -e "$db_maintenance_hold_file" ]; then
+    packet_http_start "$previous_sha" || echo "PACKET_HTTP_ROLLBACK_REQUIRES_RECOVERY=YES" >&2
+  fi
+
   if [ -d "${release_dir}" ] && [ "${deployment_succeeded}" != true ]; then
     printf '%s\n' "${DEPLOY_SHA}" > "${release_dir}/.deploy-failed" || true
   fi
@@ -966,6 +975,11 @@ if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APP
     deploy_verify_reviewed_shun_b2_drift "$?" || die "Installed schema drifted before the code-only switch."
   fi
   db_mode=skip-db
+fi
+
+# Only manage an intentionally enabled worker; first rollout leaves gateway unchanged.
+if systemctl is-enabled --quiet ecfc-packet-http.service 2>/dev/null; then
+  packet_http_stop || die "Unable to drain the isolated packet service; no migration or release switch attempted."
 fi
 
 if [ "${db_mode}" = skip-db ]; then
@@ -1393,6 +1407,9 @@ verify_restored_release() {
 }
 
 rollback_release() {
+  if [ "${packet_http_managed}" = true ]; then
+    packet_http_stop || return 1
+  fi
   deploy_prescription_title_floor_allows "$shared_dir" "$previous_target" || {
     echo "Automatic rollback target cannot read lyric title schedules." >&2
     return 1
@@ -1478,6 +1495,7 @@ if [ "${db_mode}" = shun-column-only ]; then
   cd "${APP_DIR}"
   remove_release "${release_dir}" || die "Unable to clean schema-only temporary worktree."
   release_dir=""
+  packet_http_start "$previous_sha" || die "Schema-only deployment succeeded; packet runtime requires recovery."
   deployment_succeeded=true
   exit 0
 fi
@@ -1635,6 +1653,13 @@ if [ "${db_mode}" = full ]; then
     print_health_diagnostics
     rollback_release || die "Worker health failed and automatic rollback also failed."
     die "Worker health failed; previous release was restored."
+  fi
+fi
+
+if [ "${packet_http_managed}" = true ]; then
+  if ! packet_http_start "${DEPLOY_SHA}"; then
+    rollback_release || die "Packet listener failed and automatic rollback also failed."
+    die "Packet listener failed its release verification; previous release restored."
   fi
 fi
 

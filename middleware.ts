@@ -184,6 +184,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'DELETE' && new RegExp(`^/api/anywhere-door/comments/${socialId}$`).test(pathname)) return true
   if (['GET', 'POST', 'PATCH', 'DELETE'].includes(request.method) &&
     /^\/api\/clinic(?:\/(?:records|me|reports|daily-report|[a-z0-9]{1,40}(?:\/(?:aspirin|consultations))?|consultations\/[a-z0-9]{1,40}(?:\/(?:aspirin|mouthpiece))?))?$/.test(pathname)) return true
+  if (pathname === '/api/redemption-codes/packets' && ['GET', 'POST'].includes(request.method)) return true
   if (pathname === '/api/media/live-photo' && ['GET', 'POST'].includes(request.method)) return true
   if (/^\/api\/media\/live-photo\/[a-zA-Z0-9_-]{8,64}$/.test(pathname) && ['GET', 'DELETE'].includes(request.method)) return true
   if (/^\/api\/media\/live-photo\/[a-zA-Z0-9_-]{8,64}\/cancel$/.test(pathname) && request.method === 'POST') return true
