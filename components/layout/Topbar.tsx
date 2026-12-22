@@ -1,5 +1,6 @@
 'use client'
 import { DecorationSlot } from '@/components/decorations/DecorationSlot'
+import { navigateToWebAccountSettings } from '@/lib/web-account-settings-navigation'
 
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
 import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
@@ -14,7 +15,7 @@ import { UserAvatar } from '@/components/UserAvatar'
 import type { SessionShellUser } from '@/lib/auth'
 import { isMusicRoute } from '@/lib/navigation'
 
-export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: SessionShellUser; logoUrl: string | null; canAccessAdmin: boolean }>) {
+export function Topbar({ user, logoUrl, canAccessAdmin, webAccountSettingsEnabled = false }: Readonly<{ user: SessionShellUser; logoUrl: string | null; canAccessAdmin: boolean; webAccountSettingsEnabled?: boolean }>) {
   const pathname = usePathname()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRootRef = useRef<HTMLDivElement>(null)
@@ -106,6 +107,7 @@ export function Topbar({ user, logoUrl, canAccessAdmin }: Readonly<{ user: Sessi
         </Link>
       ) : null}
 
+      {webAccountSettingsEnabled ? <a href="/settings/accounts" onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return; event.preventDefault(); void navigateToWebAccountSettings(user.id, () => window.location.assign('/settings/accounts')) }}>切换账号</a> : null}
       <button type="button" onClick={logout}>
         退出登录
       </button>

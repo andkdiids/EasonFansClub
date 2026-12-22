@@ -24,7 +24,7 @@ function isImmersiveRoute(pathname: string) {
   return immersiveRoutePrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
 }
 
-export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecenterFeatures }: Readonly<{ children: ReactNode; user: SessionShellUser | null; growth: AppShellGrowth; logoUrl: string | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
+export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecenterFeatures, webAccountSettingsEnabled = false }: Readonly<{ children: ReactNode; user: SessionShellUser | null; growth: AppShellGrowth; logoUrl: string | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[]; webAccountSettingsEnabled?: boolean }>) {
   const pathname = usePathname()
   const isPostComposerRoute = /^\/posts\/(?:new|[^/]+\/edit)\/?$/.test(pathname)
   const isPacketExperience = /^\/material-redemptions\/redeem\/packet\/?$/.test(pathname)
@@ -49,13 +49,13 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
     data-desktop-immersive={isEntertainmentRoute ? 'true' : undefined}
     data-sidebar-collapsed={isEntertainmentRoute && sidebarCollapsed ? 'true' : undefined}
   >
-    <Sidebar user={user} growth={growth} logoUrl={logoUrl} unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} />
+    <Sidebar user={user} growth={growth} logoUrl={logoUrl} unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} webAccountSettingsEnabled={webAccountSettingsEnabled} />
     <div className="app-main-area">
-      <Topbar user={user} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} />
+      <Topbar user={user} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} webAccountSettingsEnabled={webAccountSettingsEnabled} />
       <div className="app-page-content">{!isPostComposerRoute && !isMusicRoute && !isEntertainmentRoute && !pathname.startsWith("/admin") ? <DecorationSlot name="background" /> : null}{children}</div>
       <footer className="site-footer-info"><IcpRecord /></footer>
     </div>
-    <MobileNavigation unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} />
+    <MobileNavigation ownerId={user.id} unreadCount={currentUnreadCount} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} webAccountSettingsEnabled={webAccountSettingsEnabled} />
     {!isPostComposerRoute && <BackToTopButton />}
     {!isPostComposerRoute && <FriendDock currentUserId={user.id} unreadSummary={currentUnreadSummary} unreadSummaryAvailable={summaryAvailable} />}
     <DesktopImmersiveToggle

@@ -15,7 +15,8 @@ import { authCookieName } from '@/lib/auth-cookie'
 import { getWebAccountRequestActor, getWebAccountRecoveryView, getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
 import { legacyAccountDocumentBootstrap, webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
 import { legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
-import { isWebAccountSessionSupported } from '@/lib/web-account-runtime'
+import { isWebAccountRuntimeEnabled, isWebAccountSessionSupported } from '@/lib/web-account-runtime'
+import { getWebAccountAdminConfig } from '@/lib/web-account-admin-config'
 import { WebAccountMediaProvider } from '@/components/WebAccountMedia'
 import { getPublicOrigin } from '@/lib/url-safety'
 import { WebAccountDocumentBoundary } from '@/components/WebAccountDocumentBoundary'
@@ -123,6 +124,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const logoUrl = publicImageUrl(appearance?.images.navLogoUrl || appearance?.images.logoUrl)
   const accountActor = getWebAccountRequestActor()
   const documentView = accountActor && accountActor.userId === sessionUser?.id ? { containerId: accountActor.containerId, generation: String(accountActor.generation) } : null
+  const webAccountSettingsEnabled = Boolean(sessionUser && isWebAccountSessionSupported() && (documentView || (!accountActor && isWebAccountRuntimeEnabled() && (await getWebAccountAdminConfig().catch(()=>null))?.config.enabled === true)))
   const legacyView = !documentView && isWebAccountSessionSupported() && sessionUser && cookieUser?.id === sessionUser.id
     ? getLegacyAccountRequestActor()?.view ?? legacyAccountViewFromTokenClaims(cookieUser) : null
   const cdEnabled=process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'&&Boolean(sessionUser)
@@ -146,9 +148,9 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration} personalPreference={decorationControls} sitewide>
           <DecorationSnow />
           {cdEnabled&&sessionUser?<CdMusicRoot key={sessionUser.id+':'+cdScope} viewerId={sessionUser.id} scope={cdScope}>
-            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>{children}</AppShell>
+            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} webAccountSettingsEnabled={webAccountSettingsEnabled}>{children}</AppShell>
           </CdMusicRoot>:<MusicPlayerProvider>
-            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>
+            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} webAccountSettingsEnabled={webAccountSettingsEnabled}>
               {children}
             </AppShell>
           </MusicPlayerProvider>}
