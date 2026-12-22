@@ -6,7 +6,7 @@ import test from 'node:test'
 import ffmpeg from '@ffmpeg-installer/ffmpeg'
 import sharp from 'sharp'
 import { chooseBadgeGifDisplay, meetsBadgeGifBytesGoal, type BadgeGifCandidate } from '../lib/badge-gif-display-policy'
-import { buildBadgeGifPoster } from '../lib/badge-gif-processor'
+import { buildBadgeGifDetailPoster, buildBadgeGifPoster } from '../lib/badge-gif-processor'
 import { decodedBadgeGif, readBadgeGifStructure } from '../lib/badge-gif-decoder'
 import { gifCompressionPhase, verifyGifDisplay, type GifAnimation } from '../lib/gif-display-verification'
 
@@ -113,4 +113,28 @@ test('GIF thumbnail uses the last completed frame and preserves alpha', async ()
     await unlink(path).catch(() => {})
     await rmdir(dir).catch(() => {})
   }
+})
+
+test('detail still retains native 512x384 geometry, terminal alpha, and unchanged 192 gallery policy', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'badge-gif-hd-test-'))
+  const path = join(dir, 'detail.gif')
+  const width=512,height=384,stride=width*height*4
+  const rgba=Buffer.alloc(stride*2)
+  for(let frame=0;frame<2;frame++)for(let y=0;y<height;y++)for(let x=0;x<width/2;x++){
+    const i=frame*stride+(y*width+x)*4
+    rgba[i+frame]=255;rgba[i+3]=255
+  }
+  try {
+    await sharp(rgba,{raw:{width,height:height*2,channels:4,pageHeight:height}})
+      .gif({delay:[30,70],loop:2,keepDuplicateFrames:true,dither:0}).toFile(path)
+    const budget={framePixels:width*height,maxFrames:8,sourceBytes:7_000_000,timeoutMs:5000}
+    const signal=AbortSignal.timeout(12000)
+    const small=await buildBadgeGifPoster(path,ffmpeg.path,budget,signal)
+    const full=await buildBadgeGifDetailPoster(path,ffmpeg.path,budget,signal)
+    const a=await sharp(small).metadata(),b=await sharp(full).metadata()
+    assert.deepEqual([a.width,a.height,b.width,b.height],[192,144,width,height])
+    const raw=await sharp(full).ensureAlpha().raw().toBuffer()
+    assert.deepEqual([...raw.subarray(0,4)],[0,255,0,255])
+    assert.equal(raw[(width-1)*4+3],0)
+  } finally { await unlink(path).catch(()=>{}); await rmdir(dir) }
 })

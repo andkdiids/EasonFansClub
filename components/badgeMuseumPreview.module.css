@@ -42,3 +42,6 @@
 .serialEditionNumber::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at var(--fallback-x,50%) var(--fallback-y,50%),#ffffff38,transparent 54%);opacity:var(--fallback-opacity,0);pointer-events:none}
 :root[data-theme='light'] .serialEdition{color:#432d20;text-shadow:0 1px 1px #ffffe5}
 @media(forced-colors:active){.serialEdition{color:CanvasText;text-shadow:none}.serialEditionNumber::after{display:none}}
+
+/* A 192px gallery icon is never stretched to the full relief while the HD still or animation loads. */
+.art[data-small-still],.artFallback[data-small-still],.shadow[data-small-still]{object-fit:scale-down}

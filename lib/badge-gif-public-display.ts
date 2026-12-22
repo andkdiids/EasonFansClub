@@ -6,3 +6,8 @@ export function badgeGifPublicDisplayKey(key: string, assetId?: string) {
   if (!match || (assetId && match[1] !== assetId)) return null
   return 'badges/motion/' + match[1] + '/' + match[2] + '/display.gif'
 }
+
+/** Immutable, separate high-resolution detail still; never the gallery icon. */
+export function badgeGifPublicDetailPosterKey(key: string, assetId?: string) {
+  return badgeGifPublicDisplayKey(key, assetId)?.replace(/display\.gif$/, 'detail-v1.webp') ?? null
+}

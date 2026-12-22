@@ -6,9 +6,10 @@ import { join } from 'node:path'
 import { Transform, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import {
-  badgeGifPosterKey, badgeGifPrivateDisplayKey, claimBadgeGifJob, closeAbandonedBadgeGifJob,
+  badgeGifPosterKey, badgeGifPrivateDisplayKey, canPublishBadgeGifDetailPoster, claimBadgeGifJob, closeAbandonedBadgeGifJob,
   finishBadgeGifJobFailure, markBadgeGifVerified, renewBadgeGifLease,
 } from './badge-gif-jobs'
+import { badgeGifPublicDetailPosterKey } from './badge-gif-public-display'
 import { BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-source-disk'
 import { InvalidBadgeGifSource, processBadgeGifSpool } from './badge-gif-processor'
 
@@ -73,6 +74,15 @@ export async function processOneBadgeGifJob(storage: Storage, tools: Tools, shut
     await storage.storeDisplay(badgeGifPrivateDisplayKey(job.id, job.leaseToken), result.path, result.proof.displayBytes)
     signal.throwIfAborted()
     await storage.storePoster(badgeGifPosterKey(job.id, job.leaseToken), result.poster)
+    signal.throwIfAborted()
+    // The optional detail still cannot fail or invalidate an otherwise verified
+    // GIF/upload. It never replaces the 192px icon or the verified motion bytes.
+    const detailKey = badgeGifPublicDetailPosterKey(badgeGifPrivateDisplayKey(job.id, job.leaseToken), job.id)
+    if (detailKey && result.detailPoster) {
+      try {
+        if (await canPublishBadgeGifDetailPoster(job.targetBadgeId)) await storage.storePoster(detailKey, result.detailPoster)
+      } catch { /* separately backfillable; no new worker database grant */ }
+    }
     signal.throwIfAborted()
     // Object generation paths are lease-bound. If acknowledgement is ambiguous,
     // leave them unreachable rather than deleting a possibly committed asset.
