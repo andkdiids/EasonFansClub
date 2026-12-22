@@ -1,4 +1,4 @@
-.cdPharmacy:global(.angel-gift-pharmacy-box) { min-height:0; width:100%; padding:8px 8px 10px; border-radius:16px; box-shadow:0 12px 34px #311b291f; background:linear-gradient(150deg,#3e2829,#231923 60%,#21191e); border:1px solid #9d70577a; }
+.cdPharmacy:global(.angel-gift-pharmacy-box) { min-height:0; width:100%; padding:8px 8px 10px; border-radius:var(--angel-panel-radius,12px); box-shadow:0 12px 34px #311b291f; background:linear-gradient(150deg,#3e2829,#231923 60%,#21191e); border:1px solid #9d70577a; }
 .cdPharmacy:global(.angel-gift-pharmacy-box)::before,.cdPharmacy:global(.angel-gift-pharmacy-box)::after { display:none; }
 .cdPharmacy :global(.angel-gift-draw-actions) { display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);justify-content:center;gap:7px;width:min(100% - 20px, 490px);margin:7px auto 0; }
 .drawControl:global(.angel-gift-draw-option) {
@@ -526,7 +526,7 @@ dialog.inspectDialog[data-inspecting] {
 .detailArt > .art {height:144px;width:144px;}
 .detailClose {position:absolute;right:9px;top:9px;z-index:4;display:grid;place-items:center;border:1px solid #ecd9cc44;border-radius:50%;width:33px;height:33px;background:#1f1726df;color:white;font-size:21px;line-height:1;cursor:pointer;}
 @media(max-width:580px) {
-  .cdPharmacy:global(.angel-gift-pharmacy-box) { min-height:0; width:100%; padding:8px 8px 10px; border-radius:16px; box-shadow:0 12px 34px #311b291f; background:linear-gradient(150deg,#3e2829,#231923 60%,#21191e); border:1px solid #9d70577a; }
+  .cdPharmacy:global(.angel-gift-pharmacy-box) { min-height:0; width:100%; padding:8px 8px 10px; border-radius:var(--angel-panel-radius,12px); box-shadow:0 12px 34px #311b291f; background:linear-gradient(150deg,#3e2829,#231923 60%,#21191e); border:1px solid #9d70577a; }
 .cdPharmacy:global(.angel-gift-pharmacy-box)::before,.cdPharmacy:global(.angel-gift-pharmacy-box)::after { display:none; }
 .cdPharmacy :global(.angel-gift-draw-actions) { display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);justify-content:center;gap:7px;width:min(100% - 20px, 490px);margin:7px auto 0; }
 .drawControl:global(.angel-gift-draw-option) {

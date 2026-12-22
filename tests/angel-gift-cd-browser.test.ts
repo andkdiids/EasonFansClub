@@ -11,6 +11,7 @@ const enabled = process.env.ANGEL_GIFT_CD_BROWSER === '1'
 const output = process.env.ANGEL_GIFT_CD_OUTPUT
 const screenshotOnly = process.env.ANGEL_GIFT_CD_SCREENSHOT_ONLY === '1'
 const deckOnly = process.env.ANGEL_GIFT_CD_INTEGRATED_DECK === '1'
+const topOnly = process.env.ANGEL_GIFT_CD_CLEAN_TOP === '1'
 const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
@@ -188,6 +189,22 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       })
       await page.goto(origin)
       await page.bringToFront()
+      if (topOnly) {
+        const firstCard=page.locator('.angel-gift-campaign-card').first()
+        await firstCard.waitFor()
+        assert.equal(await page.locator('.angel-gift-heading').count(),0,'no visual page title wrapper or divider')
+        assert.equal(await page.locator('.angel-gift-campaign-selector-heading').count(),0,'no idle heading or reserved gap')
+        for(const selector of ['#angel-gift-title','#angel-gift-campaign-selector-title']){
+          const label=await page.locator(selector).boundingBox();assert.ok(label&&label.width<=1&&label.height<=1,'screen-reader label takes no flow space')
+        }
+        const start=await page.locator('.angel-gift-page').boundingBox(),card=await firstCard.boundingBox()
+        assert.ok(start&&card&&Math.abs(card.y-start.y)<=3,'theme card begins immediately within page content')
+        const radii=await page.locator('.angel-gift-campaign-card,.angel-gift-upcoming-card,.angel-gift-pharmacy-box,.angel-gift-panel').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).borderTopLeftRadius))
+        assert.ok(radii.length>=3&&radii.every(radius=>radius==='12px'),'all outer card corners are consistent: '+JSON.stringify(radii))
+        assert.equal(posts,0)
+        assert.deepEqual(errors,[])
+        await context.close();continue
+      }
       if (deckOnly) {
         await verifyIntegratedTransport(page, mobile, name)
         assert.equal(posts,1,'only the isolated receipt setup draws, never the transport')
@@ -891,7 +908,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       } finally { await adminContext.close() }
     } finally { await browser.close() }
   }
-  if (output && !(screenshotOnly || motionOnly || deckOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
+  if (output && !(screenshotOnly || motionOnly || deckOnly || topOnly)) await writeFile(join(output,'cd-browser-verification.json'),JSON.stringify(evidence,null,2))
 })
 
 async function assertDrawCase(stage: ReturnType<Page['locator']>, title: string) {
@@ -1250,15 +1267,28 @@ async function verifyIntegratedTransport(page:Page,mobile:boolean,name:string) {
     const reel=dialog.locator('[data-inspect-reel]')
     await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
     await take(reel.getByRole('button'))
-    assert.equal(await reel.getAttribute('data-view'),'disc','round-disc drag leaves preview selected')
+    assert.equal(await dialog.locator('[data-inspect-tray][data-empty-disc]').count(),1,'open case is empty while its physical disc is loaded')
+    assert.equal(await dialog.locator('[data-inspect-tray] [data-printed], [data-inspect-reel]').count(),0,'neither base print nor preview reel duplicates the loaded disc')
+    assert.equal(await dialog.locator('[data-cd-load-quick]').count(),0)
     assert.equal(await dialog.locator('[data-cd-deck]').count(),1,'deck remains on native dialog top layer')
+    await deck.getByRole('button',{name:'退出唱片',exact:true}).click()
+    await tray.and(page.locator('[data-transport="empty"]')).waitFor()
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    await dialog.getByRole('button',{name:'装入唱片机',exact:true}).click()
+    await tray.and(page.locator('[data-transport="seated"]')).waitFor()
+    await dialog.locator('[data-inspect-tray][data-empty-disc]').waitFor()
+    assert.equal(await dialog.locator('[data-inspect-reel]').count(),0,'quick load also removes the physical disc from the opened case')
+    await deck.getByRole('button',{name:'退出唱片',exact:true}).click()
+    await tray.and(page.locator('[data-transport="empty"]')).waitFor()
+    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
     await reel.getByRole('button').click()
     await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
     const detailQuick=dialog.getByRole('button',{name:'装入唱片机',exact:true})
     await take(detailQuick,false)
     await reel.and(dialog.locator('[data-view="badge"]')).waitFor()
     await take(touch ? reel.locator('[data-turnable="true"]') : detailQuick)
-    await reel.and(dialog.locator('[data-view="disc"]')).waitFor()
+    await dialog.locator('[data-inspect-tray][data-empty-disc]').waitFor()
+    assert.equal(await dialog.locator('[data-inspect-reel]').count(),0,'expanded medal also leaves an empty case when loaded')
     await dialog.getByRole('button',{name:'关闭奖品详情'}).click()
     await dialog.waitFor({state:'hidden'})
     if (await latch.isVisible()) await latch.click()
