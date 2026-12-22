@@ -426,7 +426,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   const recycleAllKeysByCampaignRef = useRef(new Map<string, string>())
 
   const campaign = data.campaign?.id === selectedCampaignId ? data.campaign : null
-  const result = campaign ? resultsByCampaign[campaign.id] || null : null
+  const result = campaign && campaign.status !== 'SCHEDULED' ? resultsByCampaign[campaign.id] || null : null
   const cdDraw = useMemo(() => result?.map(draw=>{
     const disc=toCdDraw(draw)
     const match=data.campaign?.cdCabinet?.find(prize=>prize.badgeId===disc.badgeId)
@@ -497,7 +497,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   }
   const upcomingCampaign = data.upcomingCampaign
   const user = data.user
-  const pendingCampaignId = campaign?.id
+  const pendingCampaignId = campaign?.status === 'SCHEDULED' ? undefined : campaign?.id
   const pendingUserId = user?.id
   const required = data.duplicate.required
   const recycleBusy = Boolean(campaign && recycleBusyByCampaign[campaign.id])
@@ -507,11 +507,11 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   const campaignComplete = Boolean(campaign?.collection.collectionComplete)
   const isLimitReached = Boolean(user && campaign && ((campaign.dailyDrawLimit !== null && user.todayCount >= campaign.dailyDrawLimit) || (campaign.totalDrawLimit !== null && user.totalCount >= campaign.totalDrawLimit)))
   const insufficient = Boolean(user && campaign && user.balance < campaign.drawCost)
-  const availableDraws = campaign && user
+  const availableDraws = campaign && user && status !== 'SCHEDULED'
     ? calculateAvailablePharmacyDraws({ balance: user.balance, cost: campaign.drawCost, todayCount: user.todayCount, dailyLimit: campaign.dailyDrawLimit, totalCount: user.totalCount, totalLimit: campaign.totalDrawLimit })
     : 0
   const activeCampaignId = campaign?.id
-  const phase = activeCampaignId ? drawPhases[activeCampaignId] : undefined
+  const phase = activeCampaignId && status !== 'SCHEDULED' ? drawPhases[activeCampaignId] : undefined
   const campaignIsDrawing = Boolean(phase)
   const revealResults = useCallback(() => {
     if (!activeCampaignId) return
@@ -543,7 +543,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     window.addEventListener('storage', synchronize)
     return () => window.removeEventListener('storage', synchronize)
   }, [pendingCampaignId, pendingUserId])
-  const pendingDrawCount = campaign ? pendingDrawCounts[campaign.id] : undefined
+  const pendingDrawCount = campaign && status !== 'SCHEDULED' ? pendingDrawCounts[campaign.id] : undefined
 
   function cacheAndApplyCampaignPage(campaignId: string, page: PharmacyPageData) {
     const balance = page.user?.balance
@@ -604,7 +604,8 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
       const payload = await response.json().catch(() => null) as { ok?: boolean; code?: string; data?: PharmacyPageData; message?: string }
       const selectedOption = payload?.data?.campaignOptions.find((option) => option.id === campaignId)
       const selectedCampaign = payload?.data?.campaign
-      if ((response.status === 404 && payload?.code === 'CAMPAIGN_NOT_FOUND') || (response.ok && payload?.ok && payload.data && (!selectedOption || selectedOption.status !== 'ACTIVE' || selectedCampaign?.id !== campaignId || selectedCampaign.status !== 'ACTIVE' || !selectedCampaign.prizePoolValid))) {
+      const isAnnouncedPreview = selectedCampaign?.status === 'SCHEDULED' && selectedCampaign.id === campaignId && payload?.data?.upcomingCampaign?.id === campaignId
+      if ((response.status === 404 && payload?.code === 'CAMPAIGN_NOT_FOUND') || (response.ok && payload?.ok && payload.data && (!isAnnouncedPreview && (!selectedOption || selectedOption.status !== 'ACTIVE' || selectedCampaign?.id !== campaignId || selectedCampaign.status !== 'ACTIVE' || !selectedCampaign.prizePoolValid)))) {
         selectedRoundExpired = true
         const latestResponse = await fetch('/api/angel-gift', { cache: 'no-store' })
         const latestPayload = await latestResponse.json().catch(() => null) as { ok?: boolean; data?: PharmacyPageData }
@@ -626,7 +627,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
         }
         return
       }
-      if (!response.ok || !payload?.ok || !payload.data || !selectedOption || selectedCampaign?.id !== campaignId) throw new Error(errorMessage(payload, '所选主题暂时无法加载'))
+      if (!response.ok || !payload?.ok || !payload.data || (!selectedOption && !isAnnouncedPreview) || selectedCampaign?.id !== campaignId) throw new Error(errorMessage(payload, '所选主题暂时无法加载'))
       campaignDataCacheRef.current.set(campaignId, payload.data)
       if (requestId === selectionRequestRef.current && selectedCampaignIdRef.current === campaignId) setData(payload.data)
     } catch (caught) {
@@ -648,7 +649,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   }
 
   async function draw(requestedCount: PharmacyDrawCount = 1) {
-    if (!campaign || !user || acquiringDrawLockRef.current) return
+    if (!campaign || status === 'SCHEDULED' || !user || acquiringDrawLockRef.current) return
     acquiringDrawLockRef.current = true
     try {
       if (navigator.locks) {
@@ -670,7 +671,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   }
 
   async function sendDraw(requestedCount: PharmacyDrawCount) {
-    if (!campaign || !user || campaignLoading || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
     const campaignId = campaign.id
     const pending = readPendingDrawRequest(user.id, campaignId) || drawKeysByCampaignRef.current.get(campaignId)
     if (pending && pending.drawCount !== requestedCount) {
@@ -787,7 +788,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     if (audible && !reducedMotion) cdAudio.prepare()
     const storedPending = campaign && user ? readPendingDrawRequest(user.id, campaign.id) : null
     const pending = campaign ? pendingDrawCounts[campaign.id] || storedPending?.drawCount : undefined
-    if (!campaign || !user || campaignLoading || result || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || drawConfirmationSubmitting || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || result || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || drawConfirmationSubmitting || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
     if (pending && pending !== requestedCount) {
       setError(`上次 ${pending} 次抽奖的结果尚未确认，请先使用相同次数恢复结果。`)
       return
@@ -911,7 +912,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   }
 
   function canRequestDraw(drawCount: PharmacyDrawCount) {
-    if (!campaign || !user || campaignLoading || campaignIsDrawing || drawInFlightByCampaignRef.current.has(campaign.id)) return false
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || campaignIsDrawing || drawInFlightByCampaignRef.current.has(campaign.id)) return false
     if (pendingDrawCount !== undefined) return pendingDrawCount === drawCount
     return status === 'ACTIVE' && campaign.prizePoolValid && !isLimitReached && availableDraws >= drawCount
   }
@@ -928,16 +929,81 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
     if (continueDrawing) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.angel-gift-draw-option:not(:disabled)')?.focus())
   }
 
-  const upcomingPreview = upcomingCampaign && upcomingCampaign.id !== campaign?.id ? <section className="angel-gift-upcoming-card" aria-labelledby="angel-gift-upcoming-title">
-    <h2 id="angel-gift-upcoming-title">{upcomingCampaign.title}</h2>
+  // The server, not the countdown, decides when preview becomes an active draw.
+  const previewCampaignId = status === 'SCHEDULED' ? campaign?.id : undefined
+  const previewStartsAt = status === 'SCHEDULED' ? campaign?.startsAt : undefined
+  useEffect(() => {
+    if (!previewCampaignId) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let running = false
+    const requestId = selectionRequestRef.current
+    const schedule = () => {
+      if (controller.signal.aborted) return
+      const remaining = previewStartsAt ? Date.parse(previewStartsAt) - Date.now() : 60_000
+      timer = setTimeout(() => void check(), Number.isFinite(remaining) && remaining <= 0 ? 15_000 : Math.min(60_000, Math.max(1000, Number.isFinite(remaining) ? remaining : 60_000)))
+    }
+    async function check() {
+      if (controller.signal.aborted || running) return
+      if (document.hidden) { schedule(); return }
+      running = true
+      try {
+        const response = await fetch('/api/angel-gift?campaignId=' + encodeURIComponent(previewCampaignId!), { cache: 'no-store', signal: controller.signal })
+        const payload = await response.json().catch(() => null) as { ok?: boolean; data?: PharmacyPageData }
+        if (controller.signal.aborted || selectedCampaignIdRef.current !== previewCampaignId || requestId !== selectionRequestRef.current) return
+        if (response.ok && payload?.ok && payload.data?.campaign?.id === previewCampaignId) {
+          const next = payload.data
+          if (next.campaign?.status === 'ACTIVE' && next.campaign.prizePoolValid) {
+            campaignDataCacheRef.current.set(previewCampaignId!, next)
+            setData(next)
+            return
+          }
+          if (next.campaign?.status === 'SCHEDULED' && next.upcomingCampaign?.id === previewCampaignId) {
+            campaignDataCacheRef.current.set(previewCampaignId!, next)
+            setCdPreview(current => current && !next.campaign?.cdShelf?.prizes.some(prize=>prize.id===current.prize.id) ? null : current)
+            setData(next)
+          }
+        } else if(response.status===404){
+          // An administrator may withdraw this announcement while it is open.
+          // Clear the stale preview immediately rather than displaying old art.
+          setCdPreview(null)
+          const latest=await fetch('/api/angel-gift',{cache:'no-store',signal:controller.signal})
+          const refreshed=await latest.json().catch(()=>null) as {ok?:boolean;data?:PharmacyPageData}
+          if(controller.signal.aborted||selectedCampaignIdRef.current!==previewCampaignId||requestId!==selectionRequestRef.current)return
+          if(latest.ok&&refreshed?.ok&&refreshed.data){
+            const fallbackId=refreshed.data.campaign?.id||''
+            selectedCampaignIdRef.current=fallbackId
+            setSelectedCampaignId(fallbackId)
+            setData(refreshed.data)
+            return
+          }
+          selectedCampaignIdRef.current=''
+          setSelectedCampaignId('')
+          setData(current=>({...current,campaign:null,upcomingCampaign:null}))
+          return
+        }
+      } catch { /* Network or clock failure must never unlock drawing. */ }
+      finally { running = false }
+      schedule()
+    }
+    const wake = () => { if (!document.hidden) { clearTimeout(timer); void check() } }
+    document.addEventListener('visibilitychange', wake)
+    schedule()
+    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', wake) }
+  }, [previewCampaignId, previewStartsAt])
+
+  const upcomingPreview = upcomingCampaign ? <button type="button" className="angel-gift-upcoming-card"
+    style={{width:'100%', textAlign:'left', cursor:'pointer'}} disabled={campaignIsDrawing} aria-pressed={selectedCampaignId===upcomingCampaign.id}
+    onClick={() => void selectCampaign(upcomingCampaign.id)}>
+    <strong className="angel-gift-campaign-title">{upcomingCampaign.title}</strong>
     <time dateTime={upcomingCampaign.startsAt ?? undefined}>{formatDate(upcomingCampaign.startsAt, true)} 开启</time>
-  </section> : null
+  </button> : null
 
   return (
     <section className={`angel-gift-page ${styles.editorial}`} aria-labelledby="angel-gift-title">
       <h1 id="angel-gift-title" className={styles.visuallyHidden}>天使的礼物</h1>
 
-      {!data.isAuthenticated ? <div className="angel-gift-login-note"><span>登录后才能执药、收藏勋章并保留余药。</span><Link href="/login?redirect=%2Fangel-gift">登录后进入药房 →</Link></div> : null}
+      {!data.isAuthenticated && status !== 'SCHEDULED' ? <div className="angel-gift-login-note"><span>登录后才能执药、收藏勋章并保留余药。</span><Link href="/login?redirect=%2Fangel-gift">登录后进入药房 →</Link></div> : null}
       <section className="angel-gift-campaign-selector" aria-labelledby="angel-gift-campaign-selector-title" aria-busy={campaignLoading}>
         <h2 id="angel-gift-campaign-selector-title" className={styles.visuallyHidden}>正在进行的主题</h2>
         {campaignLoading ? <div className="angel-gift-campaign-selector-heading"><span className="angel-gift-campaign-loading" role="status" aria-live="polite">正在读取所选主题…</span></div> : null}
@@ -969,7 +1035,14 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
       </section>
       {error ? <div className="angel-gift-alert" role="alert">{error}</div> : null}
 
-      {campaign ? <>
+      {campaign && status === 'SCHEDULED' ? <>
+        {upcomingPreview}
+        <section className={'angel-gift-pharmacy-box ' + cdStyles.cdPharmacy} aria-label="本期唱片池">
+          <AngelGiftCdStage key={campaign.id} title={campaign.title} theme={cdTheme} prizes={cdPrizes}
+            paused={Boolean(cdPreview)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={()=>{}} deck={deck}
+            onDetails={setCdPreview} borrowedId={cdPreview && !cdPreview.cabinet ? cdPreview.prize.id : undefined} />
+        </section>
+      </> : campaign ? <>
         {upcomingPreview}
 
         <div className={styles.layout}><div className={styles.main}>

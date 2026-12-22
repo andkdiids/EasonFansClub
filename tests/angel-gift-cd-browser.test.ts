@@ -14,6 +14,7 @@ const deckOnly = process.env.ANGEL_GIFT_CD_INTEGRATED_DECK === '1'
 const topOnly = process.env.ANGEL_GIFT_CD_CLEAN_TOP === '1'
 const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
+const previewOnly = process.env.ANGEL_GIFT_CD_UPCOMING_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
 const now = '2026-12-21T09:00:00.000+08:00'
@@ -48,7 +49,7 @@ function sampleArt(i: number) {
 
 async function build(round: ReturnType<typeof makeRound>, other: ReturnType<typeof makeRound>) {
   const baseline = {
-    moduleName:'天使的礼物', moduleSubtitle:'', campaign:round,upcomingCampaign:null,
+    moduleName:'天使的礼物', moduleSubtitle:'', campaign:round,upcomingCampaign:previewOnly?{id:'future',title:'Recording Sessions III',startsAt:'2030-01-01T12:00:00.000Z'}:null,
     campaignOptions:[{...round,availability:'AVAILABLE',remainingDraws:99},{...other,availability:'AVAILABLE',remainingDraws:99}],
     duplicate:{total:0,required:null,recyclableCount:0,recyclableReward:0,recyclableTypeCount:0,byBadge:[]},isAuthenticated:true,
     user:{id:'offline-recording-test',balance:2000,todayCount:0,totalCount:0},history:[],historyHasMore:false,
@@ -73,7 +74,7 @@ async function build(round: ReturnType<typeof makeRound>, other: ReturnType<type
     createRoot(document.getElementById('root')).render(<AdminFixture />)
   `
   const bundled = await esbuild.build({
-    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} isolatedDeckPreview={"+JSON.stringify(deckOnly)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={"+JSON.stringify(baseline)+"} isolatedDeckPreview={"+JSON.stringify(deckOnly||previewOnly)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
@@ -130,6 +131,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       let serverReady = true, skipFirst = false, posts = 0, reads = 0, active = first, tier:CdTier='white'
       const receipts = new Map()
       const requestedPaths: string[]=[]
+      let futureOpened=false,delayFuture=false
       let receiptMode: 'normal' | 'hidden' | 'duplicate' = 'normal'
       let balance=2000
       let totalCount=0
@@ -160,7 +162,16 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
           try { return route.fulfill({path:join('public',p)}) } catch { return route.fulfill({status:404}) }
         }
         if (p==='/api/angel-gift' && route.request().method()==='GET') {
-          active=url.searchParams.get('campaignId')==='r2'?second:first
+          const requested=url.searchParams.get('campaignId')
+          if(previewOnly&&requested==='future'){
+            if(delayFuture){delayFuture=false;await new Promise(resolve=>setTimeout(resolve,850))}
+            const future=makeRound([{...testPrizes[1], probability:undefined}], 'future','Recording Sessions III')
+            const selected=futureOpened?future:{...future,status:'SCHEDULED',startsAt:'2030-01-01T12:00:00.000Z',prizePoolValid:false,drawCost:0,probabilityPublic:false,prizes:[],cabinet:[],cdCabinet:[]}
+            const upcomingCampaign=futureOpened?null:bundle.baseline.upcomingCampaign
+            const campaignOptions=futureOpened?[...bundle.baseline.campaignOptions,{...future,availability:'AVAILABLE',remainingDraws:99}]:bundle.baseline.campaignOptions
+            return route.fulfill({json:{ok:true,data:{...bundle.baseline,campaign:selected,campaignOptions,upcomingCampaign}}})
+          }
+          active=requested==='r2'?second:first
           return route.fulfill({json:{ok:true,data:{...bundle.baseline,campaign:active,user:{...bundle.baseline.user,totalCount,balance,todayCount:totalCount}}}})
         }
         if (p==='/api/angel-gift/draw-result') {
@@ -222,7 +233,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if(output && video) await video.saveAs(join(output,'cd-transport-'+name+'.webm'))
         continue
       }
-      assert.equal(await page.locator('[data-cd-deck]').count(),0,'default site does not expose the isolated transport')
+      assert.equal(await page.locator('[data-cd-deck]').count(),previewOnly?1:0,'default site does not expose the isolated transport')
       if (receiptDepthOnly) {
         const drawOne = page.getByRole('button', { name:'执药 1 次', exact:true })
         const receipt = page.getByRole('dialog').filter({ has:page.getByRole('button',{name:'关闭结果'}) })
@@ -364,6 +375,43 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       const spread = await stage.locator('[data-cd-track]').evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--rack-spread')))
       assert.ok(spread > 1 && spread >= (mobile ? 1.08 : 1.5),'the upper CD fan gains intentional room without creating a page overflow')
       if (output) await page.screenshot({path:join(output,'cd-'+name+'-idle.png'),fullPage:false})
+      if (previewOnly) {
+        const upcoming=page.getByRole('button',{name:/Recording Sessions III/})
+        await upcoming.click()
+        const preview=page.getByRole('region',{name:'本期唱片池'})
+        await preview.waitFor()
+        assert.equal(await page.locator('.angel-gift-draw-actions,.angel-gift-limits,.angel-gift-duplicate-panel,.angel-gift-history-panel,[data-cabinet-cd]').count(),0)
+        assert.equal(await preview.locator('[data-cd-index]').count(),1)
+        const disc=preview.locator('[data-cd-index]')
+        if(mobile) await tapProjectedAlbum(page,disc);else await disc.click()
+        const details=page.locator('dialog[data-inspecting]')
+        await details.waitFor()
+        assert.ok(await details.locator('[data-cd-load-quick]').count(),'preview offers existing CD transport')
+        await details.getByRole('button',{name:'查看完整勋章'}).click()
+        await details.locator('[data-view="badge"]').waitFor()
+        await details.getByRole('button',{name:'关闭奖品详情'}).click()
+        await details.waitFor({state:'hidden'})
+        assert.equal(posts,0,'preview never draws')
+        await page.getByRole('button',{name:/Recording Sessions I/}).first().click()
+        await page.locator('.angel-gift-draw-actions').waitFor()
+        assert.ok(await page.locator('[data-cabinet-cd]').count())
+        delayFuture=true
+        await upcoming.click()
+        await page.getByRole('button',{name:/Recording Sessions I/}).first().click()
+        await page.waitForTimeout(1000)
+        assert.equal(await preview.count(),0,'late future response cannot overwrite newer current-round selection')
+        await page.locator('.angel-gift-draw-actions').waitFor()
+        await upcoming.click()
+        await preview.waitFor()
+        futureOpened=true
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+        await page.locator('.angel-gift-draw-actions').waitFor()
+        assert.equal(await preview.count(),0)
+        assert.equal(posts,0,'only server-confirmed opening restores controls; no automatic draw')
+        assert.deepEqual(errors,[])
+        await context.close()
+        continue
+      }
       if (motionOnly) {
         for (let attempt=0;attempt<8&&!await stage.locator('[data-cd-index][data-active] [src*="qa-badge-5"]').count()&&!await stage.locator('[data-cd-index][data-active] [src*="qa-detail-poster"]').count();attempt++) {
           await stage.getByRole('button',{name:'下一张 CD'}).click()
