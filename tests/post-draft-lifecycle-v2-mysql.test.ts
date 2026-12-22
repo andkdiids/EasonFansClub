@@ -48,7 +48,11 @@ test('V2 draft API: exact ownership, safe legacy import, batch CAS, real publish
     assert.equal((await send('GET',slug)).status,404)
     assert.equal((await send('PUT',other,{...body,expectedVersion:null},{legacy:true})).status,200)
     assert.equal((await send('DELETE',other,undefined,{legacy:true})).status,200)
-    const enroll = (id:string,confirm:unknown)=>drafts.POST(new Request('http://localhost/api/posts/draft',{method:'POST',headers:{authorization:'Bearer '+tokens.get(id),origin:'http://localhost','X-Post-Draft-Lifecycle':'2','content-type':'application/json'},body:JSON.stringify(confirm)}))
+    const enroll = async (id:string,confirm:unknown)=>{
+      const result=await drafts.POST(new Request('http://localhost/api/posts/draft',{method:'POST',headers:{authorization:'Bearer '+tokens.get(id),origin:'http://localhost','X-Post-Draft-Lifecycle':'2','content-type':'application/json'},body:JSON.stringify(confirm)}))
+      assert.ok(result,'actual enrollment handler must return a response')
+      return result
+    }
     assert.equal((await enroll(slug,{confirm:true})).status,400)
     assert.equal(await prisma.postDraftLifecycleEnrollment.count(),0)
     const enrollment = await Promise.all([enroll(slug,{confirm:'ENABLE_V2'}),enroll(slug,{confirm:'ENABLE_V2'})])
