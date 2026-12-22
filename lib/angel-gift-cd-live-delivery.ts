@@ -31,7 +31,14 @@ export async function resolveLiveCdGrant(viewer:Viewer,query:Lookup):Promise<Gra
         OR:[{expiresAt:null},{expiresAt:{gt:now}}]},select:{id:true}}))
       const prize=await prisma.pharmacyPrize.findFirst({where:{
         type:'BADGE',badgeId:clip.badgeId,enabled:true,weight:{gt:0},
-        Campaign:{status:{in:['ACTIVE','PAUSED','ENDED']},OR:[{startsAt:null},{startsAt:{lte:now}}]},
+        // The campaign page derives ACTIVE from published SCHEDULED + elapsed
+        // start time. Do not require an administrator to rewrite the stored
+        // enum after opening. Future or malformed schedules and DRAFT remain
+        // denied, including direct revision audio requests.
+        Campaign:{OR:[
+          {status:{in:['ACTIVE','PAUSED','ENDED']},OR:[{startsAt:null},{startsAt:{lte:now}}]},
+          {status:'SCHEDULED',startsAt:{lte:now}},
+        ]},
         Badge:{isActive:true,isEnabled:true,...(!owned?{visibility:'PUBLIC'}:{})},
         ...(!owned?{isHidden:false}:{}),
         ...(query.by==='selection'?{id:query.selection.prizeId,campaignId:query.selection.campaignId}:{})
