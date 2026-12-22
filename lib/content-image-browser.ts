@@ -1,4 +1,5 @@
 'use client'
+import { setCurrentDocumentUploadView } from './web-account-upload-view'
 
 import {
   CONTENT_IMAGE_COMPRESSION_TARGET,
@@ -477,6 +478,7 @@ function uploadContentImageWithProgress(form: FormData, signal: AbortSignal, onP
     const abort = () => request.abort()
     const cleanup = () => signal.removeEventListener('abort', abort)
     request.open('POST', '/api/uploads/content-image')
+    setCurrentDocumentUploadView(request)
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(Math.min(100, Math.floor(100 * event.loaded / event.total)))
     }

@@ -156,7 +156,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         {sessionUser && shunItemsFeatureEnabled() && <ShunDropToast key={sessionUser.id} userId={sessionUser.id} />}
   </>
   return (
-    <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view={documentView ? "1" : undefined} data-ecfc-account-scope={documentView ? documentView.containerId + ":" + documentView.generation : undefined}>
+    <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view={documentView ? "1" : undefined} data-ecfc-account-scope={documentView ? documentView.containerId + ":" + documentView.generation : undefined} data-ecfc-legacy-owner={legacyView?.ownerId} data-ecfc-legacy-version={legacyView?.sessionVersion}>
       <head>
         {documentView && <script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap(documentView) }} />}
         {legacyView && <script dangerouslySetInnerHTML={{ __html: legacyAccountDocumentBootstrap(legacyView) }} />}
