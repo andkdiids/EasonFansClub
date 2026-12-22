@@ -4,7 +4,7 @@ import { createPacketHttpServer } from './lib/redemption-packet-http'
 import type { Duplex } from 'node:stream'
 import next from 'next'
 import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/dist/compiled/ws'
-import { legacyAccountIssuedAt, legacyAccountViewFromTokenClaims, type LegacyAccountActor } from './lib/web-account-legacy-view'
+import { legacyAccountIssuedAt, legacyAccountViewFromTokenClaims, legacyCredentialDigest, type LegacyAccountActor } from './lib/web-account-legacy-view'
 import { authCookieName, getCurrentUserFromSessionToken, verifySessionToken } from './lib/auth'
 import { getClientIpFromHeaders } from './lib/client-ip'
 import { webAccountCookieValues, withWebAccountIngress } from './lib/web-account-ingress'
@@ -319,7 +319,7 @@ async function resolveLegacyAccountView(tokens: string[],request:IncomingMessage
       const active=await webAccountStore.resolve(enrollment)
       if(!active||active.generation!==1||active.userId!==user.id)return null
     }
-    return {view,user}
+    return {view,user,credentialDigest:legacyCredentialDigest(token)}
   }
   return null
 }

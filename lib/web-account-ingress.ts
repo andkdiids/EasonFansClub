@@ -28,6 +28,7 @@ type Resolver = (handle: string) => Promise<WebAccountActor | null>
 type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>
 
 export function webAccountCookieValues(cookieHeader?: string) { return namedCookieValues(cookieHeader, webAccountCookieName) }
+export function legacyAccountCookieValues(cookieHeader?: string) { return namedCookieValues(cookieHeader, authCookieName) }
 function namedCookieValues(cookieHeader: string | undefined, name: string) {
   return (cookieHeader ?? '').split(';').flatMap((entry) => {
     const trimmed = entry.trim()
@@ -149,7 +150,7 @@ export function withWebAccountIngress(
       if (hasLegacyView && !(path === '/api/auth/web-accounts' && request.method === 'HEAD' && legacyVersion === undefined)) {
         if (!enabled() || !resolveLegacy || request.headers.authorization !== undefined || typeof legacyOwner !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(legacyOwner) || typeof legacyVersion !== 'string' || !/^[a-f0-9]{64}$/.test(legacyVersion)) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         let pinned: LegacyAccountActor | null
-        try { pinned = await resolveLegacy(namedCookieValues(request.headers.cookie, authCookieName),request) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+        try { pinned = await resolveLegacy(legacyAccountCookieValues(request.headers.cookie),request) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
         if (!pinned || pinned.view.ownerId !== legacyOwner || pinned.view.sessionVersion !== legacyVersion || pinned.user.id !== legacyOwner) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         response.setHeader('cache-control', 'private, no-store')
         if(mediaRead.legacyView){request.url=stripWebAccountMediaReadView(request.url??'');response.setHeader('referrer-policy','no-referrer')}
@@ -159,7 +160,7 @@ export function withWebAccountIngress(
       // feature existed. Once a later JWT is present, untagged private requests
       // must not borrow it. Genuinely new document navigation stays available.
       const marked=namedCookieValues(request.headers.cookie,webAccountFenceCookieName).length>0
-      const hasLegacyCookie=namedCookieValues(request.headers.cookie,authCookieName).some(Boolean)
+      const hasLegacyCookie=legacyAccountCookieValues(request.headers.cookie).some(Boolean)
       if(enabled()&&hasLegacyCookie){
         if(request.headers.authorization!==undefined){if(marked)return finish(response,409,'STALE_ACCOUNT_VIEW');return handle(request,response)}
         const freshPage=isAccountSettingsDocument(request)||Boolean(paths&&isAccountPageDocument(request,paths))
@@ -169,7 +170,7 @@ export function withWebAccountIngress(
         if(marked&&!freshPage&&!staticRead&&!probe&&!independentAuth)return finish(response,409,'STALE_ACCOUNT_VIEW')
         if(!staticRead&&!probe&&!independentAuth&&resolveLegacy){
           let pinned:LegacyAccountActor|null
-          try{pinned=await resolveLegacy(namedCookieValues(request.headers.cookie,authCookieName),request)}catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+          try{pinned=await resolveLegacy(legacyAccountCookieValues(request.headers.cookie),request)}catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
           if(pinned){response.setHeader('cache-control','private, no-store');return legacyScope.run(Object.freeze({...pinned}),()=>handle(request,response))}
           if(!freshPage)return finish(response,409,'STALE_ACCOUNT_VIEW')
           // A genuine new document with a confirmed invalid/consumed legacy
