@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { currentBadgeCdClip } from '@/lib/badge-cd-clip-record'
 import { requireAdmin } from '@/lib/security'
 import { parseCdSongBinding, validCdSongRange } from '@/lib/badge-cd-song-binding'
 
@@ -22,7 +23,8 @@ export async function GET(request:Request, {params}:Context) {
     return reply({songs})
   }
   const binding=await prisma.badgeCdMusic.findUnique({where:{badgeId},include:{song:{select:songSelect}}})
-  return reply({binding,playbackAvailable:false})
+  const clip=await currentBadgeCdClip(badgeId)
+  return reply({binding,clip:clip?{revision:clip.revision,durationMs:clip.durationMs,expiresAt:clip.expiresAt}:null,playbackAvailable:false})
 }
 export async function PUT(request:Request,{params}:Context) {
   const guard=await authorize(request)

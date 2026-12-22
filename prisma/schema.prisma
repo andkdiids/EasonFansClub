@@ -1013,6 +1013,7 @@ enum BadgeGifAssetState {
 }
 
 model BadgeCdMusic {
+  clip BadgeCdClip?
   badgeId String @id
   songId String
   startMs Int @default(0)
@@ -1023,6 +1024,26 @@ model BadgeCdMusic {
   song MusicSong @relation(fields: [songId], references: [id], onDelete: Cascade)
 
   @@index([songId])
+}
+
+model BadgeCdClip {
+  badgeId String @id
+  revision String @unique
+  songId String
+  sourceRevision String
+  bindingUpdatedAt DateTime
+  assetKey String
+  assetEtag String
+  size Int
+  startMs Int
+  durationMs Int
+  excerptStartMs Int
+  excerptEndMs Int
+  expiresAt DateTime
+  evidenceRef String @db.VarChar(250)
+  approvedById String
+  approvedAt DateTime
+  binding BadgeCdMusic @relation(fields: [badgeId], references: [badgeId], onDelete: Cascade)
 }
 
 model BadgeGifAsset {
