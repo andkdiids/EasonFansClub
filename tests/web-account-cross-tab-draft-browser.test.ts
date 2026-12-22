@@ -37,3 +37,56 @@ for (const fallback of [false, true]) {
     } finally { await browser.close() }
   })
 }
+
+test('retired Chromium document preserves the original owner draft, retries storage failure, and never calls cloud save',{skip:process.env.WEB_ACCOUNT_BROWSER_QA!=='1',timeout:30000},async()=>{
+ const source=`
+ import React,{useEffect} from 'react'
+ import {createRoot} from 'react-dom/client'
+ import {WebAccountDocumentBoundary} from './components/WebAccountDocumentBoundary'
+ import {webAccountDocumentDraftGuard as guard} from './lib/web-account-draft-guard'
+ function OldEditor(){
+   useEffect(()=>{
+     let status='unsaved',fail=true
+     const payload='original unsaved contents'
+     const remove=guard.add({ownerId:'fixture-a',status:()=>status,fingerprint:()=>payload,
+       save:async()=>{await fetch('/api/cloud-save',{method:'POST'});return false},
+       discard:()=>{throw Error('retired content cannot be discarded')},
+       recoverLocal:async()=>{if(fail)return false;localStorage.setItem('fixture-a:recovery',payload);if(localStorage.getItem('fixture-a:recovery')!==payload)return false;status='clean';return true}})
+     window.fixtureOld={allow:()=>{fail=false}}
+     return remove
+   },[])
+   return <p id="private-old">Original private editor</p>
+ }
+ createRoot(document.getElementById('root')).render(<WebAccountDocumentBoundary ownerId="fixture-a" view={{containerId:'fixture-group',generation:'1'}}><OldEditor/></WebAccountDocumentBoundary>)
+ `
+ const result=await esbuild.build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},alias:{'@':process.cwd()},bundle:true,write:false,platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},format:'iife'})
+ const browser=await chromium.launch()
+ try{
+  const context=await browser.newContext()
+  let changed=false,cloudWrites=0
+  await context.route('https://web-account-draft.fixture/**',async route=>{
+   const pathname=new URL(route.request().url()).pathname
+   if(pathname==='/api/auth/web-accounts'){
+     if(route.request().method()==='HEAD')return route.fulfill({status:changed?409:204})
+     return route.fulfill({json:{ok:true,code:'UNCHANGED'}})
+   }
+   if(pathname==='/api/cloud-save'){cloudWrites++;return route.fulfill({status:409})}
+   if(pathname==='/settings/accounts')return route.fulfill({contentType:'text/html',body:'<h1>New verified account</h1>'})
+   return route.fulfill({contentType:'text/html',body:'<div id="root"></div><script>'+result.outputFiles[0].text+'</script>'})
+  })
+  const page=await context.newPage()
+  await page.goto('https://web-account-draft.fixture/old-editor')
+  await page.waitForFunction(()=>!!(window as unknown as {fixtureOld?:unknown}).fixtureOld)
+  await page.locator('#private-old').waitFor()
+  changed=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  const retry=page.getByRole('button',{name:'保存原账号本机草稿并继续'})
+  await retry.waitFor();assert.equal(await page.locator('#private-old').isVisible(),false)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('fixture-a:recovery')),null)
+  await page.evaluate('window.fixtureOld.allow()')
+  await retry.click()
+  await page.getByText('New verified account').waitFor()
+  assert.equal(await page.evaluate(()=>localStorage.getItem('fixture-a:recovery')),'original unsaved contents')
+  assert.equal(await page.evaluate(()=>localStorage.getItem('fixture-b:recovery')),null)
+  assert.equal(cloudWrites,0)
+ }finally{await browser.close()}
+})

@@ -648,7 +648,7 @@ export function StudioBeadsTool({ isAuthenticated,viewerId }: Readonly<{ isAuthe
   },[completed,layers,loaded,pattern,settings,title,physicalCoverImage,visibility,draftSlot,viewerId,processing,referenceUploading,physicalCoverUploading])
   useEffect(()=>{
     if(!viewerId)return
-    return webAccountDocumentDraftGuard.add({ownerId:viewerId,status:()=>draftAccountCallbacks.current.status(),save:()=>draftAccountCallbacks.current.save(),
+    return webAccountDocumentDraftGuard.add({ownerId:viewerId,status:()=>draftAccountCallbacks.current.status(),save:()=>draftAccountCallbacks.current.save(),recoverLocal:()=>draftAccountCallbacks.current.save(),
       discard:()=>{if(draftAccountCallbacks.current.status()!=='unsaved')return false;draftDiscarded.current=true;return true},fingerprint:()=>draftAccountCallbacks.current.fingerprint()})
   },[viewerId])
 

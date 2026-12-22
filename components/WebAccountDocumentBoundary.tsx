@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
 import { openBrowserAccountInvalidation, probeWebAccountDocument, renewBrowserAccount, type BrowserAccountView } from '@/lib/web-account-browser'
 import { webAccountDocumentDraftGuard } from '@/lib/web-account-draft-guard'
@@ -14,6 +14,33 @@ export function WebAccountDocumentBoundary({ ownerId, view, legacyVersion,childr
   const [identity] = useState(() => ({ ownerId, view,legacyVersion }))
   const [retired, setRetired] = useState<null | 'clean' | 'preserve'>(null)
   const retiredRef = useRef(false)
+  const mounted=useRef(true)
+  const recoveringRef=useRef(false)
+  const [recovering,setRecovering]=useState(false)
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
+  const finishRetirement=useCallback(async()=>{
+    if(!mounted.current)return
+    setRetired('clean')
+    const clear = Promise.resolve().then(clearNavigationCache).catch(() => undefined)
+    await Promise.race([clear, new Promise<void>(resolve=>window.setTimeout(resolve,500))])
+    if(mounted.current)window.location.replace('/settings/accounts')
+  },[])
+  const recoverOriginal=useCallback(async()=>{
+    if(!retiredRef.current||recoveringRef.current)return
+    recoveringRef.current=true;setRecovering(true)
+    try{
+      const guard=webAccountDocumentDraftGuard
+      // A local editor may already be saving on the retirement event. Wait
+      // briefly for that verified local receipt, without sending old API writes.
+      for(let attempt=0;attempt<6&&mounted.current;attempt++){
+        const status=guard.status(identity.ownerId)
+        if(status==='clean'||status==='unsaved'&&await guard.recoverRetired(identity.ownerId)){await finishRetirement();return}
+        if(status==='unsaved')break
+        await new Promise<void>(resolve=>window.setTimeout(resolve,250))
+      }
+      if(mounted.current)setRetired('preserve')
+    }finally{recoveringRef.current=false;if(mounted.current)setRecovering(false)}
+  },[identity,finishRetirement])
 
   useEffect(() => {
     let stopped = false
@@ -43,12 +70,10 @@ export function WebAccountDocumentBoundary({ ownerId, view, legacyVersion,childr
         window.dispatchEvent(new Event('ecfc:account-view-invalidated'))
         if (draft !== 'clean') {
           setRetired('preserve')
+          await recoverOriginal()
           return
         }
-        setRetired('clean')
-        const clear = Promise.resolve().then(clearNavigationCache).catch(() => undefined)
-        await Promise.race([clear, new Promise<void>((resolve) => window.setTimeout(resolve, 500))])
-        if (!stopped) window.location.replace('/settings/accounts')
+        if(!stopped)await finishRetirement()
       } finally {
         pending = false
         if (queued && !stopped && !retiredRef.current) { queued = false; void verify() }
@@ -80,7 +105,7 @@ export function WebAccountDocumentBoundary({ ownerId, view, legacyVersion,childr
       window.removeEventListener('online', resumed)
       document.removeEventListener('visibilitychange', resumed)
     }
-  }, [identity])
+  }, [identity,finishRetirement,recoverOriginal])
 
   return <>
     {retired !== 'clean' && <div hidden={Boolean(retired)} inert={Boolean(retired)} style={{ display: retired ? 'none' : 'contents' }}>{children}</div>}
@@ -89,7 +114,10 @@ export function WebAccountDocumentBoundary({ ownerId, view, legacyVersion,childr
       <p className="mt-2 text-sm">{retired === 'preserve'
         ? '另一个标签页已切换账号。原编辑内容暂时保留在此页面，不能以新账号提交。'
         : '正在重新确认当前账号…'}</p>
-      {retired === 'preserve' && <p className="mt-2 text-sm">请返回原账号后从草稿箱继续编辑，暂不要关闭此标签页。</p>}
+      {retired === 'preserve' && <>
+        <p className="mt-2 text-sm">正在保护原账号的内容。若媒体未处理完或本机存储失败，暂不要关闭此标签页。</p>
+        <button type="button" disabled={recovering} className="mt-4 rounded border px-3 py-2" onClick={()=>void recoverOriginal()}>{recovering?'正在保存原账号本机草稿…':'保存原账号本机草稿并继续'}</button>
+      </>}
     </main>}
   </>
 }

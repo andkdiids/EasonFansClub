@@ -721,6 +721,7 @@ export function PostCreateForm({
   const accountDraftCallbacks = useRef({
     status: (): AccountDraftStatus => 'busy',
     save: async (): Promise<boolean> => false,
+    recoverLocal: async (): Promise<boolean> => false,
     discard: (): boolean => false,
     fingerprint: (): string => '',
   })
@@ -737,6 +738,27 @@ export function PostCreateForm({
         lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload) ? 'clean' : 'unsaved'
     },
     save: () => saveDraftNow(false, userId),
+    recoverLocal: async () => {
+      if(accountDraftCallbacks.current.status()!=='unsaved')return false
+      const payload=currentPayloadRef.current
+      try{
+        const existing=parseStoredPostDraft(window.localStorage.getItem(localStorageKey),validBoardIds)
+        // If the editor already has an identical independent local copy, do
+        // not create a duplicate. A cloud continuation is never overwritten.
+        if(!existing || existing.serverDraftId || existing.serverVersion!==null || postDraftPayloadKey(existing)!==postDraftPayloadKey(payload)){
+          const id=createUUID()
+          if(!validPostDraftLocalCopyId(id))return false
+          const key=postDraftLocalCopyPrefix(userId)+id
+          const serialized=JSON.stringify(createStoredPostDraft(payload,null))
+          window.localStorage.setItem(key,serialized)
+          if(window.localStorage.getItem(key)!==serialized)return false
+        }
+      }catch{return false}
+      // A separate local copy never overwrites a cloud draft or another tab.
+      draftExitedAfterSaveRef.current=true
+      queuedSaveRef.current=null
+      return true
+    },
     discard: () => {
       if (accountDraftCallbacks.current.status() !== 'unsaved') return false
       // Server already confirmed the identity change. Do not delete any
@@ -755,6 +777,7 @@ export function PostCreateForm({
     ownerId: userId,
     status: () => accountDraftCallbacks.current.status(),
     save: () => accountDraftCallbacks.current.save(),
+    recoverLocal: () => accountDraftCallbacks.current.recoverLocal(),
     discard: () => accountDraftCallbacks.current.discard(),
     fingerprint: () => accountDraftCallbacks.current.fingerprint(),
   }), [userId])

@@ -41,7 +41,8 @@ test('deferred discard runs only after a confirmed transition and not after edit
   guard.add({ ownerId: 'fixture', status: () => state, fingerprint: () => content,
     save: async () => false, discard: () => { discarded++; state = 'clean'; return true } })
   const cancelled = await guard.plan('fixture', async () => 'discard')
-  assert.ok(cancelled?.valid())
+  assert.ok(cancelled)
+  assert.equal(cancelled.valid(),true)
   assert.equal(discarded, 0)
   cancelled.cancel()
   assert.equal(discarded, 0)
@@ -53,4 +54,35 @@ test('deferred discard runs only after a confirmed transition and not after edit
   const approved = await guard.plan('fixture', async () => 'discard')
   assert.equal(approved?.confirm(), true)
   assert.equal(discarded, 1)
+})
+
+test('retired view saves only a verified local copy for the fixed original owner', async()=>{
+  const guard=createAccountDraftGuard()
+  let state:AccountDraftStatus='unsaved',calls=0
+  const fingerprint='original'
+  let storage:string|null=null
+  guard.add({ownerId:'fixture-a',status:()=>state,fingerprint:()=>fingerprint,
+    save:async()=>assert.fail('retired document must not call cloud save'),
+    discard:()=>assert.fail('retirement cannot discard content'),
+    recoverLocal:async()=>{calls++;storage=fingerprint;state='clean';return true}
+  })
+  assert.equal(await guard.recoverRetired('fixture-b'),false)
+  assert.equal(calls,0)
+  state='busy';assert.equal(await guard.recoverRetired('fixture-a'),false)
+  state='unsaved';assert.equal(await guard.recoverRetired('fixture-a'),true)
+  assert.equal(storage,'original')
+  assert.equal(calls,1)
+  assert.equal(guard.status('fixture-a'),'clean')
+})
+test('conflict or changed fingerprint retains a retired editor rather than claiming recovery', async()=>{
+  const guard=createAccountDraftGuard()
+  let status:AccountDraftStatus='unsaved',fingerprint='before',failure=true
+  guard.add({ownerId:'a',status:()=>status,fingerprint:()=>fingerprint,
+    save:async()=>assert.fail('no cloud save'),discard:()=>assert.fail('no discard'),
+    recoverLocal:async()=>{if(failure)return false;fingerprint='changed';status='clean';return true}
+  })
+  assert.equal(await guard.recoverRetired('a'),false)
+  assert.equal(guard.status('a'),'unsaved')
+  failure=false
+  assert.equal(await guard.recoverRetired('a'),false)
 })

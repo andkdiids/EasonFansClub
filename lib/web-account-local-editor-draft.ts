@@ -105,7 +105,7 @@ export function usePrivateEditorAccountDraft<T>(input:Input<T>){
       finally{if(active){readyRef.current=true;setReady(true)}}
     }
     void restore()
-    const remove=webAccountDocumentDraftGuard.add({ownerId,status:()=>callback.current.status(),save:()=>callback.current.persist(),
+    const remove=webAccountDocumentDraftGuard.add({ownerId,status:()=>callback.current.status(),save:()=>callback.current.persist(),recoverLocal:()=>callback.current.persist(),
       discard:()=>{if(callback.current.status()!=='unsaved')return false;completed.current=true;return true},
       fingerprint:()=>current.current.fingerprint})
     const flush=()=>{if(callback.current.status()==='unsaved')void callback.current.persist()}

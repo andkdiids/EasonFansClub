@@ -299,7 +299,7 @@ export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId }: Av
   useEffect(()=>{
     if(!viewerId)return
     return webAccountDocumentDraftGuard.add({ownerId:viewerId,status:()=>accountFrameCallbacks.current.status(),
-      save:()=>accountFrameCallbacks.current.save(),discard:()=>accountFrameCallbacks.current.discard(),fingerprint:()=>accountFrameCallbacks.current.fingerprint()})
+      save:()=>accountFrameCallbacks.current.save(),recoverLocal:()=>accountFrameCallbacks.current.save(),discard:()=>accountFrameCallbacks.current.discard(),fingerprint:()=>accountFrameCallbacks.current.fingerprint()})
   },[viewerId])
   const [avatar,setAvatar] = useState(avatarUrl)
   const [tab,setTab] = useState<LibraryTab>('body')

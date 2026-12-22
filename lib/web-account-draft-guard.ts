@@ -6,6 +6,8 @@ type ActiveDraft = Readonly<{
   status: () => AccountDraftStatus
   /** Must acknowledge persistence under the registered owner, never merely queue a save. */
   save: () => Promise<boolean>
+  /** A retired document may persist only owner-scoped local data, never its old cloud session. */
+  recoverLocal?: () => Promise<boolean>
   /** Only local unstored changes may be discarded. */
   discard: () => boolean
   /** Immutable snapshot of the unsaved editor state for a deferred discard. */
@@ -39,6 +41,26 @@ export function createAccountDraftGuard() {
         if (drafts.some((draft) => draft.ownerId !== ownerId || draft.status() === 'busy')) return 'busy'
         return drafts.some((draft) => draft.status() === 'unsaved') ? 'unsaved' : 'clean'
       } catch { return 'busy' }
+    },
+    /** The old server view has already been revoked. A verified local snapshot
+     * is the only acceptable recovery; never call normal save or discard. */
+    async recoverRetired(ownerId: string) {
+      if (!ownerId || running) return false
+      running = true
+      try {
+        const original = revision
+        const drafts = [...active.values()]
+        if (drafts.some(draft => draft.ownerId !== ownerId || draft.status() === 'busy')) return false
+        for (const draft of drafts) {
+          if (original !== revision || draft.status() === 'busy') return false
+          if (draft.status() === 'clean') continue
+          if (!draft.recoverLocal || !draft.fingerprint) return false
+          const fingerprint = draft.fingerprint()
+          if (!await draft.recoverLocal() || original !== revision || draft.fingerprint() !== fingerprint || draft.status() !== 'clean') return false
+        }
+        return original === revision && drafts.every(draft=>draft.status()==='clean')
+      } catch { return false }
+      finally { running = false }
     },
     /** Save first if requested; defer all local discard until a successful
      * server identity change. Failed/uncertain mutation never discards content. */

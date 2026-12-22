@@ -192,7 +192,7 @@ export function PostEditForm({
   // A switch may persist a private local edit draft; it must never submit
   // the edit (which would publish changes). Upload/crop work not yet committed
   // to the editor model remains busy until it is safe to save.
-  const accountEditCallbacks=useRef({status:():AccountDraftStatus=>'busy',save:async():Promise<boolean>=>false,discard:():boolean=>false,fingerprint:():string=>''})
+  const accountEditCallbacks=useRef({status:():AccountDraftStatus=>'busy',save:async():Promise<boolean>=>false,recoverLocal:async():Promise<boolean>=>false,discard:():boolean=>false,fingerprint:():string=>''})
   accountEditCallbacks.current={
     status:()=>{
       if(finished.current)return 'clean'
@@ -201,11 +201,21 @@ export function PostEditForm({
       return snapshot.current===lastPersisted.current||(snapshot.current===initialKey.current&&lastPersisted.current===null)?'clean':'unsaved'
     },
     save:async()=>cacheEditDraft(),
+    recoverLocal:async()=>{
+      if(accountEditCallbacks.current.status()!=='unsaved')return false
+      try{
+        const raw=window.localStorage.getItem(draftKey)
+        if(raw){const saved=JSON.stringify(JSON.parse(raw).data);if(saved!==lastPersisted.current&&saved!==snapshot.current)return false}
+        if(!cacheEditDraft())return false
+        const stored=window.localStorage.getItem(draftKey)
+        return snapshot.current===initialKey.current ? stored===null : Boolean(stored&&JSON.stringify(JSON.parse(stored).data)===snapshot.current)
+      }catch{return false}
+    },
     discard:()=>{if(accountEditCallbacks.current.status()!=='unsaved')return false;finished.current=true;return true},
     fingerprint:()=>snapshot.current,
   }
   useEffect(()=>webAccountDocumentDraftGuard.add({ownerId:viewerId,
-    status:()=>accountEditCallbacks.current.status(),save:()=>accountEditCallbacks.current.save(),
+    status:()=>accountEditCallbacks.current.status(),save:()=>accountEditCallbacks.current.save(),recoverLocal:()=>accountEditCallbacks.current.recoverLocal(),
     discard:()=>accountEditCallbacks.current.discard(),fingerprint:()=>accountEditCallbacks.current.fingerprint()
   }),[viewerId])
 
