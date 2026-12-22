@@ -509,6 +509,7 @@ jobs:
             20261219141500_special_daily_prescription \
             20261219141600_preserve_special_prescription_rolls \
             20261219183000_special_prescription_lyric_selections \
+            20261219210000_post_draft_lifecycle \
             20261219230000_add_badge_gif_asset_jobs \
             20261220175000_scope_badge_gif_uploads \
             20261221003000_angel_gift_cd_collection \
