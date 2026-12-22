@@ -1,4 +1,5 @@
 import { createAngelGiftCdDelivery } from '@/lib/angel-gift-cd-delivery'
+import { resolveCdDeliveryOrigin } from '@/lib/angel-gift-cd-origin'
 const duration=12_000, rate=8000, samples=rate*duration/1000
 const wav=Buffer.alloc(44+samples*2)
 wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8)
@@ -15,10 +16,12 @@ export function serve(request:Request,clipId?:string){
   const siteOrigin=process.env.ECFC_CD_TEST_LOOPBACK
   const internal=new URL(request.url)
   if(!siteOrigin||!/^http:\/\/127\.0\.0\.1:\d+$/.test(siteOrigin)||!['localhost','127.0.0.1'].includes(internal.hostname)
-    ||internal.protocol!=='http:'||new URL(siteOrigin).port!==internal.port)return new Response(null,{status:404})
-  const normalized=new Request(new URL(internal.pathname+internal.search,siteOrigin),request)
+    ||new URL(siteOrigin).port!==internal.port)return new Response(null,{status:404})
+  const proxy=internal.protocol==='https:'?resolveCdDeliveryOrigin(request,{production:true,port:internal.port}):null
+  if(internal.protocol!=='http:'&&!proxy){console.info('[fixture proxy mismatch]',internal.origin,request.headers.get('host'),request.headers.get('x-forwarded-host'),request.headers.get('x-forwarded-proto'));return new Response(null,{status:404})}
+  const normalized=proxy?request:new Request(new URL(internal.pathname+internal.search,siteOrigin),request)
   const delivery=createAngelGiftCdDelivery({
-    siteOrigin,enabled:()=>true,now:Date.now,
+    siteOrigin:proxy?.siteOrigin??siteOrigin,transportOrigin:proxy?.transportOrigin,enabled:()=>true,now:Date.now,
     async currentViewer(candidate){
       const scope=/(?:^|; )cd-fixture-scope=(group-[ab])(?:;|$)/.exec(candidate.headers.get('cookie')||'')?.[1]
       return scope ? {id:'synthetic-viewer',sessionScope:scope} : null
