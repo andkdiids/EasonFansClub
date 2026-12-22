@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
-import { readFileSync,writeFileSync,existsSync,readdirSync } from 'node:fs'
+import { readFileSync,writeFileSync,existsSync,readdirSync,mkdtempSync,realpathSync,rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { PrismaClient } from '@prisma/client'
-import { chromium,type Page } from 'playwright'
+import { chromium,type Page,type BrowserContext } from 'playwright'
 import { hashPassword } from '../lib/password'
 import { isIsolatedWebAccountQa } from '../lib/web-account-qa-env'
 import { webAccountCookieName } from '../lib/web-account-web-policy'
@@ -31,7 +34,7 @@ function isolatedEnv(port:number){
   }
   Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_MULTI_ACCOUNT_V1:'1',
     WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
-    MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:'http://127.0.0.1:'+port,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
+    MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',REDEMPTION_PACKET_SECRET:'isolated-packet-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:'http://127.0.0.1:'+port,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
   assert.ok(isIsolatedWebAccountQa(env));return env
 }
 const a={id:'synthetic-next-admin-a',uid:992011,email:'qa-a@example.invalid',name:'Synthetic Admin A',points:111,role:'SUPER_ADMIN' as const}
@@ -52,6 +55,23 @@ async function waitIdentity(page:Page,id:string){
   }
   throw Error('Actual account did not become '+id)
 }
+async function measureIdentity(page:Page,ownerId:string){
+  const times=await page.evaluate(async(ownerId)=>{
+    const times:number[]=[]
+    for(let i=0;i<25;i++){
+      const begin=performance.now()
+      const r=await fetch('/api/auth/me',{cache:'no-store',credentials:'same-origin'})
+      const payload=await r.json()
+      if(r.status!==200||payload.user?.id!==ownerId)throw Error('Identity benchmark response mismatch')
+      const elapsed=performance.now()-begin
+      if(i>=5)times.push(elapsed)
+    }
+    return times
+  },ownerId)
+  times.sort((a,b)=>a-b)
+  const percentile=(q:number)=>Math.round(times[Math.max(0,Math.ceil(times.length*q)-1)]*10)/10
+  return {samples:times.length,p50:percentile(.5),p95:percentile(.95),p99:percentile(.99)}
+}
 async function assertPrivate(page:Page,own:typeof a|typeof b,other:typeof a|typeof b){
   const me=await call(page,'/api/auth/me'),draft=await call(page,'/api/posts/draft'),notices=await call(page,'/api/notifications?pageSize=20'),admin=await call(page,'/api/admin/security-settings/web-accounts'),checkin=await call(page,'/api/checkin')
   assert.equal(me.status,200);assert.equal(me.body?.user?.id,own.id)
@@ -65,7 +85,9 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
   const db=new PrismaClient({datasources:{db:{url}}})
   const port=await freePort(),origin='http://127.0.0.1:'+port
   let server:ReturnType<typeof spawn>|undefined
-  let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined
+  let browserContext:BrowserContext|undefined
+  const tempRoot=realpathSync(tmpdir())
+  const profileDir=mkdtempSync(path.join(tempRoot,'ecfc-web-account-browser-'))
   let logs=''
   const nextEnvBefore=readFileSync('next-env.d.ts','utf8'),tsconfigBefore=readFileSync('tsconfig.json','utf8')
   try{
@@ -91,13 +113,15 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       assert.equal((await response.json()).user?.id,a.id)
     }
     await nativeMe()
-    browser=await chromium.launch();const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'})
+    const browserOptions={headless:true,viewport:{width:390,height:844},serviceWorkers:'block' as const}
+    const context=await chromium.launchPersistentContext(profileDir,browserOptions);browserContext=context
     await context.route('**/*',route=>{const target=new URL(route.request().url());return target.origin===origin?route.continue():route.abort()})
     const page=await context.newPage()
     await page.goto(origin+'/login',{waitUntil:'domcontentloaded',timeout:120000})
     const login=await call(page,'/api/auth/login',{method:'POST',body:{identifierType:'email',identifier:a.email,password}})
     assert.equal(login.status,200)
     assert.equal(login.body?.user?.id,a.id)
+    const legacyPerformance=await measureIdentity(page,a.id)
     const enrollment=page.waitForResponse(response=>response.url()===origin+endpoint&&response.request().method()==='POST',{timeout:120000})
     await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
     const enrolled=await enrollment
@@ -109,6 +133,8 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const oldScope=await page.locator('html').getAttribute('data-ecfc-account-scope')
     assert.ok(oldScope)
     const [containerId,generation]=oldScope.split(':')
+    const groupPerformance=await measureIdentity(page,a.id)
+    console.info('[isolated dev warmed auth latency ms] '+JSON.stringify({legacy:legacyPerformance,group:groupPerformance}))
     await assertPrivate(page,a,b)
     const other=await context.newPage();await other.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
     await waitIdentity(other,a.id)
@@ -122,6 +148,11 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await waitIdentity(page,b.id)
     await waitIdentity(other,b.id)
     await assertPrivate(page,b,a)
+    await nativeMe()
+    const refreshed=await fetch(origin+'/api/mobile/auth/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({refreshToken:nativeAuth.refreshToken})})
+    assert.equal(refreshed.status,200)
+    const rotated=await refreshed.json();assert.equal(typeof rotated.accessToken,'string');assert.notEqual(rotated.refreshToken,nativeAuth.refreshToken)
+    nativeHeaders.authorization='Bearer '+rotated.accessToken
     await nativeMe()
     const nativeCheckin=await fetch(origin+'/api/checkin',{headers:nativeHeaders})
     assert.equal(nativeCheckin.status,200);assert.equal((await nativeCheckin.json()).points,a.points)
@@ -212,13 +243,78 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(nativeAfter.status,200);assert.equal((await nativeAfter.json()).points,a.points-7)
     console.info('[isolated native bearer] actual native login remained independent of browser A/B switch; mixed account proof rejected')
     console.info('[isolated actual material exchange] confirmed A debit blocked then switched to B; one A order and ledger, B receipt hidden, cross-retry denied, A retry idempotent')
-    await context.close()
+    // Real packet API: synthetic public packet, A's transaction waits on its
+    // own account, B becomes current, then the admitted A reward finishes.
+    const packetPassword='synthetic-packet-'+randomUUID()
+    const packetCreated=await context.request.post(origin+'/api/admin/redemption-codes/packets',{headers:againHeaders,data:{
+      name:'Synthetic isolated packet',password:packetPassword,startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+600000).toISOString(),totalSlots:3,perUser:1,publish:true,reward:{type:'POINTS',points:7}
+    }})
+    assert.equal(packetCreated.status(),201)
+    const packetId=(await packetCreated.json()).packet.id
+    const packetPath='/api/redemption-codes/packets'
+    const looked=await context.request.post(origin+packetPath,{headers:againHeaders,data:{action:'LOOKUP',password:packetPassword}})
+    assert.equal(looked.status(),200)
+    const packetKey=randomUUID(),claimBody={action:'CLAIM',password:packetPassword,packetId,requestKey:packetKey}
+    let releasePacket!:()=>void,packetLocked!:()=>void
+    const packetLockReady=new Promise<void>(resolve=>{packetLocked=resolve}),packetRelease=new Promise<void>(resolve=>{releasePacket=resolve})
+    const packetLock=db.$transaction(async tx=>{
+      await tx.$queryRawUnsafe('SELECT id FROM User WHERE id = ? FOR UPDATE',a.id)
+      packetLocked();await packetRelease
+    },{timeout:15000})
+    await Promise.race([packetLockReady,packetLock.then(()=>{throw Error('packet lock closed early')})])
+    const claim=context.request.post(origin+packetPath,{headers:againHeaders,data:claimBody,timeout:20000})
+    let packetBView:{containerId:string;generation:string}|undefined
+    try{
+      const deadline=Date.now()+3500
+      let waiting=false
+      while(Date.now()<deadline){
+        const waits=await db.$queryRawUnsafe<Array<{n:bigint}>>("SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks l ON w.REQUESTING_ENGINE_LOCK_ID=l.ENGINE_LOCK_ID WHERE l.OBJECT_SCHEMA='ecfc_web_account_qa' AND l.OBJECT_NAME='User' AND l.LOCK_DATA LIKE ?",'%'+a.id+'%')
+        if(Number(waits[0]?.n)>0){waiting=true;break}await pause(50)
+      }
+      assert.ok(waiting,'actual packet reward must wait for A row before switch')
+      const switched=await context.request.post(origin+endpoint,{headers:againHeaders,data:{action:'switch',...backView,slotId:bSlot},timeout:4000})
+      assert.equal(switched.status(),200);packetBView=(await switched.json()).data.view
+    }finally{releasePacket();await packetLock}
+    const claimed=await claim;assert.equal(claimed.status(),200)
+    const receipt=await claimed.json();assert.equal(receipt.pointsAmount,7);assert.ok(packetBView)
+    const packetBHeaders={...againHeaders,'x-ecfc-account-generation':packetBView.generation}
+    const staleClaim=await context.request.post(origin+packetPath,{headers:againHeaders,data:claimBody});assert.equal(staleClaim.status(),409)
+    const bRecords=await context.request.get(origin+packetPath,{headers:packetBHeaders});assert.equal(bRecords.status(),200)
+    assert.ok(!(await bRecords.json()).records.some((row:{id:string})=>row.id===receipt.id))
+    const bReceipt=await context.request.get(origin+packetPath+'?receiptId='+receipt.id,{headers:packetBHeaders})
+    assert.equal(bReceipt.status(),404)
+    assert.equal((await db.redemptionPacketClaim.findUniqueOrThrow({where:{id:receipt.id}})).userId,a.id)
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId}}),1)
+    const packetLedger=await db.pointLog.findMany({where:{businessKey:'redemption:packet-'+receipt.id}})
+    assert.equal(packetLedger.length,1);assert.equal(packetLedger[0].userId,a.id);assert.equal(packetLedger[0].before,a.points-7);assert.equal(packetLedger[0].after,a.points)
+    assert.equal((await db.user.findUniqueOrThrow({where:{id:b.id}})).points,b.points)
+    const packetBack=await context.request.post(origin+endpoint,{headers:packetBHeaders,data:{action:'switch',...packetBView,slotId:aSlot}})
+    assert.equal(packetBack.status(),200)
+    const packetAView=(await packetBack.json()).data.view
+    const packetAHeaders={...againHeaders,'x-ecfc-account-generation':packetAView.generation}
+    const packetRetry=await context.request.post(origin+packetPath,{headers:packetAHeaders,data:claimBody})
+    assert.equal(packetRetry.status(),200);assert.equal((await packetRetry.json()).id,receipt.id)
+    assert.equal(await db.redemptionPacketClaim.count({where:{packetId}}),1)
+    assert.equal(await db.pointLog.count({where:{businessKey:'redemption:packet-'+receipt.id}}),1)
+    console.info('[isolated actual packet] A accepted reward remains A across B switch, B owner history/receipt inaccessible, stale write denied, A retry idempotent')
+    assert.ok(groupCookie.expires>Date.now()/1000,'group pointer must use durable expiry')
+    await context.close();browserContext=undefined
+    // Relaunch Chromium against the same isolated disk profile, not transferred
+    // cookies/storageState. No real profile or account credentials are used.
+    const reopened=await chromium.launchPersistentContext(profileDir,browserOptions);browserContext=reopened
+    await reopened.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
+    const restored=await reopened.newPage();await restored.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+    await waitIdentity(restored,a.id)
+    const restoredScope=await restored.locator('html').getAttribute('data-ecfc-account-scope');assert.ok(restoredScope?.startsWith(containerId+':'))
+    const saved=await call(restored,endpoint);assert.equal(saved.status,200);assert.equal(saved.body?.data?.accounts?.length,2)
+    console.info('[isolated Chromium restart] durable disk profile restored current account and both verified slots')
+    await reopened.close();browserContext=undefined
   }catch(error){
     // Only synthetic isolated app logs, never cookie/token or database URL.
     console.error('[isolated app] '+logs.replace(/mysql:\/\/[^\s]+/g,'[isolated-db]').replace(/eyJ[A-Za-z0-9_.-]+/g,'[redacted]'))
     throw error
   }finally{
-    await browser?.close()
+    await browserContext?.close().catch(()=>undefined)
     if(server&&server.exitCode===null){server.kill();await Promise.race([new Promise<void>(resolve=>server!.once('exit',()=>resolve())),pause(3000)])}
     await db.$disconnect()
     // Only restore the known generated change; never overwrite user edits.
@@ -226,5 +322,12 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const current=JSON.parse(readFileSync('tsconfig.json','utf8')),before=JSON.parse(tsconfigBefore)
     if(Array.isArray(current.include)){current.include=current.include.filter((v:string)=>v!=='.next-web-account-isolated-qa/types/**/*.ts');current.include.sort();before.include.sort()}
     if(JSON.stringify(current)===JSON.stringify(before))writeFileSync('tsconfig.json',tsconfigBefore)
+    // Explicitly verify the test-created temporary directory before recursive cleanup.
+    if(existsSync(profileDir)){
+      const resolved=realpathSync(profileDir)
+      assert.equal(path.dirname(resolved),tempRoot)
+      assert.ok(path.basename(resolved).startsWith('ecfc-web-account-browser-'))
+      rmSync(resolved,{recursive:true,force:true,maxRetries:3,retryDelay:200})
+    }
   }
 })
