@@ -60,7 +60,9 @@ test('cleanup never removes media that is still referenced', () => {
   const service = read('lib/live-photo-service.ts')
   assert.match(service, /if \(active\.has\(asset\.id\) \|\| asset\.PostMedia\.length\) continue/, 'referenced or active media is skipped')
   assert.match(service, /draftReferencesAsset\(asset\.id, asset\.ownerId\)/, 'drafts keep their media alive')
-  assert.match(service, /const references = await prisma\.postMedia\.count/, 'deletion re-checks live references')
+  assert.match(service, /const references = await tx\.postMedia\.count/, 'deletion re-checks live references')
+  assert.match(service, /await lockComposerOwner\(tx, asset\.ownerId\)[\s\S]*await tx\.postMedia\.count/, 'owner lock precedes formal reference check')
+  assert.match(service, /activeLifecycleDraftReferencesMedia\(tx, ownerId, 'live', toLivePhotoMarker\(assetId\)\)/, 'V2 checks exact typed identity')
 })
 
 test('legacy clients keep reading the static cover', () => {

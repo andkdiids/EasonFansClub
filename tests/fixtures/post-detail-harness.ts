@@ -67,6 +67,7 @@ export function productionCss(): Promise<string> {
         'components/market/*.tsx',
         'components/PostRepliesSection.tsx',
         'components/PostCreateForm.tsx',
+        'components/DraftLifecycleBox.tsx',
         'components/posts/PostComposerPreview.tsx',
         'components/UserLocationPicker.tsx',
       ].join(','),
