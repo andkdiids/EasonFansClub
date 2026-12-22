@@ -20,7 +20,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const [ready,setReady]=useState<{serial:number;title?:string}|null>(null)
   const [expanded,setExpanded]=useState(false)
   const [progress,setProgress]=useState({elapsed:0,duration:0})
-  const [levels,setLevels]=useState<number[]>([])
+  const levelBins=useRef<Uint8Array<ArrayBuffer>|null>(null)
   const [volume,setVolume]=useState(1)
   const volumeRef=useRef(volume);volumeRef.current=volume
   const legacyVolume=useRef<number|null>(null)
@@ -29,7 +29,11 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const bridge=useRef<Driver|null>(null)
   const seq=useRef(0)
   const latest=useRef(0)
-  const selection=useRef<{campaignId:string;prize:CdPrize}|null>(null)
+  type Selection={serial:number;campaignId:string;prize:CdPrize;title?:string}
+  const selection=useRef<Selection|null>(null)
+  const activeDisc=useRef<Selection|null>(null)
+  const [pendingSerial,setPendingSerial]=useState<number|null>(null)
+  const pendingRef=useRef<number|null>(null)
   const transport=useCdDeckTray<CdPrize>(true,false)
   if(!bridge.current)bridge.current=createCdPlayerBridge({
     audio:()=>current.current.audioRef.current,origin:()=>location.origin,now:()=>Date.now(),
@@ -50,12 +54,22 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     change:setState,
   })
   const driver=bridge.current
+  const setLoading=useCallback((serial:number|null)=>{pendingRef.current=serial;setPendingSerial(serial)},[])
+  const {restore:restoreTray,eject:ejectTray}=transport
+  const restoreConfirmed=useCallback((preferActive=true)=>{
+    const active=driver.activeSnapshot()
+    const previous=preferActive && activeDisc.current?.serial===active.serial ? activeDisc.current : selection.current
+    selection.current=previous
+    if(previous){setReady({serial:previous.serial,title:previous.title});restoreTray(previous.prize,previous.serial)}
+    else{setReady(null);ejectTray()}
+  },[driver,restoreTray,ejectTray])
   useLayoutEffect(()=>{
     driver.syncIdentity({viewerId,containerId:scope,generation:scope})
     legacy.current=()=>{
       const stage=driver.beginEasMusic()
       if(stage)driver.commitEasMusic(stage)
       latest.current=++seq.current
+      if(pendingRef.current!==null){setLoading(null);restoreConfirmed(false)}
       cue.stopTransport()
     }
     return ()=>{
@@ -64,22 +78,33 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
       owned.current=null
       cue.close()
     }
-  },[driver,scope,viewerId,legacy,owned,cue])
+  },[driver,scope,viewerId,legacy,owned,cue,setLoading,restoreConfirmed])
   useEffect(()=>{
     if(state.state==='playing'){played.current=state.serial;cue.stopTransport(state.serial??undefined)}
     if(state.state==='empty'){const audio=current.current.audioRef.current;if(audio&&legacyVolume.current!==null)audio.volume=legacyVolume.current;legacyVolume.current=null;owned.current=null;current.current.releaseExternalMedia?.()}
   },[state,owned,cue])
+  useEffect(()=>{
+    if(music.muted)cue.stopTransport()
+    const hidden=()=>{if(document.hidden)cue.stopTransport()}
+    document.addEventListener('visibilitychange',hidden)
+    return()=>document.removeEventListener('visibilitychange',hidden)
+  },[music.muted,cue])
   const requestLoad=async(campaignId:string,prize:CdPrize,audible:boolean,from?:CdDeckPoint)=>{
     if(!prize.badgeId)return false
-    if(audible)cue.prepare()
     current.current.prepareExternalMedia?.()
     const serial=++seq.current;latest.current=serial
-    const ok=await driver.preflight({campaignId,prizeId:prize.playbackPrizeId||prize.id,serial})
-    if(!ok||latest.current!==serial)return false
-    selection.current={campaignId,prize}
-    setReady({serial,title:driver.pendingSnapshot()?.title})
+    // Seat the visible disc immediately. The previous authorized lease stays
+    // active until the replacement is independently authorized and starts.
+    setLoading(serial)
     transport.load(prize,from,serial)
-    cue.acceptedLoad(serial,audible)
+    cue.beginLoad(serial,audible&&!current.current.muted,volumeRef.current)
+    const ok=await driver.preflight({campaignId,prizeId:prize.playbackPrizeId||prize.id,serial})
+    if(latest.current!==serial)return null
+    setLoading(null)
+    if(!ok){cue.stopTransport(serial);restoreConfirmed();return false}
+    const title=driver.pendingSnapshot()?.title
+    selection.current={serial,campaignId,prize,title}
+    setReady({serial,title})
     return true
   }
   const requestPlay=(serial:number)=>{
@@ -92,9 +117,12 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
       }
     }
     void driver.commitCdAfterSeatedAndSpinning(serial)
+    if(driver.activeSnapshot().serial===serial && driver.activeDetails() && selection.current?.serial===serial)activeDisc.current=selection.current
   }
   const eject=()=>{
     latest.current=++seq.current
+    setLoading(null)
+    selection.current=null;activeDisc.current=null
     if(transport.tray){driver.cancelPending(transport.tray.serial);driver.eject(transport.tray.serial)}
     const active=driver.activeSnapshot().serial
     if(active)driver.eject(active)
@@ -105,21 +133,26 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     const update=()=>{
       const info=driver.activeDetails()
       if(info)setProgress({elapsed:info.elapsed,duration:info.preview.durationMs/1000})
-      if(!expanded||document.hidden)return
-      const analyser=current.current.analyserNode
-      if(!analyser)return
-      const bins=new Uint8Array(analyser.frequencyBinCount)
-      analyser.getByteFrequencyData(bins)
-      const step=Math.max(1,Math.floor(bins.length/16))
-      setLevels(Array.from({length:5},(_,i)=>{
-        const values=bins.subarray(i*step,(i+1)*step)
-        return values.reduce((a,b)=>a+b,0)/Math.max(1,values.length)/255
-      }))
+
     }
     update()
     const timer=window.setInterval(update,150)
     return()=>window.clearInterval(timer)
-  },[state.state,driver,expanded])
+  },[state.state,driver])
+  const sampleLevels=useCallback((output:Float32Array)=>{
+    const analyser=current.current.analyserNode
+    if(!analyser || current.current.muted || !driver.canSampleLevels(!document.hidden))return false
+    if(levelBins.current?.length!==analyser.frequencyBinCount)levelBins.current=new Uint8Array(analyser.frequencyBinCount)
+    const bins=levelBins.current
+    try{analyser.getByteFrequencyData(bins)}catch{return false}
+    const step=Math.max(1,Math.floor(bins.length/16))
+    for(let i=0;i<output.length;i++){
+      let sum=0,count=0
+      for(let j=i*step;j<Math.min((i+1)*step,bins.length);j++){sum+=bins[j];count++}
+      output[i]=sum/Math.max(1,count)/255*volumeRef.current
+    }
+    return true
+  },[driver])
   useEffect(()=>{
     if(state.state!=='playing')return
     const controller=new AbortController()
@@ -139,21 +172,21 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   useEffect(()=>{
     if(state.state!=='ended' || state.serial!==serial || !serial || transport.tray?.phase==='ejecting')return
     if(!driver.eject(serial))return
-    selection.current=null
+    selection.current=null;activeDisc.current=null
     setReady(current=>current?.serial===serial?null:current)
     cue.stopTransport(serial)
     transport.eject()
   },[state.state,state.serial,serial,transport,driver,cue])
   const playback:CdDeckPlayback|undefined=serial&&ready?.serial===serial?{
     serial,title:played.current===serial?(state.title??ready.title):undefined,
-    elapsed:state.serial===serial?progress.elapsed:0,duration:state.serial===serial?progress.duration:0,levels,volume,
+    elapsed:state.serial===serial?progress.elapsed:0,duration:state.serial===serial?progress.duration:0,sampleLevels,volume,
     muted:music.muted,requestStop:value=>{driver.stop(value);setProgress(p=>({...p,elapsed:0}))},
     requestVolume:value=>{setVolume(value);const audio=current.current.audioRef.current;if(audio&&owned.current?.audio===audio)audio.volume=value},requestMute:()=>current.current.toggleMuted(),
     autoplay:true,state:state.serial===serial&&state.state==='playing'?'playing':
       state.state==='empty'||state.serial===serial&&['paused','blocked','error','ended'].includes(state.state)?'paused':'ready',
     requestPlay,requestPause:value=>driver.pause(value)
   }:undefined
-  return {transport,expanded,setExpanded,requestLoad,eject,playback,cue}
+  return {transport,expanded,setExpanded,requestLoad,eject,playback,cue,loadingAudio:pendingSerial!==null&&pendingSerial===serial}
 }
 function RootSurface({children,viewerId,scope,owned,legacy}:{children:ReactNode;viewerId:string;scope:string;owned:React.MutableRefObject<Observer|null>;legacy:React.MutableRefObject<(()=>void)|null>}){
   const state=useCdRootState(viewerId,scope,owned,legacy)
@@ -164,7 +197,7 @@ function RootSurface({children,viewerId,scope,owned,legacy}:{children:ReactNode;
   return <Context.Provider value={state}>{children}
     {path!=='/angel-gift'&&!/^\/games\/[^/]+\/play(?:\/|$)/.test(path||'')&&tray&&<AngelGiftCdDeck expanded={state.expanded} onExpandedChange={state.setExpanded}
       tray={{serial:tray.serial,title:tray.disc.title,phase:tray.phase,from:tray.from,face:<CdDeckDisc prize={tray.disc}/>}}
-      playback={state.playback} onEject={state.eject}/>}
+      playback={state.playback} loadingAudio={state.loadingAudio} onEject={state.eject}/>}
   </Context.Provider>
 }
 export function CdMusicRoot({children,viewerId,scope}:{children:ReactNode;viewerId:string;scope:string}){

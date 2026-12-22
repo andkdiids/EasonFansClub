@@ -8,6 +8,7 @@ export function createCdAudio() {
   let context: AudioContext | null = null
   let volume: GainNode | null = null
   let noise: AudioBuffer | null = null
+  let pendingLoad: {serial:number;context:AudioContext;deadline:number} | null=null
   const transport = createCdMechanicalPlayer(() => context && volume ? { context, bus: volume } : null)
 
   function prepare() {
@@ -69,7 +70,29 @@ export function createCdAudio() {
       if (audible) prepare()
       return transport.playAccepted(serial, audible)
     },
-    stopTransport: transport.silence,
+    beginLoad: (serial:number,audible:boolean,level=1) => {
+      pendingLoad=null
+      transport.silence()
+      if(!audible || !Number.isFinite(level) || level<=0)return
+      prepare()
+      const c=context
+      if(!c||!volume)return
+      volume.gain.setValueAtTime(.23*Math.min(1,level),c.currentTime)
+      if(c.state==='running'){transport.playAccepted(serial,true);return}
+      // The resume request is made inside the original trusted user gesture.
+      // A bounded completion must never emit a late cue for a replaced/ejected disc.
+      const pending={serial,context:c,deadline:performance.now()+450}
+      pendingLoad=pending
+      void c.resume().then(()=>{
+        if(pendingLoad!==pending)return
+        pendingLoad=null
+        if(context===c && performance.now()<=pending.deadline && !document.hidden)transport.playAccepted(serial,true)
+      }).catch(()=>{if(pendingLoad===pending)pendingLoad=null})
+    },
+    stopTransport: (serial?:number) => {
+      if(serial===undefined||pendingLoad?.serial===serial)pendingLoad=null
+      transport.silence(serial)
+    },
     flip: () => { thump(0, .065, 1330, .24); tone(190, 120, .01, .07, .09, 'triangle') },
     extract: () => { thump(0, .19, 950, .21); tone(170, 260, 0, .27, .10) },
     open: () => { thump(0, .11, 1500, .25); thump(.09, .09, 900, .15) },
@@ -81,6 +104,6 @@ export function createCdAudio() {
       if (tier !== 'white') tone(1100, 370, .09, .28, .065)
       if (tier === 'gold') tone(74, 49, 0, .62, .22)
     },
-    close: () => { transport.reset(); if (context) void context.close().catch(() => {}); context = null; noise = null; volume = null },
+    close: () => { pendingLoad=null; transport.reset(); if (context) void context.close().catch(() => {}); context = null; noise = null; volume = null },
   }
 }

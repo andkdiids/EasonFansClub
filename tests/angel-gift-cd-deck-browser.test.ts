@@ -97,7 +97,7 @@ test('floating CD deck exposes physical states without audio or draw side effect
             Math.abs(part.y + part.height / 2 - axisY) <= 1,
             'disc, optical opening and spindle must share the optical axis: ' + JSON.stringify({width,height,part,opening,well,spindle,disc}))
         }
-        assert.ok(meter.x - well.x - well.width > 4, 'right-side level meter cannot overlap the optical opening')
+        assert.ok(meter.x - well.x - well.width > 4, 'right-side level meter cannot overlap the optical opening: '+JSON.stringify({width,height,opening,well,meter,gap:meter.x-well.x-well.width}))
       }
       const launch=deck.locator('button[aria-expanded]')
       await launch.waitFor()
