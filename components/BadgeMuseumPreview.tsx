@@ -24,7 +24,7 @@ function prepareImage(src: string) {
   })
 }
 
-export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bounded = false, detail = false) {
+export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bounded = false, detail = false, play = true) {
   const [availability, setAvailability] = useState({ visible: false, allowed: false })
   const [item, setItem] = useState<{ scope: string; url: string; ready: boolean; failed: boolean } | null>(null)
   const [poster, setPoster] = useState<{ scope: string; url: string } | null>(null)
@@ -73,7 +73,7 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
         const still = validatedMuseumMediaUrl(data.detailPosterUrl)
         if (still) setPoster({ scope, url: still.href })
       }
-      if (!allowed) return
+      if (!allowed || !play) return
       if (detail && !admin && 'displayBytes' in data && validMuseumMotionBytes(data.displayBytes)) {
         const objectUrl = await prepareMuseumMotionPlayback(url.href, data.displayBytes, controller.signal)
         if (controller.signal.aborted) { if (objectUrl) URL.revokeObjectURL(objectUrl); return }
@@ -86,9 +86,9 @@ export function useBadgeMuseumMotion(id: string | undefined, admin: boolean, bou
       setItem({ scope, url: playbackObjectUrl ?? url.href, ready: false, failed: false })
     }).catch(failure)
     return () => { window.clearTimeout(deadline); controller.abort(); if (playbackObjectUrl) URL.revokeObjectURL(playbackObjectUrl) }
-  }, [id, visible, allowed, admin, bounded, detail, scope])
-  const motion = allowed && item && item.scope === scope && !item.failed ? item : null
-  const status: BadgeMuseumMotionStatus = !id || !allowed ? 'static' : item?.scope === scope && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading'
+  }, [id, visible, allowed, admin, bounded, detail, scope, play])
+  const motion = play && allowed && item && item.scope === scope && !item.failed ? item : null
+  const status: BadgeMuseumMotionStatus = !id || !allowed || !play ? 'static' : item?.scope === scope && item.failed ? 'failed' : motion?.ready ? 'playing' : 'loading'
   return {
     motion,
     status,
@@ -130,7 +130,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const [loadedPoster, setLoadedPoster] = useState<string | null>(null)
   const detailPoster = posterUrl && loadedPoster === posterUrl ? posterUrl : null
   const stillUrl = detailPoster ?? imageUrl
-  const smallStill = detailMotion && Boolean(motionBadgeId) && !detailPoster
+  const smallStill = detailMotion && !bareArt && Boolean(motionBadgeId) && !detailPoster
   useEffect(() => { setImageFailed(false) }, [stillUrl])
   useEffect(() => { onMotionStatus?.(motionStatus) }, [motionStatus, onMotionStatus])
 
