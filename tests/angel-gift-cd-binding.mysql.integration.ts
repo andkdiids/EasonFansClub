@@ -30,12 +30,30 @@ test('Isolated MySQL CD binding: versioned source, hidden eligibility and revoca
     excerptStartMs:0,excerptEndMs:60000,expiresAt:new Date(Date.now()+60000),evidenceRef:'synthetic fixture',approvedById:owner.id,approvedAt:new Date()}})
   const select={by:'selection' as const,selection:{campaignId:campaign.id,prizeId:prize.id}}
   const viewer=(id:string)=>({id,sessionScope:'fixture'})
+  const ref={by:'clip' as const,target:{clipId:revision,revision}}
   assert.ok(await resolveLiveCdGrant(viewer(other.id),select),'public unowned CD may be previewed')
+  // Recording Sessions I is persisted as SCHEDULED even after its configured
+  // start: the page derives ACTIVE from the clock; playback must do the same.
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{status:'SCHEDULED',startsAt:new Date(Date.now()-60_000),endsAt:new Date(Date.now()+60_000)}})
+  assert.ok(await resolveLiveCdGrant(viewer(other.id),select),'opened scheduled campaign allows public CD preflight')
+  assert.ok(await resolveLiveCdGrant(viewer(other.id),ref),'opened scheduled campaign permits the revision stream')
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{startsAt:new Date(Date.now()+30_000)}})
+  assert.equal(await resolveLiveCdGrant(viewer(other.id),select),null,'future scheduled campaign remains protected')
+  assert.equal(await resolveLiveCdGrant(viewer(other.id),ref),null,'direct revision cannot reveal future campaign')
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{startsAt:null}})
+  assert.equal(await resolveLiveCdGrant(viewer(other.id),select),null,'malformed scheduled campaign without start remains protected')
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{status:'DRAFT',startsAt:new Date(Date.now()-60_000)}})
+  assert.equal(await resolveLiveCdGrant(viewer(other.id),select),null,'unpublished draft remains protected')
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{status:'PAUSED'}})
+  assert.ok(await resolveLiveCdGrant(viewer(other.id),select),'already opened paused campaign remains browseable')
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{status:'ENDED',endsAt:new Date(Date.now()-30_000)}})
+  assert.ok(await resolveLiveCdGrant(viewer(other.id),ref),'ended public campaign retains CD preview')
+  await prisma.pharmacyCampaign.update({where:{id:campaign.id},data:{status:'SCHEDULED',endsAt:new Date(Date.now()+60_000)}})
+
   await prisma.pharmacyPrize.update({where:{id:prize.id},data:{isHidden:true}})
   assert.equal(await resolveLiveCdGrant(viewer(other.id),select),null)
   await prisma.userBadge.create({data:{userId:owner.id,badgeId:badge.id,status:'ACTIVE'}})
   assert.ok(await resolveLiveCdGrant(viewer(owner.id),select),'actual owner can preview hidden disc')
-  const ref={by:'clip' as const,target:{clipId:revision,revision}}
   assert.equal(await resolveLiveCdGrant(viewer(other.id),ref),null,'direct clip ID must not bypass hidden policy')
   assert.ok(await resolveLiveCdGrant(viewer(owner.id),ref))
   await prisma.musicSong.update({where:{id:song.id},data:{sourceAudioRevision:'source-r2'}})
