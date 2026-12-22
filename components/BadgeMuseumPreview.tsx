@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { fitMuseumBadgeRelief, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { fitMuseumBadgeRelief, museumFrameDamping, type FoilPose, type createMuseumFoil } from '@/lib/badge-museum-foil'
 import styles from './badgeMuseumPreview.module.css'
 
 export type BadgeMuseumMotionStatus = 'static' | 'loading' | 'playing' | 'failed'
@@ -88,6 +88,8 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
   const pose = useRef<FoilPose>(center)
   const badgePose = useRef<FoilPose>(center)
   const raf = useRef(0)
+  const frameTime = useRef<number | null>(null)
+  const geometry = useRef<{ artWidth:number; artHeight:number; stageWidth:number; stageHeight:number } | null>(null)
   const less = useRef(false)
   const drag = useRef<{ id: number; x:number; y:number; base:FoilPose } | null>(null)
   const movedSinceDown = useRef(false)
@@ -107,9 +109,19 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
 
   function redraw() {
     if (raf.current || document.hidden) return
+    if (frameTime.current === null) frameTime.current = performance.now()
     raf.current = requestAnimationFrame(function tick(now) {
       raf.current = 0
-      if (document.hidden) return
+      if (document.hidden) { frameTime.current = null; return }
+      const delta = Math.max(0, now - (frameTime.current ?? now))
+      frameTime.current = now
+      // Read layout only when its actual dimensions change; never interleave reads with writes.
+      if (!geometry.current || typeof ResizeObserver === 'undefined') geometry.current = {
+        artWidth:art.current?.clientWidth ?? 0, artHeight:art.current?.clientHeight ?? 0,
+        stageWidth:stage.current?.clientWidth ?? 0, stageHeight:stage.current?.clientHeight ?? 0,
+      }
+      const {artWidth, artHeight, stageWidth, stageHeight} = geometry.current
+      const cardDamping = museumFrameDamping(.29, delta), badgeDamping = museumFrameDamping(.17, delta)
       const pending = target.current
       const previous = pose.current
       const release = releasePose.current
@@ -120,7 +132,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
       const rested = less.current || (release ? elapsed>=cardReturnMs : Math.hypot(pending.pitch-previous.pitch,pending.yaw-previous.yaw)<.1)
       const current = rested ? pending
         : release ? {pitch:release.card.pitch*remaining(cardReturnMs),yaw:release.card.yaw*remaining(cardReturnMs)}
-        : {pitch:previous.pitch+(pending.pitch-previous.pitch)*.29,yaw:previous.yaw+(pending.yaw-previous.yaw)*.29}
+        : {pitch:previous.pitch+(pending.pitch-previous.pitch)*cardDamping,yaw:previous.yaw+(pending.yaw-previous.yaw)*cardDamping}
       pose.current = current
       const {pitch,yaw}=current
       // The thin relief follows the same gesture with its own damped orientation.
@@ -130,10 +142,9 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
       const badgeRested=less.current || (release ? elapsed>=badgeReturnMs : Math.hypot(goal.pitch-priorBadge.pitch,goal.yaw-priorBadge.yaw)<.12)
       badgePose.current=badgeRested ? goal
         : release ? {pitch:release.badge.pitch*remaining(badgeReturnMs),yaw:release.badge.yaw*remaining(badgeReturnMs)}
-        : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*.17,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*.17}
-      const artWidth=art.current?.clientWidth ?? 0, artHeight=art.current?.clientHeight ?? 0
+        : {pitch:priorBadge.pitch+(goal.pitch-priorBadge.pitch)*badgeDamping,yaw:priorBadge.yaw+(goal.yaw-priorBadge.yaw)*badgeDamping}
       const relative={pitch:clamp(badgePose.current.pitch-pitch,11),yaw:clamp(badgePose.current.yaw-yaw,13)}
-      const relief=fitMuseumBadgeRelief(relative,artWidth,artHeight,stage.current?.clientWidth ?? 0)
+      const relief=fitMuseumBadgeRelief(relative,artWidth,artHeight,stageWidth)
       const slipX=relative.yaw*.28, slipY=-relative.pitch*.28
       const lightPose={pitch:pitch+relief.pitch,yaw:yaw+relief.yaw}
       if (art.current) {
@@ -154,28 +165,33 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
         scene.current.style.setProperty('--fallback-y',`${50-pitch*1.24}%`)
         scene.current.style.setProperty('--fallback-opacity',String(Math.min(.39,Math.hypot(pitch,yaw)/115)))
       }
-      if (stage.current?.clientWidth) card.current?.render(current,stage.current.clientWidth,stage.current.clientHeight)
-      if (artWidth) badge.current?.render(lightPose,artWidth,artHeight,current)
+      if (stageWidth && stageHeight) card.current?.render(current,stageWidth,stageHeight)
+      // The animated image has its own per-frame alpha foil; the hidden static canvas is not visible.
+      if (artWidth && artHeight && !artCanvas.current?.hidden) badge.current?.render(lightPose,artWidth,artHeight,current)
       if (!rested || !badgeRested) raf.current=requestAnimationFrame(tick)
       else returningFromDrag.current=false
-      if(rested && badgeRested)releasePose.current=null
+      if(rested && badgeRested){releasePose.current=null;frameTime.current=null}
     })
   }
   const draw = useRef(redraw)
+  // A visible canvas may replace the animated layer after an error or reduced-motion change.
+  useLayoutEffect(() => { draw.current() }, [ready.card, ready.badge, motion?.ready])
 
   useEffect(()=>{
     alive.current=true
     const m=matchMedia('(prefers-reduced-motion: reduce)')
     const media=()=>{less.current=m.matches}
     const visibility=()=>{
-      if(document.hidden){cancelAnimationFrame(raf.current);raf.current=0;origin.current=null;sensorSeen.current=0}
+      geometry.current=null
+      if(document.hidden){cancelAnimationFrame(raf.current);raf.current=0;frameTime.current=null;origin.current=null;sensorSeen.current=0}
       else draw.current()
     }
     media()
     m.addEventListener?.('change',media)
     document.addEventListener('visibilitychange',visibility)
-    const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>draw.current())
+    const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>{geometry.current=null;draw.current()})
     if(stage.current) resize?.observe(stage.current)
+    if(art.current) resize?.observe(art.current)
     window.addEventListener('resize',visibility)
     if(window.isSecureContext && typeof DeviceOrientationEvent!=='undefined' && typeof (DeviceOrientationEvent as Orientation).requestPermission!=='function'){
       permission.current='granted'
@@ -183,7 +199,7 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
     }
     return ()=>{
       alive.current=false
-      cancelAnimationFrame(raf.current);raf.current=0
+      cancelAnimationFrame(raf.current);raf.current=0;frameTime.current=null;geometry.current=null
       resize?.disconnect()
       window.removeEventListener('resize',visibility)
       document.removeEventListener('visibilitychange',visibility)
@@ -230,7 +246,9 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
       if(document.hidden || drag.current || performance.now()<inputUntil.current || returningFromDrag.current || less.current)return
       const {beta,gamma}=event
       if(beta==null||gamma==null||!Number.isFinite(beta)||!Number.isFinite(gamma))return
-      sensorSeen.current=performance.now()
+      const sensorNow=performance.now()
+      const sensorDelta=sensorSeen.current ? Math.max(0,sensorNow-sensorSeen.current) : 1000/60
+      sensorSeen.current=sensorNow
       const angle=screen.orientation?.angle ?? Number((window as Window & {orientation?:number}).orientation||0)
       const base=origin.current
       if(!base||base.orientation!==angle){
@@ -239,7 +257,8 @@ export function BadgeMuseumPreview({ name, imageUrl, maskUrl, serialEdition, mot
       }
       const x=signedDistance(gamma,base.gamma), y=signedDistance(beta,base.beta), a=angle*Math.PI/180
       const expected={pitch:clamp(base.base.pitch+(-y*Math.cos(a)-x*Math.sin(a))*.86,46),yaw:clamp(base.base.yaw+(x*Math.cos(a)-y*Math.sin(a))*.93,54)}
-      target.current={pitch:target.current.pitch*.63+expected.pitch*.37,yaw:target.current.yaw*.63+expected.yaw*.37}
+      const sensorDamping=museumFrameDamping(.37,sensorDelta)
+      target.current={pitch:target.current.pitch+(expected.pitch-target.current.pitch)*sensorDamping,yaw:target.current.yaw+(expected.yaw-target.current.yaw)*sensorDamping}
       draw.current()
     }
     const active=()=>{
