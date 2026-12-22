@@ -19,6 +19,7 @@ export function AccountSwitcherSettings(props: Props) {
   const [loading, setLoading] = useState(true)
   const [draftNotice, setDraftNotice] = useState('')
   const [stale, setStale] = useState(false)
+  const [reauthRequired, setReauthRequired] = useState(false)
   const [retry, setRetry] = useState(0)
   const [choiceOpen, setChoiceOpen] = useState(false)
   const resolveChoice = useRef<((choice: AccountDraftChoice) => void) | null>(null)
@@ -32,7 +33,8 @@ export function AccountSwitcherSettings(props: Props) {
       if (cancelled || invalidated.current) return
       const next = snapshotForSettingsDocument(reply, expected)
       setSnapshot(next)
-      if (reply.code === 'STALE_ACCOUNT_VIEW' || (reply.ok && !next) || (expected.ownerId === null && reply.code === 'AUTH_REQUIRED')) setStale(true)
+      setReauthRequired(!expected.view && reply.code === 'REAUTH_REQUIRED')
+      if (reply.code === 'STALE_ACCOUNT_VIEW' || reply.code === 'AUTH_REQUIRED' || reply.code === 'WEB_ACCOUNT_AUTH_REQUIRED' || (reply.ok && !next)) setStale(true)
       setLoading(false)
     })
     return () => { cancelled = true }
@@ -138,6 +140,14 @@ export function AccountSwitcherSettings(props: Props) {
   }
 
   const buttonClass = 'min-h-11 rounded-xl border border-current/15 px-4 text-sm font-medium'
+  if (!snapshot && reauthRequired && !stale) return <div className="space-y-3 p-5" aria-live="polite">
+    <h1 className="text-xl font-semibold">切換帳號</h1>
+    <p>目前帳號需要重新驗證，才能啟用多帳號管理。你現有的網站登入狀態不受影響。</p>
+    <div className="flex flex-wrap gap-2">
+      <a className={buttonClass + ' inline-flex items-center'} href="/login?next=%2Fsettings%2Faccounts">重新驗證目前帳號</a>
+      <a className={buttonClass + ' inline-flex items-center'} href="/settings">返回設定</a>
+    </div>
+  </div>
   if (!snapshot) return <div className="space-y-3 p-5" aria-live="polite">
     <h1 className="text-xl font-semibold">切換帳號</h1>
     <p>{loading ? '正在確認登入狀態…' : stale ? '目前帳號已變更，請更新頁面重新確認。' : '暫時無法確認帳號，請稍後再試。'}</p>
