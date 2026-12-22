@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import { useEffect, useRef, useState } from 'react'
 
 export function PostComposerPhotoPreview({ sources, selected, onClose }: {
@@ -58,8 +59,7 @@ export function PostComposerPhotoPreview({ sources, selected, onClose }: {
             if (Math.abs(distance) >= 45 && Math.abs(distance) > Math.abs(point.clientY - start.y)) move(distance > 0 ? -1 : 1)
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {src ? <img src={src} draggable={false} alt={'预览图片 ' + (index + 1)} className={zoom ? 'h-[200%] w-[200%] max-w-none object-contain' : 'h-full w-full object-contain'} /> : null}
+          {src ? <AccountMediaImage src={src} draggable={false} alt={'预览图片 ' + (index + 1)} className={zoom ? 'h-[200%] w-[200%] max-w-none object-contain' : 'h-full w-full object-contain'} /> : null}
         </div>
         <footer className="flex justify-center gap-2">
           <button type="button" disabled={index === 0} onClick={() => move(-1)} className="min-h-11 rounded-lg px-3 disabled:opacity-40">上一张</button>

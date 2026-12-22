@@ -18,6 +18,7 @@ export function webAccountDocumentBootstrap(view: BrowserAccountView) {
     var liveSockets=new Set();
     window.addEventListener("ecfc:account-view-invalidated",function(){
       retired=true;
+      if(typeof document!=='undefined')document.documentElement.dataset.ecfcAccountRetired='1';
       liveSockets.forEach(function(socket){try{socket.close(1000,"account-view-changed")}catch(e){}});
       liveSockets.clear();
     });
@@ -70,7 +71,7 @@ export function legacyAccountDocumentBootstrap(view: Readonly<{ ownerId:string;s
     var send=window.fetch.bind(window);
     var origin=window.location.origin;
     var retired=false;
-    window.addEventListener("ecfc:account-view-invalidated",function(){retired=true;});
+    window.addEventListener("ecfc:account-view-invalidated",function(){retired=true;if(typeof document!=='undefined')document.documentElement.dataset.ecfcAccountRetired='1';});
     var stale=function(){return Promise.resolve(new Response(JSON.stringify({ok:false,code:"STALE_ACCOUNT_VIEW"}),{status:409,headers:{"content-type":"application/json","cache-control":"no-store"}}));};
     window.fetch=function(input,init){
       var request=input instanceof Request?input:null;

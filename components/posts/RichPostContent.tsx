@@ -1,5 +1,6 @@
 'use client'
 
+import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import * as React from 'react'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
@@ -135,6 +136,8 @@ function PostScopedSongPlayer({
     }
   }, [])
 
+  useEffect(() => {window.addEventListener('ecfc:account-view-invalidated',stopPlayback);return()=>window.removeEventListener('ecfc:account-view-invalidated',stopPlayback)}, [stopPlayback])
+
   useEffect(() => {
     const nextScope = `${scopeKey || ''}:${songId}`
     if (playerScopeRef.current === nextScope) return
@@ -195,7 +198,7 @@ function PostScopedSongPlayer({
           return
         }
 
-        audio.src = body.url
+        audio.src = pinCurrentDocumentAudioURL(body.url)
         audio.currentTime = 0
         audio.load()
         setResolvedUrl(body.url)

@@ -16,6 +16,8 @@ import { getWebAccountRequestActor, getWebAccountRecoveryView, getLegacyAccountR
 import { legacyAccountDocumentBootstrap, webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
 import { legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
 import { isWebAccountRuntimeEnabled } from '@/lib/web-account-runtime'
+import { WebAccountMediaProvider } from '@/components/WebAccountMedia'
+import { getPublicOrigin } from '@/lib/url-safety'
 import { WebAccountDocumentBoundary } from '@/components/WebAccountDocumentBoundary'
 import { createHash } from 'node:crypto'
 import { VirtualKeyboardManager } from '@/components/VirtualKeyboardManager'
@@ -164,7 +166,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       </head>
       <body>
         {sessionUser && isWebAccountRuntimeEnabled() ? (
-          <WebAccountDocumentBoundary ownerId={sessionUser.id} view={documentView}>{application}</WebAccountDocumentBoundary>
+          <WebAccountDocumentBoundary ownerId={sessionUser.id} view={documentView}><WebAccountMediaProvider origin={getPublicOrigin()} documentView={{view:documentView,legacyView}}>{application}</WebAccountMediaProvider></WebAccountDocumentBoundary>
         ) : application}
       </body>
     </html>

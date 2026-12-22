@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage, AccountMediaVideo } from '@/components/WebAccountMedia'
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
 import styles from '@/components/posts/PostMobileCompose.module.css'
@@ -410,7 +411,7 @@ export function PostEditForm({
         const ref = postVideoSourcesFromCover(item.url)
         if (!ref) return null
         return <div key={item.id} data-workflow-media-key={'existing:' + item.id} tabIndex={-1} className="flex flex-wrap items-start gap-2">
-          {!item.removed && <video controls playsInline preload="none" poster={ref.poster} src={ref.source}
+          {!item.removed && <AccountMediaVideo controls playsInline preload="none" poster={ref.poster} src={ref.source}
             aria-label="帖子原视频" className="max-h-64 max-w-full rounded-md" />}
           {canEditVideoAttachments && <button type="button" className="text-sm" onClick={() => toggleRemove(item.id)}>
             {item.removed ? '恢复原视频' : '移除原视频'}
@@ -444,8 +445,7 @@ export function PostEditForm({
                     loading="lazy"
                   />
                 ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={publicImageVariantUrl(item.url, 'thumb-md') || item.url} alt="帖子图片" className="h-28 w-full object-cover" loading="lazy" />
+                  <AccountMediaImage src={publicImageVariantUrl(item.url, 'thumb-md') || item.url} alt="帖子图片" className="h-28 w-full object-cover" loading="lazy" />
                 )}
                 {item.livePhotoId ? (
                   <button

@@ -50,8 +50,8 @@ test('real ingress pins existing authenticated legacy actor, rejects old tabs af
   const server=createServer((req,res)=>{void handler(req,res)})
   await new Promise<void>(done=>server.listen(0,'127.0.0.1',done))
   const address=server.address();assert.ok(address&&typeof address!=='string')
-  const call=(cookie:string,identity:ReturnType<typeof legacyAccountViewFromTokenClaims>,method='POST')=>new Promise<{status:number;body:Record<string,unknown>}>((done,reject)=>{
-    const req=httpRequest({host:'127.0.0.1',port:address.port,path:'/api/private-fixture',method,headers:{cookie,...(identity?{'x-ecfc-account-legacy-owner':identity.ownerId,'x-ecfc-account-legacy-session':identity.sessionVersion}:{})}},res=>{
+  const call=(cookie:string,identity:ReturnType<typeof legacyAccountViewFromTokenClaims>,method='POST',path='/api/private-fixture')=>new Promise<{status:number;body:Record<string,unknown>}>((done,reject)=>{
+    const req=httpRequest({host:'127.0.0.1',port:address.port,path,method,headers:{cookie,...(identity?{'x-ecfc-account-legacy-owner':identity.ownerId,'x-ecfc-account-legacy-session':identity.sessionVersion}:{})}},res=>{
       let text='';res.setEncoding('utf8');res.on('data',part=>{text+=String(part)});res.on('end',()=>done({status:res.statusCode??0,body:JSON.parse(text)}))
     });req.on('error',reject);req.end()
   })
@@ -63,5 +63,10 @@ test('real ingress pins existing authenticated legacy actor, rejects old tabs af
     assert.equal((await call(webAccountCookieName+'='+handle,view)).status,409)
     assert.deepEqual((await call('eason_fans_session=two',legacyAccountViewFromTokenClaims(b))).body,{owner:b.id,user:b.id,cookieUser:b.id})
     assert.equal((await call('eason_fans_session=two',null)).status,200)
+    const cover='/api/media/live-photo/fixture/cover?ecfcLegacyOwner='+view.ownerId+'&ecfcLegacyVersion='+view.sessionVersion
+    assert.equal((await call('eason_fans_session=one',null,'GET',cover)).body.user,a.id)
+    assert.equal((await call('eason_fans_session=two',null,'GET',cover)).status,409)
+    assert.equal((await call('eason_fans_session=one',null,'POST',cover)).status,409)
+    assert.equal((await call(webAccountCookieName+'='+handle,null,'GET',cover)).status,409)
   } finally{server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()))}
 })

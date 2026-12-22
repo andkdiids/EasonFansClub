@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage, AccountMediaVideo } from '@/components/WebAccountMedia'
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { ImageViewer, type ImageViewerItem } from '@/components/ImageViewer'
@@ -168,8 +169,7 @@ export function FishModeMediaDisclosure({ source, minimal = false }: Readonly<{ 
               {gifItems.map((item, index) => activeGifId === item.id ? (
                 <figure key={item.id} className="fish-mode-gif-item">
                   <figcaption>GIF {index + 1}</figcaption>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={item.url} alt="帖子 GIF" loading="lazy" className="fish-mode-gif-image" />
+                  <AccountMediaImage src={item.url} alt="帖子 GIF" loading="lazy" className="fish-mode-gif-image" />
                 </figure>
               ) : (
                 <button key={item.id} type="button" className="fish-mode-gif-placeholder" onClick={() => setActiveGifId(item.id)}>
@@ -183,7 +183,7 @@ export function FishModeMediaDisclosure({ source, minimal = false }: Readonly<{ 
               {videoItems.map((item, index) => activeVideoId === item.id ? (
                 <figure key={item.id} className="fish-mode-video-item">
                   <figcaption>视频 {index + 1}</figcaption>
-                  <video controls preload="metadata" poster={item.thumbnail || undefined} src={item.url} className="fish-mode-video" />
+                  <AccountMediaVideo controls preload="metadata" poster={item.thumbnail || undefined} src={item.url} className="fish-mode-video" />
                 </figure>
               ) : (
                 <button key={item.id} type="button" className="fish-mode-video-placeholder" onClick={() => setActiveVideoId(item.id)}>

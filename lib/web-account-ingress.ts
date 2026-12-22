@@ -94,13 +94,16 @@ export function withWebAccountIngress(
     }
     const handles = webAccountCookieValues(request.headers.cookie)
     const path = request.url?.split('?')[0]
-    const legacyOwner = request.headers['x-ecfc-account-legacy-owner']
-    const legacyVersion = request.headers['x-ecfc-account-legacy-session']
-    const hasLegacyView = legacyOwner !== undefined || legacyVersion !== undefined
     const mediaRead = readWebAccountMediaReadView(request.url ?? '')
-    if (mediaRead.present && (!mediaRead.view || !['GET','HEAD'].includes(request.method ?? ''))) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+    if (mediaRead.present && ((!mediaRead.view && !mediaRead.legacyView) || !['GET','HEAD'].includes(request.method ?? ''))) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+    const headerLegacyOwner = request.headers['x-ecfc-account-legacy-owner']
+    const headerLegacyVersion = request.headers['x-ecfc-account-legacy-session']
+    if (mediaRead.legacyView && (headerLegacyOwner !== undefined || headerLegacyVersion !== undefined) && (headerLegacyOwner !== mediaRead.legacyView.ownerId || headerLegacyVersion !== mediaRead.legacyView.sessionVersion)) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
+    const legacyOwner = mediaRead.legacyView?.ownerId ?? headerLegacyOwner
+    const legacyVersion = mediaRead.legacyView?.sessionVersion ?? headerLegacyVersion
+    const hasLegacyView = legacyOwner !== undefined || legacyVersion !== undefined
     if (handles.length === 0) {
-      if (mediaRead.present || request.headers['x-ecfc-account-container'] !== undefined
+      if (mediaRead.view || request.headers['x-ecfc-account-container'] !== undefined
         || request.headers['x-ecfc-account-generation'] !== undefined) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
       // Older unpinned management HEAD probes are independently verified by
       // the route and cannot return private user data.
@@ -110,6 +113,7 @@ export function withWebAccountIngress(
         try { pinned = await resolveLegacy(namedCookieValues(request.headers.cookie, authCookieName)) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
         if (!pinned || pinned.view.ownerId !== legacyOwner || pinned.view.sessionVersion !== legacyVersion || pinned.user.id !== legacyOwner) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         response.setHeader('cache-control', 'private, no-store')
+        if(mediaRead.legacyView){request.url=stripWebAccountMediaReadView(request.url??'');response.setHeader('referrer-policy','no-referrer')}
         return legacyScope.run(Object.freeze({ ...pinned }), () => handle(request, response))
       }
       return handle(request, response)

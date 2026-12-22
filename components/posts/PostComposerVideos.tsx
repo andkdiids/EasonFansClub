@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { PostVideoPlayer } from '@/components/posts/PostVideoPlayer'
 import { PostVideoTrimDialog } from '@/components/PostVideoTrimDialog'
@@ -469,8 +470,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         onTrim={policy && originals.current.has(id) ? () => retrim(id) : undefined}>
         {activeVideo === id ? <PostVideoPlayer key={id} source={base + '/video'} poster={base + '/cover'} active startMuted />
           : <button type="button" onClick={() => setActiveVideo(id)} aria-label="播放视频" className="relative grid h-full w-full place-items-center bg-black">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={base + '/cover'} alt="" className="absolute inset-0 h-full w-full object-contain" />
+            <AccountMediaImage src={base + '/cover'} alt="" className="absolute inset-0 h-full w-full object-contain" />
             <span aria-hidden="true" className="relative rounded-full bg-black/70 px-3 py-2 text-white">▶</span>
           </button>}
       </VideoCard>
