@@ -53,3 +53,20 @@ test('tab invalidation broadcasts only a fixed signal without session, account o
     listener.close()
   }
 })
+
+test('list requests carry the document fence and establishment carries the original legacy owner precondition', async () => {
+  const calls: RequestInit[] = []
+  const transport = createBrowserAccountTransport(async (_url, init) => {
+    calls.push(init ?? {})
+    return Response.json({ ok: true, code: 'OK' })
+  })
+  await transport.list(oldView)
+  const headers = new Headers(calls[0].headers)
+  assert.equal(headers.get('x-ecfc-account-container'), oldView.containerId)
+  assert.equal(headers.get('x-ecfc-account-generation'), oldView.generation)
+  const invalid = await transport.list({ ...oldView, generation: '0' })
+  assert.equal(invalid.code, 'STALE_ACCOUNT_VIEW')
+  assert.equal(calls.length, 1)
+  await transport.change({ action: 'establish', expectedUserId: 'fixture-original-owner' })
+  assert.deepEqual(JSON.parse(String(calls[1].body)), { action: 'establish', expectedUserId: 'fixture-original-owner' })
+})

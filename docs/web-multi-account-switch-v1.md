@@ -67,3 +67,6 @@ snapshot, validate current UID and rendering context, and implement full
 navigation/reconciliation, draft and private-cache cleanup. Use the current
 settings menu before its legacy sign-out entry, remaining hidden if the
 runtime gates are closed.
+
+### Gated settings entry checkpoint (2026-12-22)
+The own-profile settings menu has a server-gated full-document link before logout. The new settings page rejects incomplete activation with 404 even when the environment flag is set. Its document snapshot pins the validated legacy owner or active group/generation and UID; list requests with stale group/version fail before returning account metadata, and legacy establishment requires the original actor as a precondition, never as a credential. Confirmed changes perform a best-effort navigation-cache clear and broadcast only an invalidation signal before full document replacement. An uncertain result never replays a mutation. The document draft registry/choice dialog is not yet registered with all composers and the enrolled ingress/Edge/RSC bootstrap, realtime, cross-tab draft preservation, private cache and music lifecycle are not complete. Do not enable or publish this partial integration.

@@ -60,6 +60,17 @@ function cookieHandle(request: NextRequest) {
   return { handle: tokens[0].value, invalid: false }
 }
 
+async function validatedLegacyProof(request: NextRequest) {
+  const sessionCookies = request.cookies.getAll(authCookieName)
+  return prisma.$transaction(async (tx) => {
+    for (const cookie of sessionCookies.slice(0, 3)) {
+      const proof = await webAccountProofFromLegacyCookie(cookie.value, tx)
+      if (proof) return proof
+    }
+    return null
+  })
+}
+
 export async function GET(request: NextRequest) {
   const policy = webAccountPolicy()
   if (!isWebAccountRuntimeEnabled()) return reply('DISABLED')
@@ -67,11 +78,21 @@ export async function GET(request: NextRequest) {
   if (request.headers.has('authorization') || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return reply('INVALID_ORIGIN')
   const cookie = cookieHandle(request)
   if (cookie.invalid) return reply('AUTH_REQUIRED')
-  if (!cookie.handle) return reply('NOT_ENROLLED', { maxSlots: policy.maxSlots })
+  const assertedContainer = request.headers.get('x-ecfc-account-container')
+  const assertedGeneration = request.headers.get('x-ecfc-account-generation')
   try {
+    if (!cookie.handle) {
+      if (assertedContainer !== null || assertedGeneration !== null) return reply('STALE_ACCOUNT_VIEW')
+      const proof = await validatedLegacyProof(request)
+      return proof ? reply('NOT_ENROLLED', { maxSlots: policy.maxSlots, ownerId: proof.userId }) : reply('REAUTH_REQUIRED')
+    }
+    // Account metadata is private. An old page may not inspect a replacement
+    // container or view merely because its browser now has a different cookie.
+    if (!normalizedId(assertedContainer) || parseWebAccountViewGeneration(assertedGeneration) === null) return reply('STALE_ACCOUNT_VIEW')
     const state = await store.list(cookie.handle)
     if (!state) return reply('AUTH_REQUIRED')
     const { container, slots } = state
+    if (assertedContainer !== container.id || parseWebAccountViewGeneration(assertedGeneration) !== container.generation) return reply('STALE_ACCOUNT_VIEW')
     const now = new Date()
     const accounts = slots.map(({ user, id, isValid, lastUsedAt }) => {
       const frame = user.EquippedAvatarFrame
@@ -112,15 +133,11 @@ export async function POST(request: NextRequest) {
     const handle = cookie.handle
     if (body.action === 'establish') {
       if (handle) return reply('STALE_ACCOUNT_VIEW')
-      const sessionCookies = request.cookies.getAll(authCookieName)
-      const login = await prisma.$transaction(async (tx) => {
-        for (const cookie of sessionCookies.slice(0, 3)) {
-          const proof = await webAccountProofFromLegacyCookie(cookie.value, tx)
-          if (proof) return proof
-        }
-        return null
-      })
+      const expectedUserId = normalizedId(body.expectedUserId)
+      if (!expectedUserId) return reply('STALE_ACCOUNT_VIEW')
+      const login = await validatedLegacyProof(request)
       if (!login) return reply('REAUTH_REQUIRED')
+      if (login.userId !== expectedUserId) return reply('STALE_ACCOUNT_VIEW')
       const result = await store.establish(login, policy.memberSeconds)
       if (result.code !== 'ESTABLISHED') return reply(result.code)
       const view = { containerId: result.actor.containerId, generation: String(result.actor.generation) }

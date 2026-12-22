@@ -6,6 +6,7 @@ import { createBrowserAccountTransport, type BrowserAccountAction } from '@/lib/
 import type { AccountSwitcherSnapshot, WebAccountRow } from '@/lib/web-account-snapshot'
 type Options = Readonly<{
   snapshot: AccountSwitcherSnapshot
+  ownerId?: string
   beforeChange: (action: BrowserAccountAction['action']) => Promise<boolean>
   onIdentityChange: () => void
   onUncertainOutcome: () => void
@@ -25,7 +26,7 @@ const labels: Record<string, string> = {
 }
 
 /** Integration owns draft preservation and cleanup before it allows an identity change. */
-export function AccountSwitcherPanel({ snapshot, beforeChange, onIdentityChange, onUncertainOutcome }: Options) {
+export function AccountSwitcherPanel({ snapshot, ownerId, beforeChange, onIdentityChange, onUncertainOutcome }: Options) {
   const [transport] = useState(() => createBrowserAccountTransport())
   const [working, setWorking] = useState(false)
   const [message, setMessage] = useState('')
@@ -88,7 +89,7 @@ export function AccountSwitcherPanel({ snapshot, beforeChange, onIdentityChange,
         {snapshot.view && <button type="button" className={actionClass} disabled={working} aria-pressed={manage} onClick={() => { setManage(!manage); setConfirm(null); setLogin(null) }}>{manage ? '完成' : '管理'}</button>}
       </header>
       {!snapshot.view ? (
-        <button type="button" className={actionClass} disabled={working} onClick={() => { void submit({ action: 'establish' }) }}>儲存目前登入</button>
+        <button type="button" className={actionClass} disabled={working || !ownerId} onClick={() => { if (ownerId) void submit({ action: 'establish', expectedUserId: ownerId }) }}>儲存目前登入</button>
       ) : (
         <>
           <ul className="divide-y divide-current/15 rounded-2xl border border-current/15" aria-label="已儲存帳號">

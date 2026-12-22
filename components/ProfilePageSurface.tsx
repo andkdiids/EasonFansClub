@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { isWebAccountRuntimeEnabled } from '@/lib/web-account-runtime'
 import { ProfileExperience, type ProfileExperienceProfile, type ProfileExperienceRelationship, type ProfileTabKey } from '@/components/profile/ProfileExperience'
 import type { GrowthSummary } from '@/lib/growth'
 import type { ProfileRecentMessage, ProfileRecordPagination, ProfileWallVisibility } from '@/lib/profile-page'
@@ -148,6 +149,7 @@ export function ProfilePageSurface({
       initialBackgroundLikeListOpen={initialBackgroundLikeListOpen}
       remarkEditor={remarkEditor}
       canEditProfile={relationship.isSelf}
+      webAccountSettingsEnabled={relationship.isSelf && isWebAccountRuntimeEnabled()}
     />
   )
 }

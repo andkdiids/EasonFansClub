@@ -2,7 +2,7 @@ export type BrowserAccountView = Readonly<{ containerId: string; generation: str
 type LoginProof = Readonly<{ identifierType: 'phone' | 'email'; identifier: string; phoneCountry?: string; password: string }>
 
 export type BrowserAccountAction =
-  | { action: 'establish' }
+  | { action: 'establish'; expectedUserId: string }
   | { action: 'switch' | 'remove'; slotId: string }
   | { action: 'add'; login: LoginProof }
   | { action: 'reverify'; slotId: string; login: LoginProof }
@@ -48,9 +48,11 @@ export function createBrowserAccountTransport(send: typeof fetch = fetch) {
   let pending = false
   let invalidated = false
   return {
-    async list(): Promise<TransportResult> {
+    async list(view?: BrowserAccountView): Promise<TransportResult> {
       try {
-        const res = await send(endpoint, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
+        const captured = readBrowserAccountView(view)
+        if (view && !captured) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
+        const res = await send(endpoint, { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: captured ? accountViewHeaders(captured) : undefined })
         return outcome(res, await res.json())
       } catch { return { ok: false, code: 'IDENTITY_UNAVAILABLE' } }
     },
@@ -60,11 +62,12 @@ export function createBrowserAccountTransport(send: typeof fetch = fetch) {
       if (invalidated) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
       const captured = readBrowserAccountView(view)
       if (action.action !== 'establish' && !captured) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
-      if (action.action === 'establish' && captured) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
+      if (action.action === 'establish' && (captured || !idFormat.test(action.expectedUserId))) return { ok: false, code: 'STALE_ACCOUNT_VIEW' }
       pending = true
       const proof = action.action === 'add' || action.action === 'reverify' ? action.login : null
       const body = {
         action: action.action,
+        ...(action.action === 'establish' ? { expectedUserId: action.expectedUserId } : {}),
         ...(captured ?? {}),
         ...('slotId' in action ? { slotId: action.slotId } : {}),
         ...(proof ? { identifierType: proof.identifierType, identifier: proof.identifier, phoneCountry: proof.phoneCountry, password: proof.password } : {}),

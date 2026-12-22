@@ -50,3 +50,6 @@ export function createAccountDraftGuard() {
     },
   }
 }
+
+// One registry per browser document; never call it to persist data on the server.
+export const webAccountDocumentDraftGuard = createAccountDraftGuard()

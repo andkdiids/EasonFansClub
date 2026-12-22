@@ -21,3 +21,17 @@ test('nonintegrated multi-account route does not expose a session or return set-
     else process.env.WEB_MULTI_ACCOUNT_V1 = before
   }
 })
+
+test('account settings page is unavailable even if an operator sets the incomplete feature flag', async () => {
+  const before = process.env.WEB_MULTI_ACCOUNT_V1
+  process.env.WEB_MULTI_ACCOUNT_V1 = '1'
+  try {
+    const { default: AccountSettingsPage } = await import('../app/settings/accounts/page')
+    await assert.rejects(AccountSettingsPage(), (err: unknown) => Boolean(
+      err && typeof err === 'object' && 'digest' in err && err.digest === 'NEXT_HTTP_ERROR_FALLBACK;404'
+    ))
+  } finally {
+    if (before === undefined) delete process.env.WEB_MULTI_ACCOUNT_V1
+    else process.env.WEB_MULTI_ACCOUNT_V1 = before
+  }
+})

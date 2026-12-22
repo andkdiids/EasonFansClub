@@ -1,7 +1,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseAccountSwitcherSnapshot } from '../lib/web-account-snapshot'
+import { parseAccountSwitcherSnapshot, snapshotForSettingsDocument } from '../lib/web-account-snapshot'
 
 const row = {
   slotId: 'slot-a', uid: 119, nickname: 'Fixture', avatarUrl: 'https://images.example/fixture.png',
@@ -21,4 +21,18 @@ test('contracts project the exact saved-account view without unread fields', () 
   assert.equal(parseAccountSwitcherSnapshot(response([row, { ...row, slotId: 'slot-b', uid: 120 }])), null)
   assert.equal(parseAccountSwitcherSnapshot(response([{ ...row, avatarUrl: '//example.com/a', frame: { ...row.frame, imageUrl: 'data:image/svg+xml,fixture' } }]))?.accounts[0].frame, null)
   assert.deepEqual(parseAccountSwitcherSnapshot({ ok: true, code: 'NOT_ENROLLED', data: { maxSlots: 5 } }), { view: null, maxSlots: 5, accounts: [] })
+})
+
+test('settings document refuses stale actor, a different browser group, expired active identity and legacy changes', () => {
+  const expected = { ownerId: 'old-user-id', uid: 119, view }
+  assert.ok(snapshotForSettingsDocument(response([row]), expected))
+  assert.equal(snapshotForSettingsDocument(response([{ ...row, uid: 120 }]), expected), null)
+  assert.equal(snapshotForSettingsDocument(response([{ ...row, status: 'EXPIRED' }]), expected), null)
+  assert.equal(snapshotForSettingsDocument(response([row]), { ...expected, view: { ...view, generation: '2' } }), null)
+  assert.equal(snapshotForSettingsDocument(response([row]), { ...expected, view: { ...view, containerId: 'replacement' } }), null)
+  const legacy = { ok: true, code: 'NOT_ENROLLED', data: { maxSlots: 5, ownerId: expected.ownerId } }
+  assert.ok(snapshotForSettingsDocument(legacy, { ...expected, view: null }))
+  assert.equal(snapshotForSettingsDocument(legacy, expected), null)
+  assert.equal(snapshotForSettingsDocument(legacy, { ...expected, ownerId: 'other-user', view: null }), null)
+  assert.equal(snapshotForSettingsDocument(response([row]), { ...expected, view: null }), null)
 })

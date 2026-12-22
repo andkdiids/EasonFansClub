@@ -65,3 +65,20 @@ export function parseAccountSwitcherSnapshot(reply: Readonly<{ code: string; ok:
   }
   return { view, accounts, maxSlots: data.maxSlots }
 }
+
+/** A settings document never adopts a newly observed actor without a new document. */
+export function snapshotForSettingsDocument(
+  reply: Readonly<{ code: string; ok: boolean; data?: unknown }>,
+  expected: Readonly<{ ownerId: string; uid: number; view: BrowserAccountView | null }>,
+): AccountSwitcherSnapshot | null {
+  const snapshot = parseAccountSwitcherSnapshot(reply)
+  if (!snapshot) return null
+  if (!expected.view) {
+    const data = record(reply.data)
+    return snapshot.view === null && data?.ownerId === expected.ownerId ? snapshot : null
+  }
+  if (!snapshot.view || snapshot.view.containerId !== expected.view.containerId ||
+      snapshot.view.generation !== expected.view.generation) return null
+  const current = snapshot.accounts.find((row) => row.current)
+  return current?.uid === expected.uid && current.status === 'VALID' ? snapshot : null
+}
