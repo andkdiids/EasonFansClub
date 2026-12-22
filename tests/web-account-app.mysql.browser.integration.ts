@@ -45,9 +45,12 @@ async function call(page:Page,path:string,init?:{method:string;body?:unknown}){
   },{path,init})
 }
 async function waitIdentity(page:Page,id:string){
-  await page.waitForFunction(async(id)=>{
-    try{const result=await fetch('/api/auth/me',{cache:'no-store'});return result.ok&&(await result.json()).user?.id===id}catch{return false}
-  },id,{timeout:120000,polling:1000})
+  const deadline=Date.now()+120000
+  while(Date.now()<deadline){
+    try{const result=await call(page,'/api/auth/me');if(result.status===200&&result.body?.user?.id===id)return}catch{/* document navigating */}
+    await pause(500)
+  }
+  throw Error('Actual account did not become '+id)
 }
 async function assertPrivate(page:Page,own:typeof a|typeof b,other:typeof a|typeof b){
   const me=await call(page,'/api/auth/me'),draft=await call(page,'/api/posts/draft'),notices=await call(page,'/api/notifications?pageSize=20'),admin=await call(page,'/api/admin/security-settings/web-accounts'),checkin=await call(page,'/api/checkin')
@@ -101,7 +104,10 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     await page.getByRole('button',{name:/添加帳號|添加账号/}).click()
     await page.locator('input[type=email]').fill(b.email)
     await page.locator('input[name=password]').fill(password)
-    await page.locator('form').filter({has:page.locator('input[name=password]')}).locator('button').first().click()
+    const addResponse=page.waitForResponse(response=>response.url()===origin+endpoint&&response.request().method()==='POST'&&response.request().postDataJSON()?.action==='add',{timeout:30000})
+    await page.locator('form').filter({has:page.locator('input[name=password]')}).locator('button:not([type]),button[type=submit]').first().click()
+    const added=await addResponse
+    assert.equal(added.status(),200,'add: '+JSON.stringify(await added.json().catch(()=>null)))
     await waitIdentity(page,b.id)
     await waitIdentity(other,b.id)
     await assertPrivate(page,b,a)
