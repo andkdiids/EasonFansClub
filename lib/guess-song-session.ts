@@ -1,3 +1,4 @@
+import { getGuessSongAnswerDeadline, getGuessSongConfirmationStart, getGuessSongPreparationExpiry } from '@/lib/guess-song-playback-clock'
 import { randomInt } from 'node:crypto'
 import { Prisma, type GuessSongMode } from '@prisma/client'
 import {
@@ -24,6 +25,7 @@ import {
   GuessSongRiskService,
   createClientSessionNonce,
   ensureClientSessionCredentials,
+  isClientSessionTokenValid,
   isQuestionAttemptTokenValid,
   issueQuestionAttemptToken,
 } from '@/lib/guess-song-risk'
@@ -685,23 +687,155 @@ async function getPlayableVariant(userId: string, sessionId: string, publicQuest
   return { sessionQuestion, variant }
 }
 
+// Reserving a player slot does not count a playback or start the answer clock.
+export async function reserveGuessSongPlayback(input: {
+  userId: string
+  sessionId: string
+  publicQuestionId: string
+  requestKey: string
+  clientSessionToken: string | null
+  now?: Date
+}) {
+  const now = input.now ?? new Date()
+  if (!/^[a-zA-Z0-9-]{8,100}$/.test(input.requestKey)) {
+    throw new GuessSongServiceError('播放请求标识无效')
+  }
+  const playable = await getPlayableVariant(input.userId, input.sessionId, input.publicQuestionId, now)
+  if (!isClientSessionTokenValid(input.clientSessionToken, playable.sessionQuestion.GuessSongSession)) {
+    throw new GuessSongServiceError('游戏会话校验失败，请刷新后重试', 403, 'SESSION_TOKEN_INVALID')
+  }
+  const questionId = playable.sessionQuestion.id
+
+  return prisma.$transaction(async (tx) => {
+    // Use the same row that is updated by the regular answer and play paths.
+    await tx.$queryRaw`SELECT id FROM GuessSongSessionQuestion WHERE id = ${questionId} FOR UPDATE`
+    const current = await tx.guessSongSessionQuestion.findUnique({
+      where: { id: questionId },
+      select: {
+        answeredAt: true, position: true, playCount: true, maxPlayCount: true, answerDeadlineAt: true,
+        GuessSongSession: { select: { id: true, status: true, userId: true, expiresAt: true, currentPosition: true } },
+      },
+    })
+    const session = current?.GuessSongSession
+    if (!current || !session || session.id !== input.sessionId || session.userId !== input.userId ||
+      session.status !== 'IN_PROGRESS' || session.expiresAt <= now || current.answeredAt ||
+      session.currentPosition !== current.position || (current.answerDeadlineAt && current.answerDeadlineAt <= now)) {
+      throw new GuessSongServiceError('当前题目已变更，请重试', 409, 'QUESTION_ORDER_INVALID')
+    }
+    if (current.playCount >= current.maxPlayCount) {
+      throw new GuessSongServiceError('本题播放次数已用完', 409, 'PLAY_LIMIT_REACHED')
+    }
+    const alreadyCommitted = await tx.guessSongPlayRequest.findUnique({
+      where: { sessionQuestionId_requestKey: { sessionQuestionId: questionId, requestKey: input.requestKey } },
+      select: { id: true },
+    })
+    if (alreadyCommitted) {
+      throw new GuessSongServiceError('本次播放已确认，请重新选择播放', 409, 'PLAY_ALREADY_CONFIRMED')
+    }
+    const prior = await tx.guessSongPlaybackPreparation.findUnique({ where: { sessionQuestionId: questionId } })
+    if (prior && prior.expectedPlayCount === current.playCount && prior.audioVariantId === playable.variant.id) {
+      if (prior.expiresAt > now) return prior
+      if (prior.mediaFirstByteAt) {
+        throw new GuessSongServiceError('本次音频准备已过期，请重新开始', 409, 'PLAY_PREPARATION_EXPIRED')
+      }
+    }
+    const reservation = {
+      requestKey: input.requestKey,
+      audioVariantId: playable.variant.id,
+      expectedPlayCount: current.playCount,
+      expiresAt: getGuessSongPreparationExpiry(now, session.expiresAt, current.answerDeadlineAt),
+      mediaFirstByteAt: null,
+      stallObservedAt: null,
+      stallCreditedAt: null,
+    }
+    return tx.guessSongPlaybackPreparation.upsert({
+      where: { sessionQuestionId: questionId },
+      create: { sessionQuestionId: questionId, ...reservation },
+      update: reservation,
+    })
+  })
+}
+
+type PreparedGuessSongAudioInput = {
+  userId: string
+  sessionId: string
+  publicQuestionId: string
+  requestKey: string
+}
+
+export async function getPreparedGuessSongAudio(input: PreparedGuessSongAudioInput) {
+  const now = new Date()
+  const playable = await getPlayableVariant(input.userId,input.sessionId,input.publicQuestionId,now)
+  return authorizePreparedGuessSongAudio(input,playable,now)
+}
+
+async function authorizePreparedGuessSongAudio(
+  input: PreparedGuessSongAudioInput, playable: Awaited<ReturnType<typeof getPlayableVariant>>, now: Date,
+) {
+  const questionId = playable.sessionQuestion.id
+  const variantId = playable.variant.id
+  const preparation = await prisma.guessSongPlaybackPreparation.findUnique({ where: { sessionQuestionId: questionId } })
+  if (!preparation || preparation.requestKey !== input.requestKey || preparation.audioVariantId !== variantId ||
+    preparation.expectedPlayCount !== playable.sessionQuestion.playCount || preparation.expiresAt <= now) {
+    throw new GuessSongServiceError('本次音频准备无效或已过期', 403, 'PLAY_PREPARATION_INVALID')
+  }
+  return {
+    storagePath: playable.variant.storagePath,
+    claim: () => prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM GuessSongSessionQuestion WHERE id = ${questionId} FOR UPDATE`
+      const firstByteAt = new Date()
+      const q = await tx.guessSongSessionQuestion.findUnique({
+        where: { id: questionId },
+        select: { playCount: true, position: true, answeredAt: true, answerDeadlineAt: true, GuessSongSession: {
+          select: { userId: true, status: true, currentPosition: true, expiresAt: true },
+        } },
+      })
+      const session = q?.GuessSongSession
+      if (!q || !session || session.userId !== input.userId || session.status !== 'IN_PROGRESS' ||
+        session.currentPosition !== q.position || session.expiresAt <= firstByteAt || q.answeredAt ||
+        (q.answerDeadlineAt && q.answerDeadlineAt <= firstByteAt)) return false
+      // Once committed, ongoing range requests for the same authorized clip remain valid.
+      if (q.playCount !== preparation.expectedPlayCount) {
+        return Boolean(await tx.guessSongPlayRequest.findFirst({
+          where: { sessionQuestionId: questionId, requestKey: input.requestKey, audioVariantId: variantId },
+          select: { id: true },
+        }))
+      }
+      const binding = {
+        sessionQuestionId: questionId,
+        requestKey: preparation.requestKey,
+        audioVariantId: variantId,
+        expectedPlayCount: preparation.expectedPlayCount,
+        expiresAt: { gt: firstByteAt },
+      }
+      const claimed = await tx.guessSongPlaybackPreparation.updateMany({
+        where: { ...binding, mediaFirstByteAt: null },
+        data: { mediaFirstByteAt: firstByteAt },
+      })
+      if (claimed.count === 1) return true
+      // A second range request must not move the first-byte clock.
+      return Boolean(await tx.guessSongPlaybackPreparation.findFirst({
+        where: { ...binding, mediaFirstByteAt: { not: null } },
+        select: { sessionQuestionId: true },
+      }))
+    }),
+  }
+}
+
 export async function getGuessSongPlaybackSource(input: {
   userId: string
   sessionId: string
   publicQuestionId: string
   requestKey: string
   now?: Date
+  authorizePreparation?: () => Promise<void>
 }) {
   const requestKey = input.requestKey.trim()
   if (!/^[a-zA-Z0-9-]{8,100}$/.test(requestKey)) {
     throw new GuessSongServiceError('鎾斁璇锋眰鏍囪瘑鏃犳晥')
   }
-  const playable = await getPlayableVariant(
-    input.userId,
-    input.sessionId,
-    input.publicQuestionId,
-    input.now ?? new Date(),
-  )
+  const now = input.now ?? new Date()
+  const playable = await getPlayableVariant(input.userId,input.sessionId,input.publicQuestionId,now)
   const playRequest = await prisma.guessSongPlayRequest.findUnique({
     where: {
       sessionQuestionId_requestKey: {
@@ -712,11 +846,17 @@ export async function getGuessSongPlaybackSource(input: {
     select: { audioVariantId: true },
   })
   if (!playRequest || playRequest.audioVariantId !== playable.variant.id) {
+    if (!playRequest && input.authorizePreparation) {
+      await input.authorizePreparation()
+      const prepared = await authorizePreparedGuessSongAudio({ ...input, requestKey },playable,now)
+      return { ...prepared, durationSeconds: playable.sessionQuestion.playbackDurationSeconds }
+    }
     throw new GuessSongServiceError('璇锋敹鍏堝畬鎴愭湁鏁堢殑鎾斁璇锋眰', 403, 'PLAY_REQUEST_REQUIRED')
   }
   return {
     storagePath: playable.variant.storagePath,
     durationSeconds: playable.sessionQuestion.playbackDurationSeconds,
+    claim: null,
   }
 }
 
@@ -726,6 +866,7 @@ export async function requestGuessSongPlayback(input: {
   publicQuestionId: string
   requestKey: string
   clientSessionToken?: string | null
+  confirmPrepared?: boolean
   now?: Date
 }) {
   const now = input.now ?? new Date()
@@ -738,6 +879,9 @@ export async function requestGuessSongPlayback(input: {
     input.publicQuestionId,
     now,
   )
+  if (input.confirmPrepared && !isClientSessionTokenValid(input.clientSessionToken, playable.sessionQuestion.GuessSongSession)) {
+    throw new GuessSongServiceError('游戏会话校验失败，请刷新后重试', 403, 'SESSION_TOKEN_INVALID')
+  }
   const mediaConfig = getGuessSongMediaConfig()
   const audioUrl = `/api/entertainment/guess-song/sessions/${encodeURIComponent(input.sessionId)}/audio?questionId=${encodeURIComponent(input.publicQuestionId)}&requestKey=${encodeURIComponent(input.requestKey)}`
   const playbackUrl = mediaConfig.enabled
@@ -751,6 +895,13 @@ export async function requestGuessSongPlayback(input: {
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      const questionId = playable.sessionQuestion.id
+      // Serialize reservations, regular plays and confirmations on the same question.
+      await tx.$queryRaw`SELECT id FROM GuessSongSessionQuestion WHERE id = ${questionId} FOR UPDATE`
+      const current = await tx.guessSongSessionQuestion.findUniqueOrThrow({
+        where: { id: questionId },
+        select: { firstPlayedAt: true, answerDeadlineAt: true, playCount: true, maxPlayCount: true },
+      })
       const existing = await tx.guessSongPlayRequest.findUnique({
         where: {
           sessionQuestionId_requestKey: {
@@ -761,12 +912,33 @@ export async function requestGuessSongPlayback(input: {
       })
       if (existing) {
         return {
-          playCount: existing.playCountAfter,
-          remainingPlayCount: playable.sessionQuestion.maxPlayCount - existing.playCountAfter,
-          answerDeadlineAt: playable.sessionQuestion.answerDeadlineAt?.toISOString() ?? null,
-          answerAvailableAt: answerDeadlineAtToAvailableAt(playable.sessionQuestion.answerDeadlineAt),
+          playCount: current.playCount,
+          remainingPlayCount: current.maxPlayCount - current.playCount,
+          answerDeadlineAt: current.answerDeadlineAt?.toISOString() ?? null,
+          answerAvailableAt: answerDeadlineAtToAvailableAt(current.answerDeadlineAt),
+          expiresAt: playable.sessionQuestion.GuessSongSession.expiresAt.toISOString(),
         }
       }
+
+      let startedAt = now
+      if (input.confirmPrepared) {
+        const preparation = await tx.guessSongPlaybackPreparation.findUnique({ where: { sessionQuestionId: questionId } })
+        const confirmed = preparation && getGuessSongConfirmationStart(preparation, {
+          requestKey: input.requestKey,
+          audioVariantId: playable.variant.id,
+          playCount: current.playCount,
+          now,
+        })
+        if (!confirmed) {
+          throw new GuessSongServiceError('当前音频尚未成功加载或本次播放已过期', 409, 'PLAY_PREPARATION_INVALID')
+        }
+        startedAt = confirmed
+      }
+      const deadline = getGuessSongAnswerDeadline(
+        current.answerDeadlineAt, startedAt, playable.sessionQuestion.playbackDurationSeconds,
+        GUESS_SONG_MODE_CONFIG[playable.sessionQuestion.GuessSongSession.mode].answerMode,
+      )
+      if (deadline <= now) throw new GuessSongServiceError('本题答题时间已结束', 409, 'QUESTION_TIMED_OUT')
 
       const updated = await tx.guessSongSessionQuestion.updateMany({
         where: {
@@ -777,13 +949,8 @@ export async function requestGuessSongPlayback(input: {
         },
         data: {
           playCount: { increment: 1 },
-          firstPlayedAt: playable.sessionQuestion.firstPlayedAt ?? now,
-          answerDeadlineAt: playable.sessionQuestion.answerDeadlineAt
-            ?? new Date(now.getTime() + (
-              GUESS_SONG_MODE_CONFIG[playable.sessionQuestion.GuessSongSession.mode].answerMode === 'INPUT'
-                ? playable.sessionQuestion.playbackDurationSeconds
-                : 0
-            ) * 1000 + GUESS_SONG_ANSWER_SECONDS * 1000),
+          firstPlayedAt: current.firstPlayedAt ?? startedAt,
+          answerDeadlineAt: deadline,
         },
       })
       if (updated.count !== 1) {

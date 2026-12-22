@@ -22,6 +22,7 @@ export default async function GamePlayPage({ params, searchParams }: Readonly<{
       initialSessionId={query.session}
       exitTarget={query.from === 'hall' ? '/games' : '/games/guess-song'}
       hasKnownOrigin={query.from === 'hall' || query.from === 'detail'}
+      preparedPlayback={process.env.GUESS_SONG_PREPARED_PLAYBACK === '1'}
     />
   )
 }

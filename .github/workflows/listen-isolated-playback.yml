@@ -1,0 +1,98 @@
+name: Listen isolated playback and clock
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/entertainment/guess-song/**'
+      - 'app/entertainment/guess-song/**'
+      - 'app/games/[slug]/play/page.tsx'
+      - 'components/games/CassettePlayer*'
+      - 'lib/guess-song-*.ts'
+      - 'lib/protected-audio.ts'
+      - 'prisma/migrations/*guess_song_playback_preparation/migration.sql'
+      - 'prisma/migrations/*guess_song_buffer_receipt/migration.sql'
+      - 'tests/guess-song-*.test.ts'
+      - '.github/workflows/listen-isolated-playback.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-playback:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: local_guess_song_qa_463553f4
+          MYSQL_DATABASE: ecfc_guess_song_qa
+        ports: ['127.0.0.1:33426:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -plocal_guess_song_qa_463553f4"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:local_guess_song_qa_463553f4@127.0.0.1:33426/ecfc_guess_song_qa
+      GUESS_SONG_PREPARATION_QA_PORT: '33426'
+      MYSQL_PWD: local_guess_song_qa_463553f4
+      # This is the exact official schema before combining the reviewed Listen commits.
+      LISTEN_BASE_SHA: ea3feacfa852d7e604f37de92cf9438309fa2983
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prepare base schema and apply only the additive Listen migrations
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          git show "$LISTEN_BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/listen-base.prisma"
+          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$RUNNER_TEMP/listen-base.prisma" --script > "$RUNNER_TEMP/listen-base.sql"
+          pnpm exec prisma db execute --file "$RUNNER_TEMP/listen-base.sql" --schema prisma/schema.prisma
+          pnpm exec prisma db execute --file prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma db execute --file prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          pnpm exec prisma generate
+      - name: Verify bounded start and recovery in real isolated MySQL
+        env:
+          GUESS_SONG_PREPARATION_MYSQL_QA: '1'
+        run: node --import tsx --test tests/guess-song-preparation-mysql.test.ts
+      - name: Install browsers
+        run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Verify playback progress, cassette states and slow first bytes
+        env:
+          GUESS_SONG_BROWSER_QA: '1'
+          GUESS_SONG_FULL_BROWSER_QA: '1'
+          GUESS_SONG_WEBKIT_QA: '1'
+          GUESS_SONG_QA_SLOW_DELIVERY: '1'
+        run: node --import tsx --test tests/guess-song-audio-progress-browser.test.ts tests/guess-song-prepared-playback-browser.test.ts
+      - name: Verify native audio and real authenticated routes with slow first bytes
+        env:
+          GUESS_SONG_ROUTE_BROWSER_QA: '1'
+          GUESS_SONG_QA_CHANNEL: chrome
+          GUESS_SONG_QA_SLOW_DELIVERY: '1'
+        run: node --import tsx --test tests/guess-song-prepared-real-route-browser.test.ts
+      - name: Verify actual buffer recovery and delayed acknowledgement
+        env:
+          GUESS_SONG_ROUTE_BROWSER_QA: '1'
+          GUESS_SONG_QA_CHANNEL: chrome
+          GUESS_SONG_QA_MIDSTREAM_STALL: '1'
+          GUESS_SONG_QA_LATE_WAIT_ACK: '1'
+        run: node --import tsx --test tests/guess-song-prepared-real-route-browser.test.ts
+      - name: Verify manual pause cannot grant compensation
+        env:
+          GUESS_SONG_ROUTE_BROWSER_QA: '1'
+          GUESS_SONG_QA_CHANNEL: chrome
+          GUESS_SONG_QA_MANUAL_PAUSE: '1'
+        run: node --import tsx --test tests/guess-song-prepared-real-route-browser.test.ts

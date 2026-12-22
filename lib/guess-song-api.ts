@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server'
 import { GuessSongServiceError } from '@/lib/guess-song-session'
 import { GameRankingRangeError } from '@/lib/game-ranking-range'
 
+export function withRouteTiming(response: Response, startedAt: number) {
+  response.headers.append('Server-Timing', 'listen_api;dur=' + Math.round(performance.now() - startedAt))
+  return response
+}
+
 export function guessSongOk<T>(data: T, status = 200) {
   return NextResponse.json(
     { ok: true, data, error: null },
