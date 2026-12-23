@@ -7,13 +7,13 @@ type AuthDecision={decision:DynamicUploadDecision;config:DynamicImageConfig|null
 export class DynamicUploadBoundaryError extends Error {
   constructor(public readonly code:string,public readonly status:number,message:string){super(message);this.name='DynamicUploadBoundaryError'}
 }
-export async function authorizeDynamicImageUpload(actor:DynamicImageActor,module:DynamicImageModule,detected:{format:string;animated:boolean}):Promise<AuthDecision>{
+export async function authorizeDynamicImageUpload(actor:DynamicImageActor,module:DynamicImageModule,detected:{format:string;animated:boolean},purpose?:'validated-concert-discussion'):Promise<AuthDecision>{
   if(detected.format!=='gif'&&!detected.animated)return {decision:{action:'legacy-static'},config:null,admin:false}
   let config:DynamicImageConfig
   try{({config}=await getDynamicImageConfig())}catch{throw new DynamicUploadBoundaryError('DYNAMIC_CONFIG_UNAVAILABLE',503,'动态图片权限暂时无法确认，请稍后重试')}
   const admin=actor.role==='ADMIN'||actor.role==='SUPER_ADMIN'
   const scopedActor={id:actor.id,role:actor.role,groupIds:config.groups.filter(g=>g.userIds.includes(actor.id)).map(g=>g.id)}
-  const ordinarySupported=(ORDINARY_DYNAMIC_MODULES as readonly string[]).includes(module)
+  const ordinarySupported=(ORDINARY_DYNAMIC_MODULES as readonly string[]).includes(module)||(module==='comment'&&purpose==='validated-concert-discussion')
   const policy=admin||ordinarySupported?config.policy:{...config.policy,ordinaryUploadsEnabled:false}
   return {decision:decideDynamicUpload(scopedActor,module,detected,policy),config,admin}
 }

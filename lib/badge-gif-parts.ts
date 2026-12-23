@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, realpath, readFile, link, unlink, rmdir, stat, open } from 'node:fs/promises'
+import { mkdir, realpath, readFile, link, unlink, rmdir, stat, open, readdir, statfs } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -31,6 +31,10 @@ export function createBadgeGifPartStore(root=process.env.BADGE_GIF_SOURCE_DIR?.t
     return createHash('sha256').update(await readFile(path)).digest('hex')
   }
   return {
+    async ids(){if(await realpath(root!)!==root)throw err('BADGE_GIF_STORAGE_UNAVAILABLE',503);return (await readdir(root!)).filter(name=>name.startsWith('parts-')&&uuid.test(name.slice(6))).map(name=>name.slice(6))},
+    async ensure(id:string){await folder(id,true)},
+    async contains(id:string){return Boolean(await folder(id).catch(()=>null))},
+    async freeBytes(){const disk=await statfs(root!);return Number(disk.bavail)*Number(disk.bsize)},
     async status(id:string,bytes:number){
       let dir:string
       try{dir=await folder(id)}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return []; throw e}
@@ -79,9 +83,10 @@ export function createBadgeGifPartStore(root=process.env.BADGE_GIF_SOURCE_DIR?.t
     },
     async clear(id:string,bytes:number){
       const dir=await folder(id).catch(()=>null)
-      if(!dir)return
+      if(!dir)return false
       for(let i=0;i<badgeGifPartCount(bytes);i++)await unlink(join(dir,String(i))).catch(()=>{})
-      await rmdir(dir).catch(()=>{})
+      for(const file of await readdir(dir)){if(file.endsWith('.tmp')&&uuid.test(file.slice(0,-4)))await unlink(join(dir,file)).catch(()=>{})}
+      try{await rmdir(dir);return true}catch{return false}
     },
   }
 }
