@@ -680,8 +680,11 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       retryAvailableAt:new Date(date.getTime()+3600000),
     })) satisfies Prisma.ShunExclusiveChallengeCreateManyInput[]
     const rounds=Array.from({length:6},(_,i)=>({id:'qa-inbox-'+randomUUID(),actorId:inboxActor,victimId:inboxTarget,
-      requestId:randomUUID(),day:'2026-12-16',rolled:1,amount:1,createdAt:new Date(date.getTime()+i),goldenUntil:date,
-      candidates:[],result:i<3?null:'FAILED' as const}))
+      requestId:randomUUID(),day: new Date(date.getTime()+i*86400000).toISOString().slice(0,10),rolled:1,amount:1,
+      createdAt:new Date(date.getTime()+i*86400000),goldenUntil:new Date(date.getTime()+i*86400000),
+      candidates:[],result:i<3?null:'FAILED' as const})) satisfies Prisma.ShunMasterRoundCreateManyInput[]
+    assert.equal(new Set(rounds.map(r=>JSON.stringify([r.actorId,r.day,r.victimId]))).size, rounds.length)
+    assert.equal(await prisma.shunMasterRound.count({where:{actorId:inboxActor,victimId:inboxTarget}}),0)
     await prisma.shunExclusiveChallenge.createMany({data:challenges})
     await prisma.shunMasterRound.createMany({data:rounds})
     try {
