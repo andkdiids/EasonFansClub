@@ -13,6 +13,6 @@ test('PNG upload activation is Web-only and preserves independent production rol
   assert.equal(web.env.POST_DRAFT_LIFECYCLE_V2, '0')
   assert.equal(worker.env.POST_DRAFT_LIFECYCLE_V2, '0')
   assert.equal(web.env.GUESS_SONG_SINGLE_GET_AUDIO, '1')
-  assert.equal(web.env.GUESS_SONG_PREPARED_PLAYBACK, '0')
+  assert.equal(web.env.GUESS_SONG_PREPARED_PLAYBACK, '1')
   assert.equal(web.env.GUESS_SONG_BUFFER_RECOVERY, '0')
 })
