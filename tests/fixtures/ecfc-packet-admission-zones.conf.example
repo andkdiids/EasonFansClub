@@ -1,0 +1,6 @@
+# Optional http-context include. Merely defining the zone does not route traffic.
+map $uri $ecfc_packet_admission_key {
+    default "";
+    /api/redemption-codes/packets "shared-packet-service";
+}
+limit_conn_zone $ecfc_packet_admission_key zone=ecfc_packet_busy:1m;
