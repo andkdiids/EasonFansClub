@@ -2,12 +2,19 @@ import type { Prisma } from '@prisma/client'
 import { lockComposerOwner } from './post-composer-lifecycle'
 
 export const draftLifecycleEnabled = () => process.env.POST_DRAFT_LIFECYCLE_V2 === '1'
+
+// Once an owner consents (or has a historical V2 row), do not reopen the legacy
+// singleton, even during a rollback to paused writes. Caller locks owner for mutations.
+export async function draftLifecycleOwnerEnrolled(db: Pick<Prisma.TransactionClient,'postDraftLifecycleEnrollment'|'postDraftLifecycle'>, userId:string) {
+  return Boolean(await db.postDraftLifecycleEnrollment.findUnique({where:{userId},select:{userId:true}})
+    || await db.postDraftLifecycle.findFirst({where:{userId},select:{id:true}}))
+}
 export type DraftIdentity = { id: string; version: number }
 export const draftLifecycleId = /^[a-z0-9-]{16,64}$/
 export const DRAFT_BATCH_MAX = 50
 
 export class DraftLifecycleConflict extends Error {
-  constructor(public readonly code: 'DRAFT_CONFLICT' | 'DRAFT_GONE' | 'DRAFT_PROCESSING' | 'DRAFT_MEDIA_UNAVAILABLE' = 'DRAFT_CONFLICT') {
+  constructor(public readonly code: 'DRAFT_CONFLICT' | 'DRAFT_GONE' | 'DRAFT_PROCESSING' | 'DRAFT_MEDIA_UNAVAILABLE' | 'DRAFT_LIFECYCLE_UPGRADE_REQUIRED' | 'DRAFT_LIFECYCLE_DISABLED' = 'DRAFT_CONFLICT') {
     super(code)
   }
 }

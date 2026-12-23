@@ -1,16 +1,16 @@
 'use client'
 
 import { useEffect } from 'react'
-import { InlineRouteRecovery, type RouteRecoveryProps } from '@/components/InlineRouteRecovery'
+import { DocumentRouteRecovery, type RouteRecoveryProps } from '@/components/InlineRouteRecovery'
 
-export default function GlobalError({ error, reset }: RouteRecoveryProps) {
+export default function GlobalError({ error }: RouteRecoveryProps) {
   useEffect(() => {
     console.error('[global-error-boundary]', { digest: error.digest })
   }, [error])
 
   return (
     <html lang="zh-CN">
-      <body><InlineRouteRecovery retry={reset} standalone /></body>
+      <body><DocumentRouteRecovery standalone /></body>
     </html>
   )
 }

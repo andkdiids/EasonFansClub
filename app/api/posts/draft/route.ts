@@ -1,5 +1,5 @@
 import { livePhotoIdFromMarker, toLivePhotoMarker } from '@/lib/live-photo-markers'
-import { DRAFT_BATCH_MAX, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleId, type DraftIdentity } from '@/lib/post-draft-lifecycle-v2'
+import { DRAFT_BATCH_MAX, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleOwnerEnrolled, draftLifecycleId, type DraftIdentity } from '@/lib/post-draft-lifecycle-v2'
 import { parseComposerMediaOrder } from '@/lib/composer-media-order'
 import { composerDraftIdForPost, isComposerSubmissionRecorded, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
@@ -267,6 +267,7 @@ async function writeLifecycleDraft(userId: string, body: Record<string,unknown>,
   if (typeof id !== 'string' || !draftLifecycleId.test(id)) return json({ok:false,code:'INVALID_DRAFT_ID'},400)
   const result = await prisma.$transaction(async tx => {
     await lockComposerOwner(tx,userId)
+    if (!draftLifecycleEnabled() || !await draftLifecycleOwnerEnrolled(tx,userId)) throw new DraftLifecycleConflict('DRAFT_LIFECYCLE_DISABLED')
     const current = await tx.postDraftLifecycle.findFirst({where:{id,userId}})
     if (current && current.state !== 'ACTIVE') return { row:current, error: current.state === 'SUBMITTING' ? 'DRAFT_PROCESSING' : 'DRAFT_GONE' }
     if (current && postDraftPayloadKey(JSON.parse(current.payload)) === postDraftPayloadKey(payload)) return {row:current}
@@ -300,6 +301,7 @@ async function deleteLifecycleDrafts(request: Request,userId:string) {
   if (!selection) return json({ok:false,code:'INVALID_DRAFT_SELECTION'},400)
   const result = await prisma.$transaction(async tx => {
     await lockComposerOwner(tx,userId)
+    if (!draftLifecycleEnabled() || !await draftLifecycleOwnerEnrolled(tx,userId)) return 'DRAFT_LIFECYCLE_DISABLED'
     const rows = await tx.postDraftLifecycle.findMany({where:{userId,id:{in:selection.map(x=>x.id)}}})
     if (rows.length !== selection.length) return 'DRAFT_GONE'
     for (const item of selection) {
@@ -326,11 +328,12 @@ export async function GET(request: Request) {
   if (limited) return limited
 
   if (requestedLifecycle(request)) {
-    if (!draftLifecycleEnabled() && !await prisma.postDraftLifecycle.findFirst({where:{userId:auth.user.id},select:{id:true}})) return lifecycleOff()
+    if (!await draftLifecycleOwnerEnrolled(prisma,auth.user.id)) return lifecycleOff()
     return readLifecycleDrafts(request, auth.user.id)
   }
 
   const summaryOnly = new URL(request.url).searchParams.get('summary') === '1'
+  if (!summaryOnly && await draftLifecycleOwnerEnrolled(prisma,auth.user.id)) return json({ok:false,code:'DRAFT_LIFECYCLE_UPGRADE_REQUIRED',message:'此帳號已啟用新版草稿箱，請更新 App 後繼續使用。'},409)
   const row = await prisma.postDraft.findUnique({ where: { userId: auth.user.id } })
   const activeCount = summaryOnly ? await prisma.postDraftLifecycle.count({where:{userId:auth.user.id,state:{in:['ACTIVE','SUBMITTING']}}}) : 0
   return json({ ok: true, draftCount: activeCount + (row ? 1 : 0), ...(summaryOnly ? {} : { draft: row ? serializeDraft(row) : null }) })
@@ -346,7 +349,7 @@ export async function PUT(request: Request) {
   })
   if (limited) return limited
 
-  if (requestedLifecycle(request) && !draftLifecycleEnabled()) return lifecycleOff()
+  if (requestedLifecycle(request) && (!draftLifecycleEnabled() || !await draftLifecycleOwnerEnrolled(prisma,auth.user.id))) return lifecycleOff()
 
   let body: unknown
   try {
@@ -381,6 +384,7 @@ export async function PUT(request: Request) {
     if (requestedLifecycle(request)) return await writeLifecycleDraft(auth.user.id, body, input.value, expectedVersion)
     const result = await prisma.$transaction(async (tx) => {
       await lockComposerOwner(tx, auth.user.id)
+      if (await draftLifecycleOwnerEnrolled(tx,auth.user.id)) return {kind:'upgrade' as const}
       if (composerPostId) {
         if (await isComposerSubmissionRecorded(tx, auth.user.id, composerPostId)) return { kind: 'finalized' as const }
       }
@@ -480,7 +484,7 @@ export async function DELETE(request: Request) {
     user: { limit: 60, windowSeconds: 60 },
   })
   if (limited) return limited
-  if (requestedLifecycle(request)) return draftLifecycleEnabled() ? deleteLifecycleDrafts(request, auth.user.id) : lifecycleOff()
+  if (requestedLifecycle(request)) return draftLifecycleEnabled() && await draftLifecycleOwnerEnrolled(prisma,auth.user.id) ? deleteLifecycleDrafts(request, auth.user.id) : lifecycleOff()
   const publishedVersion = request.headers.get('X-Post-Draft-Version')
   const publishedUpdatedAt = request.headers.get('X-Post-Draft-Updated-At')
   const publishedId = request.headers.get('X-Post-Draft-Id')
@@ -491,21 +495,40 @@ export async function DELETE(request: Request) {
       || updated.toISOString() !== publishedUpdatedAt) return json({ ok: false }, 400)
     const result = await prisma.$transaction(async tx => {
       await lockComposerOwner(tx, auth.user.id)
+      if (await draftLifecycleOwnerEnrolled(tx,auth.user.id)) return null
       return tx.postDraft.deleteMany({ where: { userId: auth.user.id, version, updatedAt: updated, ...(publishedId ? { id: publishedId } : {}) } })
     })
+    if (!result) return json({ok:false,code:'DRAFT_LIFECYCLE_UPGRADE_REQUIRED'},409)
     if (!result.count) {
       const newer = await prisma.postDraft.findUnique({ where: { userId: auth.user.id }, select: { id: true } })
       if (newer) return json({ ok: false, code: 'DRAFT_CONFLICT', message: '草稿已在其他页面更新，请刷新草稿箱后再操作。' }, 409)
     }
     return json({ ok: true })
   }
-  if (draftLifecycleEnabled()) return json({ok:false,code:'DRAFT_LIFECYCLE_UPGRADE_REQUIRED'},409)
   const blocked = await prisma.$transaction(async tx => {
     await lockComposerOwner(tx, auth.user.id)
-    if (await tx.postDraftLifecycle.findFirst({where:{userId:auth.user.id},select:{id:true}})) return true
+    if (await draftLifecycleOwnerEnrolled(tx,auth.user.id)) return true
     await tx.postDraft.deleteMany({ where: { userId: auth.user.id } })
     return false
   })
   if (blocked) return json({ok:false,code:'DRAFT_LIFECYCLE_UPGRADE_REQUIRED'},409)
   return json({ ok: true })
+}
+
+// Existing cookie/native authentication and browser identity fence apply here.
+// Neither GET nor a capability header is permission to enroll an account.
+export async function POST(request:Request) {
+  const auth = await currentUserOr401(request)
+  if ('response' in auth) return auth.response
+  if (!draftLifecycleEnabled() || !requestedLifecycle(request)) return lifecycleOff()
+  const limited = await enforceApiRateLimit(request, auth.user.id, {endpoint:'/api/posts/draft:enroll',ip:{limit:30,windowSeconds:60},user:{limit:10,windowSeconds:60}})
+  if (limited) return limited
+  let body:unknown
+  try { body = await request.json() } catch { return json({ok:false},400) }
+  if (!isJsonObject(body) || Object.keys(body).length !== 1 || body.confirm !== 'ENABLE_V2') return json({ok:false},400)
+  await prisma.$transaction(async tx=>{
+    await lockComposerOwner(tx,auth.user.id)
+    await tx.postDraftLifecycleEnrollment.upsert({where:{userId:auth.user.id},create:{userId:auth.user.id},update:{}})
+  })
+  return json({ok:true,enrolled:true})
 }

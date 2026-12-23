@@ -516,7 +516,8 @@ jobs:
             20261221070000_web_account_container \
             20261221200000_angel_gift_hidden_badge_snapshot \
             20261222121600_badge_cd_music_binding \
-            20261222122000_badge_cd_clip_authorization; do
+            20261222122000_badge_cd_clip_authorization \
+            20261223090000_post_draft_lifecycle_enrollment; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)

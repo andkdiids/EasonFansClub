@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 
-test('Listen transport rollout only activates single GET and leaves clock, recovery and drafts disabled', () => {
+test('Listen prepared clock rollout retains single GET and leaves buffer recovery and drafts disabled', () => {
   const require = createRequire(import.meta.url)
   const { apps } = require('../ecosystem.config.js') as { apps: Array<{ name: string; env: Record<string, string> }> }
   const web = apps.filter(app => app.name === 'easonfansclub')
@@ -10,7 +10,7 @@ test('Listen transport rollout only activates single GET and leaves clock, recov
   assert.equal(web.length, 1)
   assert.equal(worker.length, 1)
   assert.equal(web[0].env.GUESS_SONG_SINGLE_GET_AUDIO, '1')
-  assert.equal(web[0].env.GUESS_SONG_PREPARED_PLAYBACK, '0')
+  assert.equal(web[0].env.GUESS_SONG_PREPARED_PLAYBACK, '1')
   assert.equal(web[0].env.GUESS_SONG_BUFFER_RECOVERY, '0')
   assert.equal(web[0].env.POST_DRAFT_LIFECYCLE_V2, '0')
   assert.equal(worker[0].env.POST_DRAFT_LIFECYCLE_V2, '0')
