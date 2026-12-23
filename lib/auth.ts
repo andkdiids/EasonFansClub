@@ -3,7 +3,7 @@ import { SignJWT, jwtVerify, errors as joseErrors } from 'jose'
 import type { UserRole } from '@prisma/client'
 import { measureBootstrap } from '@/lib/bootstrap-timing'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
-import { withDbTimeout } from '@/lib/db-timeout'
+import { readAfterClosedConnection } from '@/lib/db-timeout'
 import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { isCompleteActiveUser } from '@/lib/users'
@@ -157,9 +157,9 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null, use
 
     const lookup = measureBootstrap(
       'auth.currentUser',
-      withDbTimeout(
+      readAfterClosedConnection(
         'auth.currentUser',
-        prisma.user.findFirst({
+        () => prisma.user.findFirst({
           where: {
             id: sessionUser.id,
             isDeleted: false,

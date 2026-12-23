@@ -60,6 +60,19 @@ export async function withDbTimeout<T>(label: string, operation: Promise<T>, tim
   }
 }
 
+// A closed connection can be retried once for an explicitly read-only lookup.
+// Keep the same deadline; never retry a timeout, pool exhaustion or mutation.
+export function readAfterClosedConnection<T>(label: string, read: () => Promise<T>, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs
+  return withDbTimeout(label, (async () => {
+    try { return await read() }
+    catch (error) {
+      if (databaseErrorCode(error) !== 'P1017' || Date.now() >= deadline) throw error
+      return read()
+    }
+  })(), timeoutMs)
+}
+
 export async function safeDb<T>(label: string, operation: Promise<T>, fallback: T, timeoutMs = 4500) {
   try {
     return await withDbTimeout(label, operation, timeoutMs)
