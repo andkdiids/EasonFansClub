@@ -1,4 +1,6 @@
 'use client'
+
+import { FrameEffectPngEditor } from './FrameEffectPngEditor'
 import { useState } from 'react'
 import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
 import type { AvatarFramePlacement } from '@/lib/avatar-frame'
@@ -21,7 +23,8 @@ export function defaults(type:Kind): Layer {
  const color = ({SNOWFALL:'#d0f5ff',PETAL_FALL:'#ff9fc7',RISING_HEARTS:'#ff5074',FLAME_ORBIT:'#ff6828',AURORA_FLOW:'#30edba',FLOATING_NOTES:'#bd95ff',WATER_RIPPLE:'#47beff',LIGHT_ORBIT:'#8bdcff'} as Partial<Record<Kind,string>>)[type]
  return normalize({enabled:true,effects:[{type,color,layer:['BREATHING_GLOW','AURORA_FLOW'].includes(type)?'BACK':'FRONT'}]}).effects[0]
 }
-export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
+export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload,pngOverlayUploads}:{
+ pngOverlayUploads?:boolean
  frames: {id:string;name:string;effects?:Config}[]
  form: AvatarFramePlacement & {imageUrl:string;name:string;effects:Config}
  avatarUrl?:string|null
@@ -132,5 +135,11 @@ export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
     </div>
    </div>
   </>}
+  {(pngOverlayUploads || Boolean(config.pngOverlays?.length)) && <FrameEffectPngEditor
+    layers={config.pngOverlays ?? []}
+    uploadEnabled={Boolean(pngOverlayUploads)}
+    onChange={pngOverlays=>onChange({...config,enabled:pngOverlays.length ? true : config.enabled,pngOverlays})}
+    onUpload={onUpload}
+  />}
  </fieldset>
 }

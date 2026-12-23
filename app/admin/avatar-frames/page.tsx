@@ -21,6 +21,7 @@ export default async function AvatarFramesAdminPage() {
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-5">
       <AvatarFrameManager
+        pngOverlayUploads={process.env.AVATAR_FRAME_EFFECT_PNG_UPLOAD === '1'}
         initialFrames={frames.map((frame) => serializeAdminAvatarFrame(frame, stats[frame.id]))}
         avatarUrl={profileImageUrl(admin?.avatarUrl ?? null)}
         avatarFallback={admin ? String(admin.uid).padStart(5, '0').slice(0, 1) : 'E'}
