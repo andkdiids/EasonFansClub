@@ -57,7 +57,7 @@ function installSessionStorage(): void {
 // ---------------------------------------------------------------- 根因证据
 
 test('app/error.tsx 使用页内重试并记录 digest', () => {
-  assert.match(errorBoundary, /<InlineRouteRecovery retry={reset}/)
+  assert.match(errorBoundary, /<DocumentRouteRecovery/)
   assert.match(errorBoundary, /\[root-error-boundary\]/)
   assert.match(errorBoundary, /digest: error\.digest/)
   assert.match(errorBoundary, /stack: error\.stack/)
