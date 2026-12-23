@@ -1,3 +1,5 @@
+import { createUUID } from './utils/uuid'
+
 /** Best-effort same-origin transient message transport for Web/PWA. A
  * storage pulse is a fallback only; no credentials or private data are stored. */
 export function openWebAccountTabChannel(name: string, receive: (value: unknown) => void) {
@@ -13,7 +15,7 @@ export function openWebAccountTabChannel(name: string, receive: (value: unknown)
   try {
     const store = window.localStorage
     // Verify storage availability without reading any stored account data.
-    const probe = key + ':probe:' + crypto.randomUUID()
+    const probe = key + ':probe:' + createUUID()
     store.setItem(probe, '1')
     store.removeItem(probe)
     const listen = (event: StorageEvent) => {
@@ -24,7 +26,7 @@ export function openWebAccountTabChannel(name: string, receive: (value: unknown)
     return {
       post: (value: unknown) => {
         try {
-          store.setItem(key, JSON.stringify({ nonce: crypto.randomUUID(), value }))
+          store.setItem(key, JSON.stringify({ nonce: createUUID(), value }))
           store.removeItem(key)
           return true
         } catch { return false }

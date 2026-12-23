@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import React, { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { documentRecoveryReference, safeDocumentErrorDigest } from '@/lib/document-recovery-reference'
 
 export type RouteRecoveryProps = {
   error: Error & { digest?: string }
@@ -31,7 +32,11 @@ export function InlineRouteRecovery({ retry, message, standalone = false }: { re
 }
 
 /** A native self link works even if a stale deployment prevents hydration. */
-export function DocumentRouteRecovery({ standalone = false }: { standalone?: boolean }) {
+export function DocumentRouteRecovery({ standalone = false, digest }: { standalone?: boolean; digest?: string }) {
+  const [reference, setReference] = useState(() => safeDocumentErrorDigest(digest) ? 'E-' + safeDocumentErrorDigest(digest) : null)
+  useEffect(() => {
+    setReference(documentRecoveryReference(digest, window.location.pathname, new Date()))
+  }, [digest])
   const started = useRef(false)
   const [pending, setPending] = useState(false)
   const reload = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -42,6 +47,7 @@ export function DocumentRouteRecovery({ standalone = false }: { standalone?: boo
     window.location.reload()
   }
   return <RecoveryPanel standalone={standalone}>
+    {reference && <small className="basis-full text-center text-xs opacity-70" data-testid="route-error-reference">错误参考：{reference}</small>}
     <a href="" onClick={reload} aria-disabled={pending} className="inline-flex min-h-11 items-center px-3 font-semibold underline underline-offset-4">重试</a>
   </RecoveryPanel>
 }
