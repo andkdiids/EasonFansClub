@@ -19,13 +19,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   const { frameId } = await params
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
 
-  const current = await prisma.avatarFrame.findUnique({ where: { id: frameId }, select: { id: true, imageUrl: true, storageKey: true } })
+  const current = await prisma.avatarFrame.findUnique({ where: { id: frameId }, select: { id: true, imageUrl: true, storageKey: true, effects: true } })
   if (!current) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
 
   const body = await request.json().catch(() => null)
   if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ message: '参数无效' }, { status: 400 })
   const input = body as Record<string, unknown>
-  const effects = parseTemplateEffects(input.effects)
+  const effects = parseTemplateEffects(input.effects, { owner: guard.user.id, previous: current.effects })
   if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
   const market = await prisma.frameMarketProduct.findUnique({ where: { avatarFrameId: frameId }, select: { id: true, creatorId: true } })
   const listingChange = Object.hasOwn(input, 'marketListed')
