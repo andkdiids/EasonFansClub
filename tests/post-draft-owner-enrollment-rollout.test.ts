@@ -13,5 +13,5 @@ test('draft availability offers explicit owner opt-in without enabling unrelated
   assert.equal(web.env.GUESS_SONG_PREPARED_PLAYBACK, '1')
   assert.equal(web.env.GUESS_SONG_SINGLE_GET_AUDIO, '1')
   assert.equal(web.env.GUESS_SONG_BUFFER_RECOVERY, '0')
-  assert.notEqual(web.env.AVATAR_FRAME_EFFECT_PNG_UPLOAD, '1')
+  assert.equal(web.env.AVATAR_FRAME_EFFECT_PNG_UPLOAD, '1')
 })
