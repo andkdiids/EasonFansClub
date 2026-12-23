@@ -14,6 +14,7 @@ import {
 } from '@/lib/content-image-browser'
 import {
   CONTENT_IMAGE_ACCEPT,
+  contentImageKind,
   CONTENT_IMAGE_ERROR_MESSAGES,
   CONTENT_IMAGE_MAX_RETRIES,
 } from '@/lib/content-image-upload'
@@ -88,6 +89,7 @@ export type UploadDiagnostic = {
 }
 
 type PendingUpload = {
+  gifDetected?: boolean
   id: string
   file: File
   previewUrl: string
@@ -300,6 +302,7 @@ type ContentImageUploaderProps = Readonly<{
   toolbarPicker?: boolean
   /** Web post composers always use automatic media selection, not the legacy Live source chooser. */
   postMediaPicker?: boolean
+  gifUploadEndpoint?: string
   onStandaloneVideos?: (files: File[]) => void
   onPickMedia?: (count: number) => readonly string[]
   onAdmitMedia?: (selection: readonly string[], admitted: readonly {slot: string; kind: 'I' | 'V'; file: File}[]) => void
@@ -321,6 +324,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   onWorkflowPhotos,
   toolbarPicker = false,
   postMediaPicker = false,
+  gifUploadEndpoint,
   onStandaloneVideos,
   onPickMedia,
   onAdmitMedia,
@@ -409,7 +413,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         const stableId = completedUploadsRef.current.get(url)?.id || url
         const live = isLivePhotoMarker(url)
         return [{key: 'local-photo:' + stableId, url, canonicalUrl: url, localUrl: local.previewUrl, live, file: live ? undefined : local.file,
-          applyEdit: live ? undefined : (file: File) => void completeUploadedEdit(url, file)}]
+          applyEdit: live||contentImageKind(local.file)==='gif'||/\.gif(?:$|[?#])/i.test(url) ? undefined : (file: File) => void completeUploadedEdit(url, file)}]
       }),
       ...pendingUploads.map(item => {
         const live = item.kind === 'live-photo'
@@ -417,7 +421,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         return {key: 'local-photo:' + item.id, url: item.previewUrl, localUrl: item.previewUrl, live, file: live ? undefined : item.file,
           progress: item.progress, failed, remove: () => removePendingUpload(item.id),
           retry: failed && item.retryable !== false && item.retryCount < CONTENT_IMAGE_MAX_RETRIES ? () => void uploadItem(item) : undefined,
-          applyEdit: live ? undefined : (file: File) => {
+          applyEdit: live||contentImageKind(item.file)==='gif' ? undefined : (file: File) => {
             if (pendingUploadsRef.current.some(value => value.id === item.id)) completePendingEdit(item.id, file)
             else {
               const completed = [...completedUploadsRef.current.entries()].find(([url, value]) => value.id === item.id && valueRef.current.includes(url))
@@ -726,7 +730,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       updatePendingUpload(item.id, { phase })
     }, {
       signal: controller.signal,
-      onTransferProgress: showTransferProgress ? (progress) => updatePendingUpload(item.id, {
+      gifUploadEndpoint:item.gifDetected===false?undefined:postMediaPicker?'/api/uploads/post-gif':gifUploadEndpoint,
+        gifSignatureVerified:item.gifDetected===true,
+        onTransferProgress: showTransferProgress ? (progress) => updatePendingUpload(item.id, {
         progress, liveStage: progress < 100 ? '上传中 ' + progress + '%' : '已传输，正在保存…',
       }) : undefined,
     })).url
@@ -815,7 +821,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     uploadControllersRef.current.delete(id)
     const previewUrl = URL.createObjectURL(editedFile)
     URL.revokeObjectURL(current.previewUrl)
-    const replacement: PendingUpload = { ...current, file: editedFile, previewUrl, phase: 'processing', error: undefined }
+    const replacement: PendingUpload = { ...current, gifDetected:undefined, file: editedFile, previewUrl, phase: 'processing', error: undefined }
     updatePendingUpload(id, replacement)
     setEditingImage(null)
     void uploadItem(replacement)
@@ -831,7 +837,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const controller = new AbortController()
     uploadControllersRef.current.set(`replace:${url}`, controller)
     try {
-      const { url: nextUrl } = await uploadContentImage(editedFile, () => undefined, { signal: controller.signal })
+      const { url: nextUrl } = await uploadContentImage(editedFile, () => undefined, { signal: controller.signal, gifUploadEndpoint:postMediaPicker?'/api/uploads/post-gif':gifUploadEndpoint })
       if (disposedRef.current) return
       const previewUrl = URL.createObjectURL(editedFile)
       if (nextUrl === url) {
@@ -879,7 +885,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const selection = onPickMedia?.(nextFiles.length) ?? []
     let detected: Awaited<ReturnType<typeof detectSelectedMedia>>
     try {
-      detected = await detectSelectedMedia(nextFiles)
+      detected = await detectSelectedMedia(nextFiles,Boolean(postMediaPicker||gifUploadEndpoint))
     } catch {
       onAdmitMedia?.(selection, [])
       setError('无法读取所选文件的媒体信息，请重新选择。')
@@ -942,6 +948,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
       return {
         id,
         file,
+        gifDetected:item.gifDetected,
         // Local preview is created before any compression/network work starts.
         previewUrl: URL.createObjectURL(file),
         phase: needsSource ? 'source-choice' : 'queued',
@@ -1259,7 +1266,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                     <label className="cursor-pointer text-brand-700">补选动态视频<input type="file" accept="video/quicktime,video/mp4,.mov,.mp4" className="sr-only" onChange={event=>void selectLiveSource(item.id,event)} /></label>
                     {item.substituteVideo?<><p className="basis-full text-slate-600">无法确认是原始配对视频。可以把这段视频作为替代动态，原图不会被覆盖。</p><button type="button" onClick={()=>resolveLiveSource(item.id,item.substituteVideo!,true)} className="text-brand-700">使用这段视频作为替代</button></>:null}
                   </>:null}
-                  {item.kind === 'live-photo' ? null : (
+                  {item.kind === 'live-photo' || contentImageKind(item.file)==='gif' ? null : (
                     <button type="button" onClick={() => setEditingImage({ kind: 'pending', id: item.id, file: item.file })} disabled={isBusyPhase(item.phase)} className="text-brand-700 disabled:opacity-40">编辑</button>
                   )}
                   {item.phase === 'failed' && item.retryable !== false ? <button type="button" disabled={item.retryCount >= CONTENT_IMAGE_MAX_RETRIES} onClick={() => void uploadItem(item)} className="text-brand-700 disabled:cursor-not-allowed disabled:opacity-40">{item.retryCount >= CONTENT_IMAGE_MAX_RETRIES ? '重试次数已达上限' : '重试'}</button> : null}
@@ -1357,7 +1364,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
                   className="absolute bottom-8 left-1 rounded-full bg-amber-700/90 px-2 py-1 text-xs text-white"
                 >关闭实况</button>
               ) : null}
-              {local && !isLivePhotoMarker(url) ? <button
+              {local && !isLivePhotoMarker(url) && contentImageKind(local.file)!=='gif' && !/\.gif(?:$|[?#])/i.test(url) ? <button
                 type="button"
                 disabled={replacingUrl === url}
                 onPointerDown={(event) => event.stopPropagation()}
