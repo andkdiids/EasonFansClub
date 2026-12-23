@@ -677,7 +677,8 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       id: 'qa-inbox-'+randomUUID(),actorId:inboxActor,targetId:inboxTarget,requestKey:randomUUID(),kind:kinds[i%2],
       status:i<12?'WAITING' as const:terminal[(i-12)%3],day:'2026-12-16',initialChoice:i%2?'KEEP':'ROCK',
       actorHold:0,targetHold:0,createdAt:new Date(date.getTime()+i),expiresAt:new Date(date.getTime()+3600000),
-    }))
+      retryAvailableAt:new Date(date.getTime()+3600000),
+    })) satisfies Prisma.ShunExclusiveChallengeCreateManyInput[]
     const rounds=Array.from({length:6},(_,i)=>({id:'qa-inbox-'+randomUUID(),actorId:inboxActor,victimId:inboxTarget,
       requestId:randomUUID(),day:'2026-12-16',rolled:1,amount:1,createdAt:new Date(date.getTime()+i),goldenUntil:date,
       candidates:[],result:i<3?null:'FAILED' as const}))
