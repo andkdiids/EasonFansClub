@@ -9,6 +9,7 @@ export const officialFrameModeChoices: Record<OfficialFrameOffer['mode'], string
   ADMIN: '仅管理后台发放', ACTIVITY: '活动奖励', REDEMPTION_CODE: '兑换码',
 }
 const kinds: Record<OfficialFrameCondition['kind'], string> = {
+  ANNUAL_MEMOIR_SHARE_APPROVED: '年度报告分享审核通过',
   CHECKIN_DATE: '指定日期正式挂号', CHECKIN_TOTAL: '累计挂号', CHECKIN_STREAK: '连续挂号',
   PRESCRIPTION: '领取处方', POST: '发布有效帖子', COMMENT: '获得有效回复记账', DAILY_ALL_TASKS: '完成核心日常',
   GAME: '完成指定游戏', BADGE: '获得勋章', ACTIVITY: '完成活动', MEMOIR: '完成年度报告',
@@ -21,7 +22,7 @@ const defaultCondition = (kind: OfficialFrameCondition['kind']): OfficialFrameCo
   switch (kind) {
     case 'CHECKIN_DATE': return { kind, date: '' }
     case 'GAME': return { kind, game: '', count: 1 }
-    case 'BADGE': case 'ACTIVITY': return { kind, id: '' }
+    case 'BADGE': case 'ACTIVITY': case 'ANNUAL_MEMOIR_SHARE_APPROVED': return { kind, id: '' }
     case 'MEMOIR': return { kind, year: new Date().getFullYear() }
     default: return { kind, count: 1 }
   }
@@ -35,8 +36,8 @@ type Diagnostics = {
 const scanTime = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 
 type RuleOption = { id: string; name: string }
-type RuleOptions = { badges: RuleOption[]; activities: RuleOption[]; games: RuleOption[] }
-const emptyOptions: RuleOptions = { badges: [], activities: [], games: [] }
+type RuleOptions = { badges: RuleOption[]; activities: RuleOption[]; annualActivities: RuleOption[]; games: RuleOption[] }
+const emptyOptions: RuleOptions = { badges: [], activities: [], annualActivities: [], games: [] }
 
 function RuleSelect({ label, value, options, onChange }: { label: string; value: string; options: RuleOption[]; onChange: (value: string) => void }) {
   return <select aria-label={label} className={control + ' min-w-0 max-w-full'} value={value} onChange={event => onChange(event.target.value)}>
@@ -66,7 +67,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
       .then(async res => {
         if (!res.ok) throw new Error('无法编辑该头像框的官方发放规则。')
         const body = await res.json() as { offer: unknown; options?: RuleOptions; diagnostics?: Diagnostics | null }
-        if (body.options) setOptions(body.options)
+        if (body.options) setOptions({ ...emptyOptions, ...body.options })
         setDiagnostics(body.diagnostics ?? null)
         if (body.offer === null) { setDraft(empty); return }
         const parsed = officialFrameOfferSchema.safeParse(body.offer)
@@ -88,7 +89,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
         if (body.options && !stop.signal.aborted) setOptions(previous => {
           const next = body.options!
           const merge = (found: RuleOption[], before: RuleOption[]) => [...new Map([...found, ...before].map(item => [item.id, item])).values()].slice(0, 400)
-          return { badges: merge(next.badges, previous.badges), activities: merge(next.activities, previous.activities), games: next.games }
+          return { badges: merge(next.badges, previous.badges), activities: merge(next.activities, previous.activities), annualActivities: merge(next.annualActivities ?? [], previous.annualActivities ?? []), games: next.games }
         })
       }).catch(() => { if (!stop.signal.aborted) setFilterError(true) })
     }, 250)
@@ -105,7 +106,10 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
     setSaving(true); setError(''); setStatus('')
     try {
       const response = await fetch(endpoint, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parsed.data) })
-      if (!response.ok) throw new Error('保存失败，规则没有确认生效。')
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { code?: string } | null
+        throw new Error(body?.code === 'INVALID_ANNUAL_SHARE_ACTIVITY' ? '请选择已正式开放的年度报告活动。' : '保存失败，规则没有确认生效。')
+      }
       setDraft(parsed.data)
       setSavedOffer(JSON.stringify(parsed.data))
       setStatus('已保存')
@@ -170,7 +174,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
             <option value="ALL">满足全部</option><option value="ANY">满足任一</option>
           </select>
         </label>
-        {draft.conditions.some(rule => rule.kind === 'BADGE' || rule.kind === 'ACTIVITY') ? <label className="grid gap-1">
+        {draft.conditions.some(rule => rule.kind === 'BADGE' || rule.kind === 'ACTIVITY' || rule.kind === 'ANNUAL_MEMOIR_SHARE_APPROVED') ? <label className="grid gap-1">
           按名称查找勋章或活动
           <input className={control} value={filter} maxLength={80} onChange={event => { setFilter(event.target.value); setFilterError(false) }} />
           {filterError ? <span role="alert">查找失败，已保留当前选项。</span> : null}
@@ -183,7 +187,7 @@ export function OfficialFrameOfferEditor({ frameId, name, onClose, onSaved }: { 
           {'date' in rule ? <input className={control} type="date" aria-label="挂号日期" value={rule.date}
             onChange={event => updateCondition(index, { ...rule, date: event.target.value })} /> : null}
           {'id' in rule ? <RuleSelect label={rule.kind === 'BADGE' ? '勋章' : '活动'} value={rule.id}
-            options={rule.kind === 'BADGE' ? options.badges : options.activities}
+            options={rule.kind === 'BADGE' ? options.badges : rule.kind === 'ANNUAL_MEMOIR_SHARE_APPROVED' ? options.annualActivities : options.activities}
             onChange={id => updateCondition(index, { ...rule, id })} /> : null}
           {'game' in rule ? <RuleSelect label="游戏" value={rule.game} options={options.games}
             onChange={game => updateCondition(index, { ...rule, game })} /> : null}

@@ -522,7 +522,7 @@ export async function PATCH(request: Request) {
   if (sourceType === 'ALL' || !sourceId || !decision) return NextResponse.json({ ok: false, code: 'INVALID_REVIEW_ACTION', message: '审核操作无效' }, { status: 400 })
   if (decision === 'REJECT' && !reason) return NextResponse.json({ ok: false, code: 'REJECTION_REASON_REQUIRED', message: '拒绝时必须填写原因' }, { status: 400 })
   if (sourceType === 'CREATION' && body?.frameReview === true) {
-    return delegate(request, { submissionId: sourceId, decision: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', reason }, postFrameReview, undefined, 'POST')
+    return delegate(request, { submissionId: sourceId, decision: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', reason, ...(body.replacement === undefined ? {} : { replacement: body.replacement }) }, postFrameReview, undefined, 'POST')
   }
   const definition = reviewSourceDefinitions.find((item) => item.type === sourceType) as ReviewSourceDefinition | undefined
   if (!definition || !await hasAdminPermission(guard.user, definition.permission)) return NextResponse.json({ ok: false, code: 'FORBIDDEN', message: '当前管理员未获得此审核权限' }, { status: 403 })

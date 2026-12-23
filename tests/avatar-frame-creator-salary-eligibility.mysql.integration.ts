@@ -89,7 +89,13 @@ test('real MySQL: salary eligibility starts with historical published works, rec
     await Promise.all([1,2].map(() => reviewFrameSubmission(reviewer.id, pendingSubmission.id, 'APPROVED', '', storage)))
     assert.equal(await db.frameSalaryEligibilityEvent.count({ where: { projectId: pending.id, eligible: true } }), 1)
     const replacement = await makeSubmission(pending.id, 2, 'PENDING')
-    await reviewFrameSubmission(reviewer.id, replacement.id, 'APPROVED', '', storage)
+    await assert.rejects(reviewFrameSubmission(reviewer.id, replacement.id, 'APPROVED', '', storage), /APPROVAL_REPLACEMENT_REQUIRED/)
+    await assert.rejects(reviewFrameSubmission(reviewer.id, replacement.id, 'APPROVED', '', {
+      ...storage, replacement: { expectedActiveSubmissionId: 'stale', preserveEffects: false },
+    }), /APPROVAL_WORK_CHANGED/)
+    await reviewFrameSubmission(reviewer.id, replacement.id, 'APPROVED', '', {
+      ...storage, replacement: { expectedActiveSubmissionId: pendingSubmission.id, preserveEffects: false },
+    })
     assert.equal(await db.frameSalaryEligibilityEvent.count({ where: { projectId: pending.id } }), 1)
     const getCount = async (start: Date, end: Date) => (await readFrameSalaryEligibleCounts(db, {
       weekStart: start, weekEnd: end, afterCreatorId: '', limit: 100,

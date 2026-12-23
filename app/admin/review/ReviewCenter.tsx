@@ -231,6 +231,9 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
   }
 
   async function decide(item: ReviewItem, decision: ReviewDecision, reason = '') {
+    const published = decision === 'APPROVE' ? item.frameReview?.published : null
+    if (published && !window.confirm('该项目已有公开作品「' + published.name + '」。确认这是同一件作品的新版本并替换？如果是另一件作品，请取消，并请作者用新建头像框重新投稿。替换默认不沿用旧特效。')) return
+    const replacement = published ? { expectedActiveSubmissionId: published.id, preserveEffects: window.confirm('是否明确沿用这件作品的旧特效？取消将只发布新稿，不沿用旧特效。') } : undefined
     setBusyId(`${item.sourceType}:${item.sourceId}`)
     setError('')
     setMessage('')
@@ -243,7 +246,7 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
         body: JSON.stringify({
           sourceType: item.sourceType,
           sourceId: item.sourceId,
-          ...(item.frameReview ? { frameReview: true } : {}),
+          ...(item.frameReview ? { frameReview: true, ...(replacement ? { replacement } : {}) } : {}),
           decision,
           rejectReason: reason,
           ...(boardChanged && selectedPostBoardId ? { boardId: selectedPostBoardId } : {}),

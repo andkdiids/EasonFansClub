@@ -29,13 +29,19 @@ export async function GET(request: Request, { params }: Context) {
   const conditions = parsed.success ? parsed.data.conditions : []
   const badgeIds = conditions.flatMap(rule => rule.kind === 'BADGE' ? [rule.id] : [])
   const activityIds = conditions.flatMap(rule => rule.kind === 'ACTIVITY' ? [rule.id] : [])
-  const [badges, activities, lastBatch, grantCount, lastGrant] = await Promise.all([
+  const annualIds = conditions.flatMap(rule => rule.kind === 'ANNUAL_MEMOIR_SHARE_APPROVED' ? [rule.id] : [])
+  const [badges, activities, annualActivities, lastBatch, grantCount, lastGrant] = await Promise.all([
     prisma.badge.findMany({ where: { OR: [{ id: { in: badgeIds } }, {
       isEnabled: true, isActive: true, ...(search ? { name: { contains: search } } : {}),
     }] }, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: 200 }),
     prisma.activity.findMany({ where: { status: 'PUBLISHED', ...(search ? { OR: [
       { id: { in: activityIds } }, { title: { contains: search } },
     ] } : {}) }, select: { id: true, title: true }, orderBy: [{ title: 'asc' }, { id: 'asc' }], take: 200 }),
+    prisma.activity.findMany({ where: { status: 'PUBLISHED', type: 'TOPIC_ACTIVITY',
+      annualMemoirConfig: { is: { enabled: true, publishedYear: { not: null } } },
+      ...(search ? { OR: [{ id: { in: annualIds } }, { title: { contains: search } }] } : {}),
+    }, select: { id: true, title: true, annualMemoirConfig: { select: { publishedYear: true, year: true } } },
+    orderBy: [{ title: 'asc' }, { id: 'asc' }], take: 200 }),
     parsed.success && parsed.data.mode === 'CONDITIONAL_AUTO'
       ? prisma.siteSetting.findUnique({ where: { key: officialFrameDiagnosticsKey(frameId) }, select: { value: true } }) : null,
     parsed.success && parsed.data.mode === 'CONDITIONAL_AUTO'
@@ -63,7 +69,8 @@ export async function GET(request: Request, { params }: Context) {
   return reply({ offer: frame.officialOffer,
     diagnostics: grantCount === null ? null : { totalAutomaticGrants: grantCount, lastGrantedAt: lastGrant?.grantedAt ?? null, recentScan },
     options: {
-    badges, activities: activities.map(({ id, title }) => ({ id, name: title })), games,
+    badges, activities: activities.map(({ id, title }) => ({ id, name: title })),
+    annualActivities: annualActivities.filter(({ annualMemoirConfig: config }) => config && config.publishedYear === config.year).map(({ id, title }) => ({ id, name: title })), games,
   } })
 }
 
@@ -79,6 +86,15 @@ export async function PATCH(request: Request, { params }: Context) {
   const parsed = input === null ? null : officialFrameOfferSchema.safeParse(input)
   if (parsed && !parsed.success) return reply({ code: 'INVALID_OFFER' }, 400)
   const data = parsed?.data ?? null
+  const shareIds = [...new Set(data?.conditions.flatMap(rule => rule.kind === 'ANNUAL_MEMOIR_SHARE_APPROVED' ? [rule.id] : []) ?? [])]
+  if (shareIds.length) {
+    const targets = await prisma.activity.findMany({
+      where: { id: { in: shareIds }, type: 'TOPIC_ACTIVITY', status: 'PUBLISHED', annualMemoirConfig: { is: { enabled: true, publishedYear: { not: null } } } },
+      select: { annualMemoirConfig: { select: { publishedYear: true, year: true } } },
+    })
+    if (targets.length !== shareIds.length || targets.some(({ annualMemoirConfig: config }) => !config || config.publishedYear !== config.year))
+      return reply({ code: 'INVALID_ANNUAL_SHARE_ACTIVITY' }, 400)
+  }
   // Official distribution must never be added to a creator marketplace product.
   const result = await prisma.avatarFrame.updateMany({
     where: { id: frameId, MarketProduct: null },

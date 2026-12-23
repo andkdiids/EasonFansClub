@@ -93,7 +93,7 @@ export function FrameEffectPngEditor({ layers, uploadEnabled, onChange, onUpload
   }
 
   return (
-    <section className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700" aria-label="独立特效 PNG">
+    <section className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700" aria-label="已保存的独立特效 PNG">
       {uploadEnabled && <label className="block">添加特效 PNG（保留原图比例）
         <input aria-label="添加特效 PNG" className="block w-full" type="file" accept=".png,image/png"
           disabled={busy || layers.length >= AVATAR_FRAME_EFFECT_PNG_MAX_LAYERS}

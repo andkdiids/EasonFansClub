@@ -39,7 +39,7 @@ function pngBlob(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('PNG 导出失败')), 'image/png'))
 }
 
-export function useAvatarFrameWorkspace({ viewerUid, projectId }: { viewerUid?: number; projectId?: string }) {
+export function useAvatarFrameWorkspace({ viewerUid, projectId, fresh }: { viewerUid?: number; projectId?: string; fresh?: string }) {
   const [doc, setDoc] = useState(emptyFrameDocument)
   const [sources, setSources] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState('')
@@ -62,7 +62,7 @@ export function useAvatarFrameWorkspace({ viewerUid, projectId }: { viewerUid?: 
   const latest = useRef(doc)
   const gesture = useRef<Gesture | null>(null)
   const pointers = useRef(new Map<number, FramePoint>())
-  const draft = useFrameCloudDraft({ viewerUid, projectId, doc, sources, sourceNames: labels, sourceKinds: kinds, setSourceNames: setLabels, setSourceKinds: setKinds, setDoc, setSources, setMessage })
+  const draft = useFrameCloudDraft({ viewerUid, projectId, fresh, doc, sources, sourceNames: labels, sourceKinds: kinds, setSourceNames: setLabels, setSourceKinds: setKinds, setDoc, setSources, setMessage })
   const active = doc.layers.find(layer => layer.id === selected)
   const size = active && assets.get(active.assetId) ? layerDisplaySize(active, assets.get(active.assetId)!, doc.mode) : undefined
   const editable = draft.ready && !draft.busy && !uploading && !exporting
