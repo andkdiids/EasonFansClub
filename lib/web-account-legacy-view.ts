@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import type { SessionUser } from './auth'
 
 export type LegacyAccountView=Readonly<{ownerId:string;sessionVersion:string}>
-export type LegacyAccountActor=Readonly<{view:LegacyAccountView;user:SessionUser}>
+// Server-only: distinguishes multiple signed JWTs sharing a rolling session view.
+export type LegacyAccountActor=Readonly<{view:LegacyAccountView;user:SessionUser;credentialDigest:string}>
+export const legacyCredentialDigest=(token:string)=>createHash('sha256').update('ecfc:legacy-credential:v1:').update(token).digest('hex')
 export function legacyAccountIssuedAt(user:SessionUser|null){
   const issued=user?.sessionIssuedAtMs??(typeof user?.iat==='number'?user.iat*1000:null)
   return typeof issued==='number'&&Number.isSafeInteger(issued)&&issued>0?new Date(issued):null

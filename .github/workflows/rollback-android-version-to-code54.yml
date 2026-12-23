@@ -52,18 +52,18 @@ jobs:
           set -euo pipefail
           [[ "${EXPECTED_PRODUCTION_SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo 'EXPECTED_PRODUCTION_SHA_INVALID'; exit 1; }
           [[ "${ENV_BACKUP_NAME}" =~ ^android-release-[A-Za-z0-9T.-]+-[0-9a-f-]{36}\.env$ ]] || { echo 'ENV_BACKUP_NAME_INVALID'; exit 1; }
-          beta43_commit="$(jq -er '.mobileCommit | select(test("^[0-9a-f]{40}$"))' scripts/android-internal-beta.json)"
+          beta43_commit="$(jq -er '.mobileCommit | select(test("^[0-9a-f]{40}$"))' scripts/android-beta43-release-pin.json)"
           [[ "${EXPECTED_BETA43_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.43-internal-code56-${beta43_commit}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]] || { echo 'BETA43_ROLLBACK_OBJECT_KEY_INVALID'; exit 1; }
           [[ "${CODE54_ROLLBACK_OBJECT_KEY}" == 'android/releases/ECFC-1.0.0-beta.41-internal-code54-4428e68a5a31343818de93cd8b6bf1858f80c4bb-run48485873042-attempt1.apk' ]] || { echo 'CODE54_ROLLBACK_SOURCE_INVALID'; exit 1; }
 
-          beta43_sha="$(jq -r '.sha256' scripts/android-internal-beta.json)"
-          beta43_size="$(jq -r '.size' scripts/android-internal-beta.json)"
+          beta43_sha="$(jq -r '.sha256' scripts/android-beta43-release-pin.json)"
+          beta43_size="$(jq -r '.size' scripts/android-beta43-release-pin.json)"
           code54_sha='FC8BDC88A94A05D19ADC1E485A3DA01E29268744A7BD24AF54C351E862DBF38B'
           code54_size='185604860'
           api_json="${RUNNER_TEMP}/android-version-api-before-rollback.json"
           curl --fail --silent --show-error --location --max-time 30 \
             'https://ecfc.fans/api/app/version?platform=android' --output "${api_json}"
-          jq -e --arg sha "${beta43_sha}" --argjson size "${beta43_size}" --slurpfile pin scripts/android-internal-beta.json '
+          jq -e --arg sha "${beta43_sha}" --argjson size "${beta43_size}" --slurpfile pin scripts/android-beta43-release-pin.json '
             .platform == "android" and .versionName == "1.0.0-beta.43" and .versionCode == 56
             and .minimumVersionCode == 19 and .forceUpdate == false
             and (.apkSha256 | ascii_upcase) == $sha and .size == $size
@@ -157,7 +157,7 @@ jobs:
             <(jq -S . "${current_file}") >/dev/null || { echo 'VERSION_API_CHANGED_BEFORE_ROLLBACK'; exit 1; }
           live_redirect="$(curl --fail --silent --show-error --max-time 30 --output /dev/null --write-out '%{redirect_url}' 'https://ecfc.fans/api/app/download/android')"
           [[ "${live_redirect}" == "https://media.ecfc.fans/media/${EXPECTED_BETA43_OBJECT_KEY}" ]] || { echo 'BETA43_LIVE_OBJECT_MISMATCH'; exit 1; }
-          rollback_json="$(jq -cn --arg backup "${ENV_BACKUP_NAME}" --arg objectKey "${EXPECTED_BETA43_OBJECT_KEY}" --slurpfile api "${current_file}" --slurpfile pin scripts/android-internal-beta.json --slurpfile previous scripts/android-beta41-release-pin.json '{backupName:$backup,expectedCurrentObjectKey:$objectKey,beta43Pin:$pin[0],beta41Pin:$previous[0],expectedCurrentMetadata:($api[0]|{ANDROID_VERSION_NAME:.versionName,ANDROID_VERSION_CODE:.versionCode,ANDROID_MINIMUM_VERSION_CODE:.minimumVersionCode,ANDROID_FORCE_UPDATE:.forceUpdate,ANDROID_APK_SHA256:(.apkSha256|ascii_upcase),ANDROID_APK_SIZE:.size,ANDROID_RELEASE_NOTES:.releaseNotes,ANDROID_PUBLISHED_AT:.publishedAt})}')"
+          rollback_json="$(jq -cn --arg backup "${ENV_BACKUP_NAME}" --arg objectKey "${EXPECTED_BETA43_OBJECT_KEY}" --slurpfile api "${current_file}" --slurpfile pin scripts/android-beta43-release-pin.json --slurpfile previous scripts/android-beta41-release-pin.json '{backupName:$backup,expectedCurrentObjectKey:$objectKey,beta43Pin:$pin[0],beta41Pin:$previous[0],expectedCurrentMetadata:($api[0]|{ANDROID_VERSION_NAME:.versionName,ANDROID_VERSION_CODE:.versionCode,ANDROID_MINIMUM_VERSION_CODE:.minimumVersionCode,ANDROID_FORCE_UPDATE:.forceUpdate,ANDROID_APK_SHA256:(.apkSha256|ascii_upcase),ANDROID_APK_SIZE:.size,ANDROID_RELEASE_NOTES:.releaseNotes,ANDROID_PUBLISHED_AT:.publishedAt})}')"
           rollback_b64="$(printf '%s' "${rollback_json}" | base64 -w0)"
           [[ "${rollback_b64}" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo 'ROLLBACK_METADATA_ENCODING_INVALID'; exit 1; }
           remote_host="${SERVER_USER}@${SERVER_HOST}"
@@ -235,7 +235,7 @@ jobs:
           download_url="$(jq -r '.downloadUrl' "${api_json}")"
           apk="${RUNNER_TEMP}/ecfc-beta43-code54-after-rollback.apk"
           actual_url="$(curl --fail --silent --show-error --location --max-time 2400 --output "${apk}" --write-out '%{url_effective}' "${download_url}")"
-          [[ "${actual_url}" == "https://media.ecfc.fans/media/$(jq -r '.rollback.objectKey' scripts/android-internal-beta.json)" ]] || { echo 'PUBLIC_CODE54_OBJECT_MISMATCH'; exit 1; }
+          [[ "${actual_url}" == "https://media.ecfc.fans/media/$(jq -r '.rollback.objectKey' scripts/android-beta43-release-pin.json)" ]] || { echo 'PUBLIC_CODE54_OBJECT_MISMATCH'; exit 1; }
           [[ "$(stat -c '%s' "${apk}")" == '185604860' ]] || { echo 'PUBLIC_CODE54_APK_SIZE_MISMATCH'; exit 1; }
           [[ "$(sha256sum "${apk}" | awk '{print toupper($1)}')" == 'FC8BDC88A94A05D19ADC1E485A3DA01E29268744A7BD24AF54C351E862DBF38B' ]] || { echo 'PUBLIC_CODE54_APK_SHA256_MISMATCH'; exit 1; }
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"

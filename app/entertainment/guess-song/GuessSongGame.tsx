@@ -11,6 +11,7 @@ import { GuessAnswerInput, type GuessAnswerSubmission, type GuessSongCandidate }
 import { GuessFooter } from '@/components/games/GuessFooter'
 import { GuessHeader } from '@/components/games/GuessHeader'
 import { GuessResultOverlay } from '@/components/games/GuessResultOverlay'
+import { GUESS_SONG_ANSWER_SECONDS } from '@/lib/guess-song-config'
 import { createUUID } from '@/lib/utils/uuid'
 
 type Mode = 'EASY' | 'ADVANCED' | 'HARD' | 'EXPERT'
@@ -68,6 +69,9 @@ type AnswerResult = {
   exitAfterSeconds?: number
 }
 
+type PreparedPlayback = { requestKey: string; audioUrl: string; expiresAt: string; bufferRecovery?: boolean }
+type PreparedAttempt = { identity: string; promise: Promise<PreparedPlayback>; ready?: PreparedPlayback }
+
 type PendingPlayRequest = {
   publicId: string
   promise: Promise<boolean>
@@ -82,10 +86,11 @@ async function api<T>(url: string, init?: RequestInit) {
   return payload.data
 }
 
-export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-song', hasKnownOrigin = false }: Readonly<{
+export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-song', hasKnownOrigin = false, preparedPlayback = false }: Readonly<{
   initialSessionId: string
   exitTarget?: string
   hasKnownOrigin?: boolean
+  preparedPlayback?: boolean
 }>) {
   const router = useRouter()
   const [session, setSession] = useState<SessionState | null>(null)
@@ -95,6 +100,8 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
   const [loading, setLoading] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [audioLoading, setAudioLoading] = useState(false)
+  const [audioBuffering, setAudioBuffering] = useState(false)
+  const [bufferHold, setBufferHold] = useState<{ publicId: string; since: number } | null>(null)
   const [audioError, setAudioError] = useState('')
   const [answering, setAnswering] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
@@ -119,6 +126,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
   const startedAtRef = useRef(Date.now())
   const finalRanksRef = useRef<AnswerResult['ranks']>(null)
   const allowNavigationRef = useRef(false)
+  const preparedAttemptRef = useRef<PreparedAttempt | null>(null)
 
   const stopAudio = useCallback(() => {
     audioGenerationRef.current += 1
@@ -131,8 +139,10 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
     }
     setPlaying(false)
     setAudioLoading(false)
+    setAudioBuffering(false)
     setElapsedSeconds(0)
     setDurationSeconds(0)
+    setBufferHold(null)
   }, [])
 
   useEffect(() => {
@@ -140,6 +150,12 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
     window.addEventListener('ecfc:account-view-invalidated',stopAudio)
     return () => {window.removeEventListener('ecfc:account-view-invalidated',stopAudio);stopAudio()}
   }, [stopAudio])
+
+  useEffect(() => {
+    const hide = () => { if (document.hidden) setBufferHold(null) }
+    document.addEventListener('visibilitychange', hide)
+    return () => document.removeEventListener('visibilitychange', hide)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -234,6 +250,40 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
     }
   }, [session?.id, session?.status])
 
+  const warmSessionId = preparedPlayback && session?.status === 'IN_PROGRESS' ? session.id : null
+  const warmQuestionId = session?.question?.publicId
+  const warmPlayCount = session?.question?.playCount
+  const warmRemaining = session?.question?.remainingPlayCount
+  const warmToken = session?.clientSessionToken
+
+  useEffect(() => {
+    // Reserve only the currently visible question. Do not fetch or play its audio here.
+    if (!warmSessionId || !warmQuestionId || warmPlayCount === undefined || warmRemaining === undefined ||
+      warmPlayCount !== 0 || warmRemaining <= 0 || !warmToken) return
+    const controller = new AbortController()
+    const identity = [warmSessionId, warmQuestionId, warmPlayCount].join(':')
+    const promise = api<PreparedPlayback>(
+      '/api/entertainment/guess-song/sessions/' + encodeURIComponent(warmSessionId) + '/play',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+        body: JSON.stringify({
+          phase: 'prepare', questionId: warmQuestionId, requestKey: createUUID(), clientSessionToken: warmToken,
+        }),
+      },
+    )
+    const attempt: PreparedAttempt = { identity, promise }
+    preparedAttemptRef.current = attempt
+    void promise.then((ready) => { attempt.ready = ready }).catch(() => {
+      if (preparedAttemptRef.current === attempt) preparedAttemptRef.current = null
+    })
+    return () => {
+      controller.abort()
+      if (preparedAttemptRef.current === attempt) preparedAttemptRef.current = null
+    }
+  }, [warmSessionId, warmQuestionId, warmPlayCount, warmRemaining, warmToken])
+
   async function requestFreshAudio() {
     const question = session?.question
     if (!session || !question || audioLoading || question.remainingPlayCount <= 0) return
@@ -251,85 +301,196 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
     const pendingPlay: PendingPlayRequest = { publicId: question.publicId, promise: playReady }
     playRequestRef.current = pendingPlay
     let playRegistered = false
-    try {
-      const data = await api<{
-        audioUrl: string
-        durationSeconds: number
-        playCount: number
-        remainingPlayCount: number
-        answerDeadlineAt: string | null
-        answerAvailableAt: string | null
-        expiresAt: string
-        cheatDetected?: boolean
-        exitAfterSeconds?: number
-      }>(`/api/entertainment/guess-song/sessions/${session.id}/play`, {
+    let confirmStarted = false
+    let timeout: number | undefined
+    type RegisteredPlayback = {
+      audioUrl: string
+      durationSeconds: number
+      playCount: number
+      remainingPlayCount: number
+      answerDeadlineAt: string | null
+      answerAvailableAt: string | null
+      expiresAt: string
+      cheatDetected?: boolean
+    }
+    const requestPlayback = <T,>(key: string, phase?: 'prepare' | 'confirm' | 'buffer-wait' | 'buffer-sync') => api<T>(
+      '/api/entertainment/guess-song/sessions/' + encodeURIComponent(session.id) + '/play',
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        ...(phase ? { signal: AbortSignal.timeout((phase === 'buffer-wait' || phase === 'buffer-sync') ? 1_500 : 12_000) } : {}),
         body: JSON.stringify({
           questionId: question.publicId,
-          requestKey: createUUID(),
+          requestKey: key,
           clientSessionToken: session.clientSessionToken,
+          ...(phase ? { phase } : {}),
         }),
-      })
+      },
+    )
+    const registerPlay = (registered: RegisteredPlayback) => {
       if (generation !== audioGenerationRef.current) {
         resolvePlayReady(false)
-        return
+        return false
       }
-      if (data.cheatDetected) {
+      if (registered.cheatDetected) {
         resolvePlayReady(false)
         stopAudio()
         setCheatDetected(true)
         setSession((current) => current ? { ...current, status: 'CHEAT_DETECTED', score: 0, isValid: false } : current)
-        return
+        return false
       }
       playRegistered = true
       resolvePlayReady(true)
-      setSession((current) => current?.question ? {
+      setSession((current) => current?.question?.publicId === question.publicId ? {
         ...current,
-        totalPlayCount: current.totalPlayCount + 1,
-        expiresAt: data.expiresAt,
+        totalPlayCount: current.totalPlayCount + Math.max(0, registered.playCount - current.question.playCount),
+        expiresAt: registered.expiresAt,
         question: {
           ...current.question,
-          playCount: data.playCount,
-          remainingPlayCount: data.remainingPlayCount,
-           answerDeadlineAt: data.answerDeadlineAt,
-           answerAvailableAt: data.answerAvailableAt,
+          playCount: registered.playCount,
+          remainingPlayCount: registered.remainingPlayCount,
+          answerDeadlineAt: registered.answerDeadlineAt,
+          answerAvailableAt: registered.answerAvailableAt,
         },
       } : current)
+      return true
+    }
+    try {
+      const key = createUUID()
+      const warmed = preparedAttemptRef.current
+      const identity = [session.id, question.publicId, question.playCount].join(':')
+      const warmMatch = warmed?.identity === identity ? warmed : null
+      const usable = warmMatch?.ready && Date.parse(warmMatch.ready.expiresAt) > Date.now()
+      const preparation = preparedPlayback
+        ? (usable ? warmMatch.ready! : warmMatch && !warmMatch.ready
+          ? await warmMatch.promise.catch(() => requestPlayback<PreparedPlayback>(key, 'prepare'))
+          : await requestPlayback<PreparedPlayback>(key, 'prepare'))
+        : null
+      const data = preparation
+        ? { audioUrl: preparation.audioUrl, durationSeconds: question.playbackDurationSeconds }
+        : await requestPlayback<RegisteredPlayback>(key)
+      if (generation !== audioGenerationRef.current) {
+        resolvePlayReady(false)
+        return
+      }
+      if (!preparation && 'playCount' in data && !registerPlay(data)) return
+      if (preparedPlayback) {
+        timeout = window.setTimeout(() => {
+          // This is a media-start deadline, not an acknowledgment deadline.
+          // A progressing clip already has its own bounded, idempotent confirmation.
+          if (generation !== audioGenerationRef.current || playRegistered || confirmStarted) return
+          resolvePlayReady(false)
+          stopAudio()
+          setAudioError('音频加载超时，请重试')
+        }, 40_000)
+      }
       setForceEnded(false)
       const audio = new Audio()
       audio.preload = 'auto'
       audio.playbackRate = 1
       audioRef.current = audio
       setDurationSeconds(data.durationSeconds)
+      let lastMediaTime = 0
+      let mediaAdvanced = false
+      let waitingForMedia = true
+      let bufferReported = false
+      let bufferWaitReceipt: Promise<boolean> | null = null
+      const isCurrentAudio = () => audioRef.current === audio && generation === audioGenerationRef.current
+      function syncBufferedDeadline() {
+        const receipt = bufferWaitReceipt
+        bufferWaitReceipt = null
+        if (!receipt || !preparation) return
+        void receipt.then(accepted => accepted && generation === audioGenerationRef.current
+          ? requestPlayback<{ answerDeadlineAt: string | null; answerAvailableAt: string | null }>(preparation.requestKey, 'buffer-sync')
+          : null).then(updated => {
+          if (generation !== audioGenerationRef.current || !updated?.answerDeadlineAt) return
+          setSession(existing => existing?.question?.publicId === question!.publicId && existing.status === 'IN_PROGRESS' && existing.question.playCount === 1
+            ? { ...existing, question: { ...existing.question, answerDeadlineAt: updated.answerDeadlineAt, answerAvailableAt: updated.answerAvailableAt } } : existing)
+        }).catch(() => undefined).finally(() => { if (generation === audioGenerationRef.current) setBufferHold(null) })
+      }
       audio.addEventListener('timeupdate', () => {
-        if (audioRef.current === audio) setElapsedSeconds(Math.min(data.durationSeconds, audio.currentTime))
+        if (!isCurrentAudio()) return
+        const currentTime = audio.currentTime
+        setElapsedSeconds(Math.min(data.durationSeconds, currentTime))
+        const advanced = currentTime > lastMediaTime
+        lastMediaTime = currentTime
+        if (!advanced || !waitingForMedia || audio.paused || audio.seeking || audio.ended || audio.readyState < 2) return
+        mediaAdvanced = true
+        waitingForMedia = false
+        syncBufferedDeadline()
+        setAudioLoading(false)
+        setAudioBuffering(false)
+        setPlaying(true)
       })
-      audio.addEventListener('playing', () => {
-        if (audioRef.current === audio) {
-          setPlaying(true)
-          setAudioLoading(false)
+      audio.addEventListener('waiting', () => {
+        if (!isCurrentAudio() || audio.paused || audio.ended) return
+        lastMediaTime = audio.currentTime
+        waitingForMedia = true
+        setPlaying(false)
+        if (mediaAdvanced) setAudioBuffering(true)
+        if (mediaAdvanced && playRegistered && preparation?.bufferRecovery && question.playCount === 0 && !document.hidden && !audio.seeking && !bufferReported) {
+          bufferReported = true
+          setBufferHold({ publicId: question.publicId, since: Date.now() })
+          bufferWaitReceipt = requestPlayback<{ waiting: boolean }>(preparation.requestKey, 'buffer-wait').then(result => {
+            if (!result.waiting && isCurrentAudio()) setBufferHold(null)
+            return result.waiting
+          }).catch((reason: unknown) => {
+            if (isCurrentAudio()) setBufferHold(null)
+            // A lost transport acknowledgement may follow a committed wait. After
+            // native media advances, one authorized read-only sync can recover its
+            // clock; explicit API rejection must still fail closed.
+            return reason instanceof TypeError || (reason instanceof DOMException &&
+              (reason.name === 'TimeoutError' || reason.name === 'AbortError'))
+          })
         }
       })
       audio.addEventListener('pause', () => {
-        if (audioRef.current === audio) setPlaying(false)
+        if (!isCurrentAudio()) return
+        lastMediaTime = audio.currentTime
+        waitingForMedia = true
+        setPlaying(false)
+        setAudioBuffering(false)
+        setBufferHold(null)
       })
       audio.addEventListener('ended', () => {
         if (audioRef.current !== audio || generation !== audioGenerationRef.current) return
         setPlaying(false)
         setAudioLoading(false)
+        setAudioBuffering(false)
         setElapsedSeconds(data.durationSeconds)
+        syncBufferedDeadline()
+        if (!confirmStarted) resolvePlayReady(playRegistered)
         audioRef.current = null
       }, { once: true })
       audio.addEventListener('error', () => {
         if (audioRef.current !== audio || generation !== audioGenerationRef.current) return
+        resolvePlayReady(false)
         setPlaying(false)
         setAudioLoading(false)
+        setAudioBuffering(false)
+        setBufferHold(null)
         setAudioError('音频加载失败，请检查网络后重试')
       }, { once: true })
+      if (preparedPlayback && preparation) {
+        const reservedKey = preparation.requestKey
+        audio.addEventListener('timeupdate', () => {
+          if (!isCurrentAudio() || !mediaAdvanced || confirmStarted) return
+          confirmStarted = true
+          void requestPlayback<RegisteredPlayback>(reservedKey, 'confirm').catch(() => {
+            if (generation !== audioGenerationRef.current) throw new Error('播放已取消')
+            return requestPlayback<RegisteredPlayback>(reservedKey, 'confirm')
+          }).then(registerPlay).catch((reason: unknown) => {
+            resolvePlayReady(false)
+            if (generation !== audioGenerationRef.current) return
+            stopAudio()
+            setAudioError(reason instanceof Error ? reason.message : '播放确认失败，请重试')
+          })
+        })
+      }
       audio.src = pinCurrentDocumentAudioURL(data.audioUrl)
       audio.load()
       await audio.play()
+      if (preparedPlayback) await playReady
     } catch (reason) {
       resolvePlayReady(false)
       if (generation !== audioGenerationRef.current) return
@@ -340,6 +501,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
       setAudioLoading(false)
       setAudioError(reason instanceof Error ? reason.message : '音频播放失败')
     } finally {
+      if (timeout !== undefined) window.clearTimeout(timeout)
       if (playRequestRef.current === pendingPlay) playRequestRef.current = null
     }
   }
@@ -432,9 +594,9 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
       if (timeoutSubmittedRef.current === publicId) return
       timeoutSubmittedRef.current = publicId
       submitAnswerRef.current({ optionKey: null, answerText: null })
-    }, Math.max(0, remaining + 100))
+    }, Math.max(0, remaining + 100 + (bufferHold?.publicId === publicId ? 3_000 : 0)))
     return () => window.clearTimeout(timer)
-  }, [answerResult, session?.question?.answerDeadlineAt, session?.question?.publicId])
+  }, [answerResult, bufferHold, session?.question?.answerDeadlineAt, session?.question?.publicId])
 
   useEffect(() => {
     const deadline = session?.question?.answerDeadlineAt
@@ -448,12 +610,15 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
         setDeadlineSeconds(null)
         return
       }
-      setDeadlineSeconds(Math.max(0, Math.ceil((new Date(deadline).getTime() - Date.now()) / 1000)))
+      const now = Date.now()
+      const displayTime = bufferHold?.publicId === session?.question?.publicId && bufferHold
+        ? Math.max(bufferHold.since, now - 3_000) : now
+      setDeadlineSeconds(Math.max(0, Math.ceil((new Date(deadline).getTime() - displayTime) / 1000)))
     }
     update()
     const timer = window.setInterval(update, 1000)
     return () => window.clearInterval(timer)
-  }, [answerResult, session?.question?.answerAvailableAt, session?.question?.answerDeadlineAt])
+  }, [answerResult, bufferHold, session?.question?.answerAvailableAt, session?.question?.answerDeadlineAt, session?.question?.publicId])
 
   const continueGame = useCallback(() => {
     if (!nextSession) return
@@ -665,6 +830,9 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
       </main>
     )
   }
+  const displayedCountdown = preparedPlayback && !answerResult && !question.answerDeadlineAt
+    ? GUESS_SONG_ANSWER_SECONDS
+    : deadlineSeconds
   const progress = durationSeconds ? elapsedSeconds / durationSeconds * 100 : 0
   const inputEnabled = question.answerMode === 'INPUT'
     && (question.playCount > 0 || startedQuestionId === question.publicId)
@@ -685,13 +853,15 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
            wrongCount={session.wrongCount}
            maxWrongCount={session.maxWrongCount ?? undefined}
            showLives={question.answerMode === 'INPUT'}
-          countdown={deadlineSeconds}
+          countdown={displayedCountdown}
         />
         {error ? <p className="guess-play-message is-error" role="alert">{error}</p> : null}
         {audioError ? <p className="guess-play-message is-error" role="alert">{audioError}</p> : null}
         <CassettePlayer
+          key={question.publicId}
           playing={playing}
           loading={audioLoading}
+          buffering={audioBuffering}
           progress={progress}
           elapsedSeconds={elapsedSeconds}
           durationSeconds={durationSeconds || question.playbackDurationSeconds}
