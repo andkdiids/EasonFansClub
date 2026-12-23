@@ -9,6 +9,7 @@ import { createBadgeGifSourceDisk } from '@/lib/badge-gif-source-disk'
 import { BadgeGifUploadError, spoolBadgeGifSource } from '@/lib/badge-gif-source-upload'
 import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
+import { authorizeDynamicImageUpload, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -27,6 +28,10 @@ export async function POST(request: Request) {
   if (invalid) return invalid
   const guard = await requireAdmin('achievement_manage', request)
   if (!guard.user) return guard.response
+  try{
+    const auth=await authorizeDynamicImageUpload(guard.user,'badge',{format:'gif',animated:true})
+    if(auth.decision.action==='deny')return response(auth.decision.code,403)
+  }catch(error){if(error instanceof DynamicUploadBoundaryError)return response(error.code,error.status);return response('DYNAMIC_CONFIG_UNAVAILABLE',503)}
   const search = new URL(request.url).searchParams
   const badgeId = search.get('badgeId')
   if (!badgeId || !badgeIdPattern.test(badgeId) || [...search].length !== 1) return response('BADGE_GIF_ACTION_INVALID', 400)

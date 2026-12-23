@@ -43,6 +43,7 @@ before(async () => {
   console.error = (...args: unknown[]) => logs.push(args)
   ;(Module as unknown as { _load: typeof originalLoad })._load = function (request, parent, isMain) {
     if (request === '@/lib/security') return securityStub
+    if (request === '@/lib/prisma') return { prisma:{siteSetting:{findUnique:async()=>null}} }
     if (request === '@/lib/images') return { publicImageUrl: (value: string) => value }
     if (request === '@/lib/tencent-cos') return { deleteFromCos: async () => undefined }
     if (request === '@/lib/site-media-storage') {

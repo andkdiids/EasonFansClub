@@ -6,8 +6,8 @@ import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { uploadSiteImage } from '@/lib/site-media-storage'
 import { createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
-import { decideDynamicUpload, originalDynamicImageObject } from '@/lib/dynamic-image-upload-policy'
-import { validateBoundedDynamicGif, dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 import { deleteFromCos } from '@/lib/tencent-cos'
 import {
   CONTENT_IMAGE_ERROR_MESSAGES,
@@ -186,23 +186,28 @@ export async function POST(request: Request) {
     }
 
     try {
-      const decision = decideDynamicUpload(guard.user, 'content-image', { format, animated: isAnimatedImageInput(buffer, metadata) })
+      const auth = await authorizeDynamicImageUpload(guard.user, 'content-image', { format, animated: isAnimatedImageInput(buffer, metadata) })
+      const decision = auth.decision
       if (decision.action === 'deny') return failureResponse(traceId, 'dynamic.policy', decision.code, dynamicUploadMessage(decision.code), 403, { ...fileDetails, format })
       if (decision.action === 'preserve-original') {
-        await validateBoundedDynamicGif(buffer)
-        const original = originalDynamicImageObject('content/' + guard.user.id + '/' + randomUUID(), buffer, decision)
         try {
-          const url = publicImageUrl(await uploadSiteImage(original))
+          const url = publicImageUrl(await withOriginalDynamicGif(guard.user,'content-image','content/' + guard.user.id + '/' + randomUUID(),buffer,auth,async original=>{
+            try{return await uploadSiteImage(original)}catch{throw new DynamicUploadBoundaryError('UPLOAD_FAILED',502,'图片上传失败，请稍后重试')}
+          }))
           if (!url) return failureResponse(traceId, 'cos.upload', 'UPLOAD_FAILED', '图片上传失败，请稍后重试', 502, { ...fileDetails, format })
           return NextResponse.json({ url, mimeType: 'image/gif' }, { headers: { [CONTENT_IMAGE_TRACE_HEADER]: traceId } })
-        } catch { return failureResponse(traceId, 'cos.upload', 'UPLOAD_FAILED', '图片上传失败，请稍后重试', 502, { ...fileDetails, format }) }
+        } catch(error) {
+          if(error instanceof DynamicUploadBoundaryError)return failureResponse(traceId,error.status===502?'cos.upload':'dynamic.policy',error.code,error.message,error.status,{...fileDetails,format})
+          throw error
+        }
       }
       generated = await createImageVariants(buffer, {
           sourceMaxWidth: CONTENT_IMAGE_MAX_WIDTH,
           sourceQuality: CONTENT_IMAGE_QUALITY,
           variants: ['thumb-md', 'card', 'large'],
         })
-    } catch {
+    } catch (error) {
+      if(error instanceof DynamicUploadBoundaryError)return failureResponse(traceId,'dynamic.policy',error.code,error.message,error.status,{...fileDetails,format})
       const code = fileDetails.heic ? 'HEIC_CONVERSION_FAILED' : 'IMAGE_PROCESSING_FAILED'
       return failureResponse(traceId, 'sharp.transform', code, CONTENT_IMAGE_ERROR_MESSAGES[code], 400, { ...fileDetails, format })
     }

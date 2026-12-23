@@ -1,0 +1,63 @@
+name: Dynamic image policy and quota
+on:
+  pull_request:
+    paths:
+      - 'app/api/uploads/**'
+      - 'app/api/admin/dynamic-image-settings/**'
+      - 'app/api/admin/angel-gift/visual-image/**'
+      - 'app/api/admin/avatar-frames/**'
+      - 'app/api/admin/badges/motion/**'
+      - 'app/admin/appearance/**'
+      - 'app/admin/avatar-frames/**'
+      - 'components/activities/ActivityImageUploader.tsx'
+      - 'lib/dynamic-*.ts'
+      - 'lib/avatar-frame-gif-receipt.ts'
+      - 'tests/dynamic-*.test.ts'
+      - 'tests/dynamic-image-usage.mysql.integration.ts'
+      - '.github/workflows/dynamic-image-policy-quota.yml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: ecfc-dynamic-test-only
+          MYSQL_DATABASE: ecfc_dynamic_image_test
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pecfc-dynamic-test-only"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:ecfc-dynamic-test-only@127.0.0.1:3306/ecfc_dynamic_image_test
+      ECFC_DYNAMIC_IMAGE_MYSQL_TEST_URL: mysql://root:ecfc-dynamic-test-only@127.0.0.1:3306/ecfc_dynamic_image_test
+      ECFC_DYNAMIC_IMAGE_MYSQL_QA: '1'
+      DYNAMIC_AVATAR_BROWSER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Actual MySQL config CAS and multi-request quota
+        run: pnpm exec tsx --test tests/dynamic-image-usage.mysql.integration.ts
+      - name: Routes, permissions, actual browser controls, and original GIF
+        run: pnpm exec tsx --test tests/dynamic-image-config-admin.test.ts tests/dynamic-image-upload-routes.test.ts tests/dynamic-image-upload-policy.test.ts tests/dynamic-image-upload-decoder.test.ts tests/dynamic-avatar-browser.test.ts tests/dynamic-image-admin-browser.test.ts tests/content-image-route-v612.test.ts tests/production-media-message-profile-fixes.test.ts
