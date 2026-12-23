@@ -288,7 +288,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [defenseLetterId, setDefenseLetterId] = useState(initialDefenseLetterId)
   useEffect(() => { if (!initialGuest) { void loadStatus(); void loadItems() } }, [initialGuest, loadStatus, loadItems])
   const signedIn = !!status
-  useEffect(() => { if (signedIn) void loadRecords(false) }, [signedIn, loadRecords, recordKey, recordFocus, side])
+  useEffect(() => { if (signedIn) void loadRecords(side === 'in') }, [signedIn, loadRecords, recordKey, recordFocus, side])
   // 「前往调查」从通知里带着 roundId 进来：记录加载完成后滚到对应那条，
   // 让点击一定落在看得见、可操作的目标上（未抓捕时同一行就有「抓捕追回」）。
   useEffect(() => {

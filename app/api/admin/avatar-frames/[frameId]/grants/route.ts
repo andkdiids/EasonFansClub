@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
 import { grantAvatarFrameWithDb, notifyAvatarFrameGranted } from '@/lib/avatar-frame-service'
 import { isAvatarFrameValidityType } from '@/lib/avatar-frame'
+import { readAvatarFrameGrantHistory } from '@/lib/avatar-frame-grant-history'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,48 +14,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ fram
   if (!guard.user) return guard.response
   const { frameId } = await params
   if (!idPattern.test(frameId)) return NextResponse.json({ message: '头像框不存在' }, { status: 404 })
-  const url = new URL(request.url)
-  const page = Math.max(1, Number.parseInt(url.searchParams.get('page') || '1', 10) || 1)
-  const pageSize = Math.min(50, Math.max(5, Number.parseInt(url.searchParams.get('pageSize') || '20', 10) || 20))
-
-  const [total, rows] = await prisma.$transaction([
-    prisma.userAvatarFrame.count({ where: { avatarFrameId: frameId } }),
-    prisma.userAvatarFrame.findMany({
-      where: { avatarFrameId: frameId },
-      orderBy: { grantedAt: 'desc' },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-      select: {
-        id: true,
-        sourceType: true,
-        sourceId: true,
-        sourceLabel: true,
-        grantedAt: true,
-        expiresAt: true,
-        status: true,
-        grantReason: true,
-        User: { select: { uid: true, nickname: true } },
-        GrantedBy: { select: { uid: true, nickname: true } },
-      },
-    }),
-  ])
-
-  return NextResponse.json({
-    grants: rows.map((row) => ({
-      id: row.id,
-      uid: row.User.uid,
-      nickname: row.User.nickname,
-      sourceType: row.sourceType,
-      sourceId: row.sourceId,
-      sourceLabel: row.sourceLabel,
-      grantedAt: row.grantedAt.toISOString(),
-      expiresAt: row.expiresAt?.toISOString() ?? null,
-      status: row.status,
-      grantReason: row.grantReason,
-      grantedBy: row.GrantedBy ? { uid: row.GrantedBy.uid, nickname: row.GrantedBy.nickname } : null,
-    })),
-    pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
-  }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  const history = await readAvatarFrameGrantHistory(prisma, frameId, new URL(request.url).searchParams)
+  return NextResponse.json(history, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }
 
 /** 后台指定用户发放：唯一写入口，记录操作人与来源，天然幂等。 */

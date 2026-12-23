@@ -14,6 +14,7 @@ import * as receipt from '../lib/avatar-frame-effect-png-receipt'
 import * as config from '../lib/avatar-frame-effects'
 import * as frame from '../lib/avatar-frame'
 import * as admin from '../lib/avatar-frame-admin'
+import * as validation from '../lib/avatar-frame-image-validation'
 
 type Handler = (request: Request, context: { params: Promise<{ frameId: string }> }) => Promise<Response>
 type Handlers = Record<string, Handler>
@@ -44,6 +45,8 @@ test('isolated HTTP invokes actual upload, admin create and patch handlers with 
   const getCosUrl = (key: string) => 'https://qa-overlay-123.cos.ap-guangzhou.myqcloud.com/' + key
   const storage = {
     getCosUrl, missingCosConfig: () => [] as string[],
+    uploadToCos: async ({key,body}: {key:string;body:Buffer}) => { images.set(key,body); return getCosUrl(key) },
+    describeCosError: (error:unknown) => String(error),
     uploadFrameEffectPngFileToCos: async (key: string, path: string, bytes: number) => {
       const data = await readFile(path)
       assert.equal(data.length, bytes)
@@ -83,10 +86,11 @@ test('isolated HTTP invokes actual upload, admin create and patch handlers with 
     'next/server': { NextResponse }, '@/lib/security': security, '@/lib/tencent-cos': storage,
     '@/lib/avatar-frame-effect-png-upload': pngUpload, '@/lib/avatar-frame-effect-png-receipt': receipt,
     '@/lib/avatar-frame-effects-server': parser, '@/lib/prisma': { prisma: db }, '@/lib/avatar-frame': frame,
-    '@/lib/avatar-frame-admin': admin, '@/lib/avatar-frame-service': {},
+    '@/lib/avatar-frame-image-validation': validation, '@/lib/avatar-frame-admin': admin, '@/lib/avatar-frame-service': {},
     '@/lib/avatar-frame-market': {},
   }
   const upload = load('app/api/admin/avatar-frames/effect-png/route.ts', dependencies)
+  const particleUpload = load('app/api/admin/avatar-frames/upload/route.ts', dependencies)
   const create = load('app/api/admin/avatar-frames/route.ts', dependencies)
   const patch = load('app/api/admin/avatar-frames/[frameId]/route.ts', dependencies)
   const server = createServer(async (req, res) => {
@@ -96,7 +100,7 @@ test('isolated HTTP invokes actual upload, admin create and patch handlers with 
       const request = new Request('http://' + req.headers.host + req.url, {
         method: req.method, headers: req.headers as HeadersInit, body: Buffer.concat(chunks),
       })
-      const handler = req.url?.endsWith('/effect-png') ? upload.POST : req.method === 'PATCH' ? patch.PATCH : create.POST
+      const handler = req.url?.endsWith('/effect-png') ? upload.POST : req.url?.endsWith('/upload') ? particleUpload.POST : req.method === 'PATCH' ? patch.PATCH : create.POST
       const response = await requests.run(request, () => handler(request, { params: Promise.resolve({ frameId: 'fixture-frame' }) }))
       res.writeHead(response.status, Object.fromEntries(response.headers))
       res.end(Buffer.from(await response.arrayBuffer()))
@@ -152,4 +156,33 @@ test('isolated HTTP invokes actual upload, admin create and patch handlers with 
   assert.equal(changed.status, 200, await changed.clone().text())
   assert.equal((await changed.json()).frame.effects.pngOverlays[0].offsetX, 12)
   assert.equal(images.size, 1)
+  const particle = async (file:Buffer, purpose='particle', h:Record<string,string>=headers) => {
+    const data=new FormData(); data.set('file',new Blob([new Uint8Array(file)],{type:'image/png'}),'fixture.png'); data.set('purpose',purpose)
+    return fetch(base+'/upload',{method:'POST',headers:h,body:data})
+  }
+  const make = (width:number,height:number,alpha:number) => sharp({create:{width,height,channels:4,background:{r:255,g:40,b:80,alpha}}}).png().toBuffer()
+  const tall=await make(665,806,.5), taller=await make(832,1009,.5), square=await make(256,256,.5)
+  assert.equal((await particle(tall,'frame')).status,422)
+  assert.equal((await particle(tall,'particle',{origin})).status,401)
+  assert.equal((await particle(tall,'particle',{...headers,'x-fixture-user':'member'})).status,403)
+  assert.equal((await particle(tall,'particle',{...headers,origin:'https://outside.invalid'})).status,403)
+  assert.equal((await particle(await make(665,806,1))).status,422)
+  assert.equal((await particle(await make(2049,128,.5))).status,422)
+  assert.equal((await particle(await make(128,2049,.5))).status,422)
+  assert.equal((await particle(Buffer.alloc(524289))).status,413)
+  assert.equal((await particle(Buffer.from('invalid PNG'))).status,415)
+  assert.equal(images.size,1)
+  const old=await particle(square); assert.equal(old.status,200); const oldAsset=await old.json()
+  const configured={type:'COIN_RISE',count:4,speed:2,offsetX:13,offsetY:-5,assetUrl:oldAsset.imageUrl}
+  const oldSave=await save('PATCH',{effects:{enabled:true,effects:[configured]}}); assert.equal(oldSave.status,200)
+  const original=(await oldSave.json()).frame.effects
+  for(const [file,width,height] of [[tall,665,806],[taller,832,1009]] as const){
+    const res=await particle(file); assert.equal(res.status,200,await res.clone().text()); const asset=await res.json()
+    assert.deepEqual([asset.width,asset.height],[width,height]); assert.deepEqual(images.get(asset.storageKey),file)
+    const updated=await save('PATCH',{effects:{...original,effects:[{...original.effects[0],assetUrl:asset.imageUrl}]}})
+    assert.equal(updated.status,200,await updated.clone().text()); const actual=(await updated.json()).frame.effects
+    assert.deepEqual(actual.effects[0],{...original.effects[0],assetUrl:asset.imageUrl})
+    assert.deepEqual(actual.pngOverlays,original.pngOverlays)
+  }
+  assert.equal(images.size,4)
 })

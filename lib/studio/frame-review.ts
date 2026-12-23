@@ -19,7 +19,7 @@ export async function requireReviewAuthority(tx:Prisma.TransactionClient,adminId
 }
 /** A durable APPROVING state separates reviewed intent from recoverable COS publication. */
 export async function reviewFrameSubmission(adminId:string,submissionId:string,decision:'APPROVED'|'REJECTED',reason='',
- { db=prisma, readAsset=getCosObject, publishAsset=uploadToCos }={}){
+ { db=prisma, readAsset=getCosObject, publishAsset=uploadToCos, replacement }: {db?: typeof prisma; readAsset?: typeof getCosObject; publishAsset?: typeof uploadToCos; replacement?: { expectedActiveSubmissionId: string; preserveEffects: boolean }}={}){
  if(decision==='REJECTED'&&(!reason.trim()||reason.length>1000))throw new FrameMarketError('REJECTION_REASON_REQUIRED',400)
  const source=await db.frameSubmission.findUnique({where:{id:submissionId},select:{creatorId:true}})
  if(!source)throw new FrameMarketError('SUBMISSION_NOT_FOUND',404)
@@ -47,6 +47,11 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
    await upsertNotificationWithDb(tx,{where:{recipientId_key:{recipientId:current.creatorId,key}},create:{recipientId:current.creatorId,type:'SYSTEM',key,title:'头像框投稿审核结果',content:`「${current.name}」未通过审核：${reason.trim()}`,link:`/studio/avatar-frame?project=${current.projectId}`},update:{}},{operation:'frame.review.rejected'})
    return rejected
   }
+  const published = await tx.frameMarketProduct.findUnique({where:{projectId:current.projectId},select:{activeSubmissionId:true,ActiveSubmission:{select:{version:true}}}})
+  if (published && (!replacement || replacement.expectedActiveSubmissionId !== published.activeSubmissionId || published.ActiveSubmission.version >= current.version)) {
+    throw new FrameMarketError(replacement ? 'APPROVAL_WORK_CHANGED' : 'APPROVAL_REPLACEMENT_REQUIRED', 409)
+  }
+  if (!published && replacement) throw new FrameMarketError('APPROVAL_WORK_CHANGED', 409)
   if(current.FinalAsset.ownerId!==current.creatorId||current.FinalAsset.purpose!=='FINAL')throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',409)
   if(!Array.isArray(current.sourceAssetIds)||current.sourceAssetIds.some(id=>typeof id!=='string'))throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',409)
   const ids=[...new Set(current.sourceAssetIds as string[])]
@@ -82,11 +87,13 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
   if(current.status==='APPROVED')return {submission:current,product}
   if(current.status!=='APPROVING')throw new FrameMarketError('APPROVAL_STATE_CHANGED')
   // A slower older approval must never replace a newer approved version.
-  const replace=!product||product.ActiveSubmission.version<current.version
+  if ((product && (!replacement || replacement.expectedActiveSubmissionId !== product.activeSubmissionId || product.ActiveSubmission.version >= current.version)) ||
+      (!product && replacement)) throw new FrameMarketError('APPROVAL_WORK_CHANGED', 409)
+  const replace = true
   if(replace){
    const frameData={name:current.name,description:current.description,imageUrl:publicUrl,storageKey:publicKey,...EDITOR_FRAME_PLACEMENT}
    if(product){
-    await tx.avatarFrame.update({where:{id:product.avatarFrameId},data:frameData})
+    await tx.avatarFrame.update({where:{id:product.avatarFrameId},data:{...frameData,...(replacement?.preserveEffects ? {} : {effects:Prisma.DbNull})}})
     product=await tx.frameMarketProduct.update({where:{id:product.id},data:{activeSubmissionId:current.id,listed:!product.violationDisabled&&(product.listed||product.updatedAt<=(intent.reviewedAt||new Date(0))),listedAt:new Date()},include:{ActiveSubmission:{select:{version:true}}}})
    }else{
     const frame=await tx.avatarFrame.create({data:{...frameData,defaultValidityType:'DAYS',defaultValidityDays:30}})
@@ -98,7 +105,7 @@ export async function reviewFrameSubmission(adminId:string,submissionId:string,d
   const approved=await tx.frameSubmission.update({where:{id:submissionId},data:{status:'APPROVED',rejectReason:null}})
   await tx.studioProject.updateMany({where:{id:current.projectId,version:current.version},data:{reviewStatus:'APPROVED'}})
   if(replace)await recordFrameSalaryEligibility(tx,trackSalaryEligibility,{projectId:current.projectId,creatorId:current.creatorId})
-  await tx.adminActionLog.create({data:{adminId,targetUserId:current.creatorId,action:'FRAME_SUBMISSION_APPROVED',detail:{submissionId,productId:product.id,version:current.version,replaced:replace,publicKey} as Prisma.InputJsonValue}})
+  await tx.adminActionLog.create({data:{adminId,targetUserId:current.creatorId,action:'FRAME_SUBMISSION_APPROVED',detail:{submissionId,productId:product.id,version:current.version,replaced:replace,expectedActiveSubmissionId:replacement?.expectedActiveSubmissionId??null,preservedEffects:replacement?.preserveEffects??false,publicKey} as Prisma.InputJsonValue}})
   const key=`frame-review:${submissionId}:approved`
   await upsertNotificationWithDb(tx,{where:{recipientId_key:{recipientId:current.creatorId,key}},create:{recipientId:current.creatorId,type:'SYSTEM',key,title:'头像框投稿审核通过',content:product.violationDisabled?`「${current.name}」新版审核通过，违规处置仍有效，需运营独立复核解除后恢复展示。`:`「${current.name}」已通过审核并接入跳蚤市场。你已获得本人作品永久使用权。`,link:`/market/avatar-frames/${product.id}`},update:{}},{operation:'frame.review.approved'})
   return {submission:approved,product}

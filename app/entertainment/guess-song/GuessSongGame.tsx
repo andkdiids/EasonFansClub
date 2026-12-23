@@ -858,7 +858,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
         {error ? <p className="guess-play-message is-error" role="alert">{error}</p> : null}
         {audioError ? <p className="guess-play-message is-error" role="alert">{audioError}</p> : null}
         <CassettePlayer
-          key={question.publicId}
+          key={'cassette:' + question.publicId}
           playing={playing}
           loading={audioLoading}
           buffering={audioBuffering}
@@ -893,7 +893,7 @@ export function GuessSongGame({ initialSessionId, exitTarget = '/games/guess-son
         </section>
         {answerResult || skipPending ? (
           <GuessResultOverlay
-            key={question.publicId}
+            key={'result:' + question.publicId}
             loading={skipPending && !answerResult}
             correct={answerResult?.correct ?? false}
             skipped={answerResult?.skipped ?? true}

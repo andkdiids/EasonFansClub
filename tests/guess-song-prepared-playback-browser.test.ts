@@ -139,3 +139,65 @@ for (const engine of [chromium, webkit]) test('real ' + engine.name() + ' prepar
     await new Promise<void>(resolve => mediaServer.close(() => resolve()))
   }
 })
+
+for (const engine of [chromium, webkit]) test('one visible cassette across four successive real ' + engine.name() + ' answer transitions', {
+  skip: !enabled || (engine === webkit && process.env.GUESS_SONG_WEBKIT_QA !== '1'), timeout: 90_000,
+}, async () => {
+  const fixture=await buildFixtureBundle(entry)
+  const tone=wavFixture()
+  const server=createServer((req,res)=>{
+    if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end('<meta charset=utf-8><div id=root></div>');return}
+    if(req.url!=='/qa-round.wav'){res.writeHead(404).end();return}
+    const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range||'')
+    const start=range?Number(range[1]):0,end=range?.[2]?Math.min(Number(range[2]),tone.length-1):tone.length-1
+    const body=tone.subarray(start,end+1)
+    res.writeHead(range?206:200,{'Content-Type':'audio/wav','Content-Length':String(body.length),'Accept-Ranges':'bytes',...(range?{'Content-Range':`bytes ${start}-${end}/${tone.length}`}:{})})
+    res.end(req.method==='HEAD'?undefined:body)
+  }).listen(0,'127.0.0.1')
+  await once(server,'listening'); const address=server.address();assert.ok(address&&typeof address!=='string')
+  const origin='http://127.0.0.1:'+address.port
+  const browser=await engine.launch()
+  const mode=(position:number)=>({id:sessionId,mode:'EASY',modeLabel:'Simple',status:'IN_PROGRESS',riskScore:0,isValid:true,clientSessionToken:'fixture-session-token',score:(position-1)*100,correctCount:position-1,wrongCount:0,currentStreak:position-1,maxStreak:position-1,livesRemaining:3,maxWrongCount:3,totalPlayCount:position-1,currentPosition:position,totalQuestions:null,expiresAt:dateFar(),pausedAt:null,completedAt:null,question:{answerMode:'CHOICE',publicId:'round-'+position,questionAttemptToken:'attempt-'+position,position,playbackDurationSeconds:5,maxPlayCount:5,playCount:0,remainingPlayCount:5,options:[{key:'a',label:'Fixture answer'},{key:'b',label:'Other choice'}],answerDeadlineAt:null,answerAvailableAt:null}})
+  const wrapped=(data:unknown)=>({ok:true,data,error:null})
+  try{
+    const context=await browser.newContext({viewport:engine===webkit?{width:390,height:850}:{width:1440,height:900},hasTouch:engine===webkit})
+    let current=1
+    const prepared=new Map<string,string>(), confirmed:string[]=[], answered:string[]=[]
+    await context.route(origin+apiPath,route=>route.fulfill({json:wrapped(mode(current))}))
+    await context.route(origin+apiPath+'/play',async route=>{
+      const input=route.request().postDataJSON(),q='round-'+current
+      assert.equal(input.questionId,q)
+      if(input.phase==='prepare'){
+        assert.equal(prepared.has(q),false,'one preparation per current round');prepared.set(q,input.requestKey)
+        return route.fulfill({json:wrapped({requestKey:input.requestKey,audioUrl:'/qa-round.wav',expiresAt:dateFar()})})
+      }
+      assert.equal(input.phase,'confirm');assert.equal(input.requestKey,prepared.get(q));confirmed.push(q)
+      return route.fulfill({json:wrapped({audioUrl:'/qa-round.wav',durationSeconds:5,playCount:1,remainingPlayCount:4,answerDeadlineAt:clock(),answerAvailableAt:new Date().toISOString(),expiresAt:dateFar()})})
+    })
+    await context.route(origin+apiPath+'/answer',async route=>{
+      const input=route.request().postDataJSON(),q='round-'+current; assert.equal(input.questionId,q);assert.equal(input.optionKey,'a');assert.equal(input.questionAttemptToken,'attempt-'+current);answered.push(q)
+      current++
+      return route.fulfill({json:wrapped({duplicate:false,correct:true,answerStatus:'CORRECT',skipped:false,correctSongTitle:'Fixture answer',correctSongArtist:null,correctSongAlbumTitle:null,correctSongReleaseYear:null,correctSongDescription:null,awardedScore:100,session:mode(current),ranks:null})})
+    })
+    const page=await context.newPage();await page.goto(origin+'/');await page.addStyleTag({content:fixture.css});await page.addScriptTag({content:fixture.js})
+    const counts:number[]=[]
+    for(let i=1;i<=4;i++){
+      const question='round-'+i
+      await page.locator('.guess-play-level strong').getByText('第 '+i+' 关',{exact:true}).waitFor()
+      const players=page.getByTestId('cassette-player');await players.last().waitFor()
+      counts.push(await players.count())
+      const cassette=players.last();assert.match(await cassette.textContent()||'',/5 PLAYS/)
+      assert.equal(await page.locator('.guess-play-header').getByText('30s',{exact:true}).count(),1)
+      for(let j=0;j<100&&!prepared.has(question);j++)await delay(30)
+      assert.ok(prepared.has(question));assert.equal(confirmed.length,i-1)
+      await cassette.getByRole('button',{name:'播放音频'}).click()
+      await cassette.getByText('4 PLAYS',{exact:true}).waitFor();assert.equal(confirmed.length,i)
+      await page.getByTestId('answer-grid').getByText('Fixture answer',{exact:true}).click()
+      await page.locator('.guess-confirm-button').click()
+      await page.getByRole('dialog').waitFor()
+    }
+    console.info('LISTEN_CASSETTES_PER_ROUND',engine.name(),counts.join(','))
+    assert.deepEqual(counts,[1,1,1,1]);assert.deepEqual(confirmed,['round-1','round-2','round-3','round-4']);assert.deepEqual(answered,confirmed)
+    await context.close()
+  }finally{await browser.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))}
+})
