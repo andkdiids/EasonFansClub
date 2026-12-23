@@ -9,7 +9,7 @@ test('homepage content update is an in-page modal entry, never a forum or post l
   const surface = read('components/HomeLayoutSurface.tsx')
   const loader = read('lib/home-announcement.ts')
 
-  assert.match(page, /getHomeUpdate\(\)/)
+  assert.match(page, /loadCommunityOptionalUpdate\(getHomeUpdate\)/)
   assert.match(loader, /type: 'UPDATE'/)
   assert.match(loader, /isPublished: true/)
   assert.match(loader, /orderBy: \[\{ publishAt: 'desc' \}, \{ priority: 'desc' \}, \{ createdAt: 'desc' \}\]/)

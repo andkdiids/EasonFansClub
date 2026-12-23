@@ -59,8 +59,8 @@ function installSessionStorage(): void {
 test('app/error.tsx 使用页内重试并记录 digest', () => {
   assert.match(errorBoundary, /<DocumentRouteRecovery/)
   assert.match(errorBoundary, /\[root-error-boundary\]/)
-  assert.match(errorBoundary, /digest: error\.digest/)
-  assert.match(errorBoundary, /stack: error\.stack/)
+  assert.match(errorBoundary, /digest: safeDocumentErrorDigest\(error\.digest\)/)
+  assert.doesNotMatch(errorBoundary, /error\.stack|error\.message/)
 })
 
 test('崩溃根因：成功结果 useEffect 曾无条件调用旧 WebKit 不存在的 showModal/close', () => {

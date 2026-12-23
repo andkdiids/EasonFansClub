@@ -1,5 +1,7 @@
 'use client'
 
+import { createUUID } from './utils/uuid'
+
 import { useEffect,useRef,useState } from 'react'
 import { webAccountDocumentDraftGuard,type AccountDraftStatus } from './web-account-draft-guard'
 
@@ -61,7 +63,8 @@ async function mutateDraft<T>(ownerId:string,key:string,expectedRevision:string|
 }
 export async function writePrivateEditorDraft<T>(ownerId:string,key:string,fingerprint:string,data:T,expectedRevision:string|null=null){
   // Files are structured clones. Do not claim success via JSON fallback.
-  const revision=crypto.randomUUID()
+  let revision: string
+  try { revision=createUUID() } catch { return null }
   return await mutateDraft(ownerId,key,expectedRevision,{ownerId,key,revision,fingerprint,data})?revision:null
 }
 export async function deletePrivateEditorDraft(ownerId:string,key:string,expectedRevision:string){

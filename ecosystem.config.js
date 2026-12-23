@@ -20,6 +20,8 @@ module.exports = {
         DAILY_PRESCRIPTION_SPECIAL_V2: "1",
         DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: "1",
         ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
+        // Enable administrator PNG overlay uploads after isolated route and actual COS QA.
+        AVATAR_FRAME_EFFECT_PNG_UPLOAD: "1",
         // Keep existing browser groups supported even if enrollment is paused.
         WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1: "1",
         WEB_MULTI_ACCOUNT_V1: "1",
