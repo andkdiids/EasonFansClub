@@ -270,6 +270,11 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     const card = inbox.incomingChallenges.find(row => row.id === startedGuess.id)
     assert.equal(card?.status, 'WAITING')
     assert.equal(card?.answered, false)
+    assert.deepEqual(inbox.counts, { uninvestigated: 1, investigated: 1 })
+    assert.deepEqual(inbox.incomingChallenges.map(row=>row.id),[startedGuess.id])
+    const completedTrust=await shunIncomingWebPage(challengeTarget,'investigated',1)
+    assert.deepEqual(completedTrust.incomingChallenges.map(row=>[row.id,row.status]),[[challengeId,'SETTLED']])
+    assert.equal(completedTrust.incomingChallenges[0].opponentNickname,await nickname(challenger))
     const sent = await shunOutgoingWebDay(challenger, '2026-12-11', undefined, nextDay)
     assert.ok(sent?.outgoingChallenges.some(row => row.id === startedGuess.id && row.answered))
     assert.equal(sent?.outgoingChallenges.some(row => Object.hasOwn(row, 'actorChoice')), false)
@@ -295,6 +300,10 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     await runExclusiveDeadlineSweep(new Date(guessDeadline + 5000))
     const timeout = await tx(db => getShunExclusiveChallenge(db, challenger, startedGuess.id))
     assert.equal(timeout.status, 'TIMED_OUT')
+    const afterTimeout=await shunIncomingWebPage(challengeTarget,'uninvestigated',1)
+    assert.deepEqual(afterTimeout.incomingChallenges,[])
+    assert.deepEqual(afterTimeout.counts,{uninvestigated:0,investigated:2})
+    assert.deepEqual((await shunIncomingWebPage(challengeTarget,'investigated',1)).incomingChallenges.map(row=>[row.id,row.status]),[[startedGuess.id,'TIMED_OUT'],[challengeId,'SETTLED']])
     assert.equal(timeout.ownDelta, 14)
     assert.equal(timeout.peerChoice, null)
     assert.equal(timeout.opponentNickname, await nickname(challengeTarget))
@@ -597,6 +606,8 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       const [cancelA, cancelB] = await Promise.all([chooseAtCap(),chooseAtCap()])
       assert.equal(cancelA.status, 'CANCELLED')
       assert.equal(cancelB.status, 'CANCELLED')
+      assert.ok((await shunIncomingWebPage(quotaTarget,'investigated',1)).incomingChallenges.some(row=>row.id===againstLateQuota.id&&row.status==='CANCELLED'))
+      assert.ok(!(await shunIncomingWebPage(quotaTarget,'uninvestigated',1)).incomingChallenges.some(row=>row.id===againstLateQuota.id))
       assert.equal(await incoming(quotaTarget), 7)
       assert.equal(await spendable(lateActor), 100)
       assert.equal((await prisma.shunItemInventory.findUniqueOrThrow({where:{userId_code:{userId:lateActor,code:'GUESS_AFFECTION'}}})).available,1)
@@ -656,6 +667,52 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
     assert.equal(retried.retryAttempts, 2)
     assert.equal(retried.retryAvailableAt.getTime(), retry.retryAvailableAt.getTime() + 120_000)
     assert.equal(await prisma.shunEscrowMovement.count({ where: { challengeId: healthy.id } }), 4)
+    // Mixed read-only pages: synthetic rows are inserted after all business tests
+    // and removed before teardown. No challenge or account balance is settled here.
+    const inboxTarget=await createUser(100), inboxActor=await createUser(100)
+    const terminal=['SETTLED','TIMED_OUT','CANCELLED'] as const
+    const kinds=['GUESS_AFFECTION','TRUST'] as const
+    const date=new Date('2026-12-16T05:00:00.000Z')
+    const challenges=Array.from({length:25},(_,i)=>({
+      id: 'qa-inbox-'+randomUUID(),actorId:inboxActor,targetId:inboxTarget,requestKey:randomUUID(),kind:kinds[i%2],
+      status:i<12?'WAITING' as const:terminal[(i-12)%3],day:'2026-12-16',initialChoice:i%2?'KEEP':'ROCK',
+      actorHold:0,targetHold:0,createdAt:new Date(date.getTime()+i),expiresAt:new Date(date.getTime()+3600000),
+      retryAvailableAt:new Date(date.getTime()+3600000),
+    })) satisfies Prisma.ShunExclusiveChallengeCreateManyInput[]
+    const rounds=Array.from({length:6},(_,i)=>({id:'qa-inbox-'+randomUUID(),actorId:inboxActor,victimId:inboxTarget,
+      requestId:randomUUID(),day: new Date(date.getTime()+i*86400000).toISOString().slice(0,10),rolled:1,amount:1,
+      createdAt:new Date(date.getTime()+i*86400000),goldenUntil:new Date(date.getTime()+i*86400000),
+      candidates:[],result:i<3?null:'FAILED' as const})) satisfies Prisma.ShunMasterRoundCreateManyInput[]
+    assert.equal(new Set(rounds.map(r=>JSON.stringify([r.actorId,r.day,r.victimId]))).size, rounds.length)
+    assert.equal(await prisma.shunMasterRound.count({where:{actorId:inboxActor,victimId:inboxTarget}}),0)
+    await prisma.shunExclusiveChallenge.createMany({data:challenges})
+    await prisma.shunMasterRound.createMany({data:rounds})
+    try {
+      const before=await prisma.shunExclusiveChallenge.findMany({where:{targetId:inboxTarget},orderBy:{id:'asc'}})
+      const pointsBefore=await prisma.pointLog.count({where:{userId:{in:[inboxTarget,inboxActor]}}})
+      for(const filter of ['uninvestigated','investigated'] as const){
+        const expected=challenges.filter(c=>filter==='uninvestigated'?c.status==='WAITING':c.status!=='WAITING').sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime())
+        const first=await shunIncomingWebPage(inboxTarget,filter,1)
+        const second=await shunIncomingWebPage(inboxTarget,filter,2)
+        assert.deepEqual(first.counts,{uninvestigated:15,investigated:16})
+        assert.equal(first.maxPage,2);assert.equal(first.total,expected.length+3)
+        assert.equal(first.incomingChallenges.length+first.records.length,10)
+        assert.equal(second.incomingChallenges.length+second.records.length,expected.length+3-10)
+        assert.deepEqual([...first.incomingChallenges,...second.incomingChallenges].map(c=>c.id),expected.map(c=>c.id))
+        assert.deepEqual(new Set([...first.records,...second.records].map(r=>r.id)),new Set(rounds.filter(r=>filter==='uninvestigated'?r.result===null:r.result!==null).map(r=>r.id)))
+        assert.equal((await shunIncomingWebPage(inboxTarget,filter,99)).page,2)
+        assert.equal((await shunIncomingWebPage(outsider,filter,1)).incomingChallenges.some(c=>expected.some(e=>e.id===c.id)),false)
+        assert.equal((await shunIncomingWebPage(inboxActor,filter,1)).incomingChallenges.length,0)
+        assert.ok([...first.incomingChallenges,...second.incomingChallenges].every(c=>!Object.hasOwn(c,'actorId')&&!Object.hasOwn(c,'targetChoice')))
+      }
+      assert.deepEqual(await prisma.shunExclusiveChallenge.findMany({where:{targetId:inboxTarget},orderBy:{id:'asc'}}),before)
+      assert.equal(await prisma.pointLog.count({where:{userId:{in:[inboxTarget,inboxActor]}}}),pointsBefore)
+      assert.equal(await spendable(inboxTarget),100)
+      assert.equal(await spendable(inboxActor),100)
+    } finally {
+      await prisma.shunMasterRound.deleteMany({where:{id:{in:rounds.map(r=>r.id)}}})
+      await prisma.shunExclusiveChallenge.deleteMany({where:{id:{in:challenges.map(c=>c.id)}}})
+    }
   } finally {
     if (users.length) {
       await prisma.shunEscrowMovement.deleteMany({ where: { userId: { in: users } } })
