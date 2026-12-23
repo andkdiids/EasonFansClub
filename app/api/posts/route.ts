@@ -1,4 +1,4 @@
-import { checkPublishDraft, commitDraftPublication, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleId } from '@/lib/post-draft-lifecycle-v2'
+import { checkPublishDraft, commitDraftPublication, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleOwnerEnrolled, draftLifecycleId } from '@/lib/post-draft-lifecycle-v2'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
@@ -341,7 +341,7 @@ export async function POST(request: Request) {
   }
 
   phase = 'parse-request'
-  if (lifecycleRequested && !draftLifecycleEnabled()) {
+  if (lifecycleRequested && (!draftLifecycleEnabled() || !await draftLifecycleOwnerEnrolled(prisma,user.id))) {
     return NextResponse.json({ code: 'DRAFT_LIFECYCLE_DISABLED' }, {status: 404})
   }
   let body: Record<string, unknown>
@@ -576,8 +576,11 @@ export async function POST(request: Request) {
         if (await checkPublishDraft(tx, user.id, lifecycleDraft, retryPostId) === 'replay') {
           throw new DraftLifecycleConflict('DRAFT_PROCESSING')
         }
-      } else if (freshDraftId || exactDraft || imageUrls.some(url => livePhotoIdFromMarker(url))) {
+      } else {
+        // Older clients cannot identify their submission against a V2 draft.
+        // Fail closed only for explicitly enrolled owners; other accounts keep legacy publishing.
         await lockComposerOwner(tx, user.id)
+        if (await draftLifecycleOwnerEnrolled(tx,user.id)) throw new DraftLifecycleConflict('DRAFT_LIFECYCLE_UPGRADE_REQUIRED')
         const legacyId = exactDraft?.id ?? freshDraftId
         if (legacyId && await tx.postDraftLifecycle.findFirst({where:{id:legacyId,userId:user.id},select:{id:true}})) {
           throw new DraftLifecycleConflict('DRAFT_GONE')
