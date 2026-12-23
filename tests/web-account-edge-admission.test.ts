@@ -95,6 +95,21 @@ test('real HTTP ingress admits only the exact settings document, protected view 
     assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '2' })).status, 409)
     assert.equal((await call('/api/private', { 'x-ecfc-account-container': a.containerId, 'x-ecfc-account-generation': '3' })).body.signed, true)
     assert.deepEqual((await call('/_next/static/chunks/a.js')).body, { signed: false, userId: null, rawHeader: false })
+    const dynamicChunk = '/_next/static/chunks/app/games/%5Bslug%5D/page-d1a75e82277c894f.js'
+    for (const chunk of [dynamicChunk,dynamicChunk.replace('%5Bslug%5D','%5bslug%5d'),dynamicChunk.replace('%5Bslug%5D','[slug]')]) {
+      assert.deepEqual(await call(chunk), { status: 200, body: { signed: false, userId: null, rawHeader: false } })
+    }
+    for (const unsafe of [
+      dynamicChunk+'?_rsc=1', dynamicChunk.replace('%5Bslug%5D','%255Bslug%255D'),
+      dynamicChunk.replace('%5Bslug%5D','%5B%2e%2e%5D'), dynamicChunk.replace('%5Bslug%5D','%5Bslug%2Fapi%5D'),
+      dynamicChunk.replace('%5Bslug%5D','%5Bslug%5Capi%5D'), dynamicChunk.replace('%5Bslug%5D','%5Bslug%3Fapi%5D'),
+      dynamicChunk.replace('%5Bslug%5D','%5Bslug%23api%5D'), dynamicChunk.replace('/games/','/../api/'),
+      dynamicChunk.replace('/chunks/app/','/'), dynamicChunk.replace('.js','.rsc'), '/api/private/%5Bslug%5D/page.js',
+    ]) assert.equal((await call(unsafe)).status,409,unsafe)
+    assert.equal((await call(dynamicChunk,{rsc:'1'})).status,409)
+    assert.equal((await call(dynamicChunk,{},'POST')).status,409)
+    assert.equal((await call(dynamicChunk,{authorization:'Bearer synthetic'})).status,401)
+    assert.notEqual((await call(dynamicChunk,{cookie:webAccountCookieName+'='+cookie+'; '+webAccountCookieName+'='+cookie})).status,200)
     assert.equal((await call('/_next/static/../api/private')).status, 409)
     assert.equal((await call('/_next/image')).status, 409)
     assert.equal((await call('/api/private', { [webAccountAdmissionHeader]: 'forged' }, 'GET', null)).body.rawHeader, false)
