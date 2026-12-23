@@ -235,12 +235,14 @@ test('资料抽屉覆盖动态视口且底部操作栏不再避让已隐藏底�
   assert.match(css, /\.profile-editor-drawer \.profile-settings-actions \{ bottom:0; \}/)
 })
 
-test('背景上传使用显式 label 触发文件选择且只支持三种格式', () => {
+test('背景上传的显式选择入口保留静态格式并新增原样GIF', () => {
   const backgroundEditor = read('components/ProfileBackgroundEditor.tsx')
   assert.match(backgroundEditor, /type="file"/)
-  assert.match(backgroundEditor, /accept="image\/jpeg,image\/png,image\/webp"/)
+  assert.match(backgroundEditor, /accept="image\/jpeg,image\/png,image\/webp,image\/gif,\.gif"/)
   assert.match(backgroundEditor, /className="sr-only"/)
-  assert.doesNotMatch(backgroundEditor, /accept="image\/jpeg,image\/png,image\/webp,image\/gif"/)
+  assert.match(backgroundEditor, /inputRef\.current\?\.click\(\)/)
+  assert.match(profileUploadRoute, /(?:decideDynamicUpload|authorizeDynamicImageUpload)\(guard\.user/)
+  assert.match(profileUploadRoute, /DYNAMIC_UPLOAD_FORBIDDEN|decision\.action\s*===\s*\x27deny\x27/)
 })
 
 test('背景上传展示处理上传阶段并捕获超时和网络错误', () => {
