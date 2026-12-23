@@ -180,7 +180,7 @@ test('root error boundary preserves diagnostics instead of masking every failure
   assert.match(errorBoundary, /console\.error\('\[root-error-boundary\]'/)
   assert.match(errorBoundary, /error\.digest/)
   assert.match(errorBoundary, /error\.stack/)
-  assert.match(errorBoundary, /<InlineRouteRecovery retry=\{reset\}/)
+  assert.match(errorBoundary, /<DocumentRouteRecovery/)
   assert.match(readFileSync('components/InlineRouteRecovery.tsx', 'utf8'), /onClick=\{retry\}/)
   assert.doesNotMatch(errorBoundary, /可能是某个数据模块暂时超时/)
 })

@@ -1,0 +1,34 @@
+name: Root document recovery browser QA
+
+on:
+  pull_request:
+    paths:
+      - app/error.tsx
+      - app/global-error.tsx
+      - components/InlineRouteRecovery.tsx
+      - lib/auth.ts
+      - lib/db-timeout.ts
+      - tests/root-document-recovery-browser.test.ts
+      - tests/db-read-resilience.test.ts
+      - .github/workflows/root-document-recovery.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  root-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: node --import tsx --test tests/root-document-recovery-browser.test.ts tests/db-read-resilience.test.ts
+        env:
+          ROOT_DOCUMENT_RECOVERY_BROWSER: '1'
