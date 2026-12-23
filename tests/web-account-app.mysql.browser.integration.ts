@@ -348,9 +348,11 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     if(draftLifecycleQa){
       assert.equal((await nativeDraftRequest('GET',draftQaPath)).status,404)
       await page.goto(origin+'/drafts',{waitUntil:'domcontentloaded',timeout:120000})
-      page.once('dialog',dialog=>dialog.accept())
-      const enroll=page.waitForResponse(res=>res.url()===origin+draftQaPath&&res.request().method()==='POST')
+      await waitIdentity(page,a.id)
+      const confirmed=page.waitForEvent('dialog',{timeout:30000}).then(async dialog=>{assert.equal(dialog.type(),'confirm');await dialog.accept()})
+      const enroll=page.waitForResponse(res=>res.url()===origin+draftQaPath&&res.request().method()==='POST',{timeout:30000})
       await page.getByRole('button',{name:'啟用新版草稿箱'}).click()
+      await confirmed
       assert.equal((await enroll).status(),200)
       await page.getByRole('region',{name:'草稿箱管理'}).waitFor({timeout:30000})
       await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
