@@ -64,18 +64,21 @@ export async function shunIncomingWebPage(userId: string, filter: ShunInvestigat
   const enabled = shunItemsFeatureEnabled()
   const owner = { victimId: userId }
   const revenge = { code: 'REVENGE' as const, round: { actorId: userId } }
-  const [uninvestigated, completed, reversals, focused, incoming] = await Promise.all([
+  const challengesEnabled = canServiceExistingShunPack()
+  const challengeOwner = { targetId: userId }
+  const waitingStatus = { status: 'WAITING' as const }
+  const terminalStatus: Prisma.ShunExclusiveChallengeWhereInput = { status: { in: ['SETTLED', 'TIMED_OUT', 'CANCELLED'] } }
+  const challengeFilter = investigated ? terminalStatus : waitingStatus
+  const [uninvestigated, completed, reversals, focused, waitingChallenges, terminalChallenges] = await Promise.all([
     prisma.shunMasterRound.count({ where: { ...owner, result: null } }),
     prisma.shunMasterRound.count({ where: { ...owner, result: { not: null } } }),
     enabled ? prisma.shunItemRoundEffect.count({ where: revenge }) : 0,
     focus ? prisma.shunMasterRound.findFirst({ where: { ...owner, id: focus } }) : null,
-    canServiceExistingShunPack() ? prisma.shunExclusiveChallenge.findMany({
-      where: { targetId: userId }, take: 20,
-      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, kind: true, status: true, targetChoice: true, actorId: true, expiresAt: true, createdAt: true },
-    }) : [],
+    challengesEnabled ? prisma.shunExclusiveChallenge.count({ where: { ...challengeOwner, ...waitingStatus } }) : 0,
+    challengesEnabled ? prisma.shunExclusiveChallenge.count({ where: { ...challengeOwner, ...terminalStatus } }) : 0,
   ])
-  const total = investigated ? completed + reversals : uninvestigated
+  const counts = { uninvestigated: uninvestigated + waitingChallenges, investigated: completed + reversals + terminalChallenges }
+  const total = counts[filter]
   const maxPage = Math.max(1, Math.ceil(total / SHUN_WEB_PAGE_SIZE))
   const page = Math.min(Math.max(requestedPage, 1), maxPage)
   const offset = (page - 1) * SHUN_WEB_PAGE_SIZE
@@ -95,29 +98,43 @@ export async function shunIncomingWebPage(userId: string, filter: ShunInvestigat
   const rank = investigated ? Prisma.sql`0` : eligibility
   const resultFilter = investigated ? Prisma.sql`IS NOT NULL` : Prisma.sql`IS NULL`
   const revengeUnion = investigated && enabled ? Prisma.sql`
-    UNION ALL SELECT e.entryId, e.createdAt, 1, 0
+    UNION ALL SELECT e.entryId, e.createdAt, 1, 0, 0
     FROM ShunItemRoundEffect e INNER JOIN ShunMasterRound r ON r.id = e.roundId
     WHERE r.actorId = ${userId} AND e.code = 'REVENGE'` : Prisma.empty
-  const keys = await prisma.$queryRaw<Array<{ id: string; reversal: number | bigint; actionable: number | bigint }>>`
-    SELECT q.id, q.reversal, q.actionable FROM (
-      SELECT r.id, r.createdAt, 0 AS reversal, ${rank} AS actionable
+  // Keep the existing challenge-first presentation, but include challenges in
+  // the same page window as regular rounds instead of repeating 20 per page.
+  const challengeStatusSql = investigated ? Prisma.sql`IN ('SETTLED', 'TIMED_OUT', 'CANCELLED')` : Prisma.sql`= 'WAITING'`
+  const challengeUnion = challengesEnabled ? Prisma.sql`
+    UNION ALL SELECT c.id, c.createdAt, 0, 0, 1
+    FROM ShunExclusiveChallenge c WHERE c.targetId = ${userId} AND c.status ${challengeStatusSql}` : Prisma.empty
+  const keys = await prisma.$queryRaw<Array<{ id: string; reversal: number | bigint; actionable: number | bigint; challenge: number | bigint }>>`
+    SELECT q.id, q.reversal, q.actionable, q.challenge FROM (
+      SELECT r.id, r.createdAt, 0 AS reversal, ${rank} AS actionable, 0 AS challenge
       FROM ShunMasterRound r WHERE r.victimId = ${userId} AND r.result ${resultFilter}
       ${revengeUnion}
-    ) q ORDER BY q.actionable DESC, q.createdAt DESC, q.reversal DESC, q.id DESC
+      ${challengeUnion}
+    ) q ORDER BY q.challenge DESC, q.actionable DESC, q.createdAt DESC, q.reversal DESC, q.id DESC
     LIMIT ${SHUN_WEB_PAGE_SIZE} OFFSET ${offset}`
-  const normal = keys.filter(k => Number(k.reversal) === 0)
+  const normal = keys.filter(k => Number(k.challenge) === 0 && Number(k.reversal) === 0)
   const reverse = keys.filter(k => Number(k.reversal) === 1)
-  const [rounds, effects] = await Promise.all([
+  const challengeKeys = keys.filter(k => Number(k.challenge) === 1)
+  const [rounds, effects, challengeRows] = await Promise.all([
     normal.length ? prisma.shunMasterRound.findMany({ where: { ...owner, id: { in: normal.map(k => k.id) },
       result: investigated ? { not: null } : null } }) : [],
     reverse.length ? prisma.shunItemRoundEffect.findMany({
       where: { ...revenge, entryId: { in: reverse.map(k => k.id) } }, select: effectSelect,
     }) : [],
+    challengeKeys.length ? prisma.shunExclusiveChallenge.findMany({
+      where: { ...challengeOwner, ...challengeFilter, id: { in: challengeKeys.map(k => k.id) } },
+      select: { id: true, kind: true, status: true, targetChoice: true, actorId: true, expiresAt: true, createdAt: true },
+    }) : [],
   ])
   const rowMap = new Map([...rounds.map(r => [r.id, asRound(r)] as const), ...effects.map(e => ['revenge-' + e.entryId, asEffect(e)] as const)])
-  const rows = keys.flatMap(k => { const row = rowMap.get(Number(k.reversal) ? 'revenge-' + k.id : k.id); return row ? [row] : [] })
+  const rows = keys.filter(k => Number(k.challenge) === 0).flatMap(k => { const row = rowMap.get(Number(k.reversal) ? 'revenge-' + k.id : k.id); return row ? [row] : [] })
   const availability = new Map(normal.map(k => [k.id, !investigated && Number(k.actionable) === 1]))
   const data = await readShunRecordPage(userId, 'in', rows, focused && asRound(focused), availability)
+  const challengeMap = new Map(challengeRows.map(row => [row.id, row]))
+  const incoming = challengeKeys.flatMap(key => { const row = challengeMap.get(key.id); return row ? [row] : [] })
   const people = await shunOpponentNicknames(prisma, incoming.map(row => settledShunOpponentId({ ...row, targetId: userId }, userId)))
-  return { ...data, incomingChallenges: incoming.map(({ targetChoice, actorId, ...row }) => ({ ...row, answered: targetChoice !== null, opponentNickname: people.get(settledShunOpponentId({ ...row, actorId, targetId: userId }, userId) ?? '') })), page, maxPage, total, counts: { uninvestigated, investigated: completed + reversals } }
+  return { ...data, incomingChallenges: incoming.map(({ targetChoice, actorId, ...row }) => ({ ...row, answered: targetChoice !== null, opponentNickname: people.get(settledShunOpponentId({ ...row, actorId, targetId: userId }, userId) ?? '') })), page, maxPage, total, counts }
 }
