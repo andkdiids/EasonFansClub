@@ -6,8 +6,8 @@ import { enforceApiRateLimit, requireAdmin, requireUser } from '@/lib/security'
 import { SiteMediaStorageError, uploadSiteImage } from '@/lib/site-media-storage'
 import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
-import { decideDynamicUpload, originalDynamicImageObject } from '@/lib/dynamic-image-upload-policy'
-import { validateBoundedDynamicGif, dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 import { TODAY_IMAGE_MAX_FILE_SIZE, isTodayImageMimeType } from '@/lib/today-image'
 
 export const runtime = 'nodejs'
@@ -42,18 +42,20 @@ export async function POST(request: Request) {
   let input: Buffer
   let metadata: Metadata
   let generated: Awaited<ReturnType<typeof createImageVariants>> | null = null
-  let dynamicOriginal: ReturnType<typeof originalDynamicImageObject> | null = null
+  let dynamicAuth: Awaited<ReturnType<typeof authorizeDynamicImageUpload>> | null = null
   try {
     input = Buffer.from(await file.arrayBuffer())
     const image = sharp(input, { animated: true, failOn: 'none', limitInputPixels: 30_000_000 })
     metadata = await image.metadata()
-    const decision = decideDynamicUpload(guard.user, 'today-image', { format: metadata.format || '', animated: isAnimatedImageInput(input, metadata) })
+    const auth=await authorizeDynamicImageUpload(guard.user,'today-image',{format:metadata.format||'',animated:isAnimatedImageInput(input,metadata)})
+    const decision=auth.decision
     if (decision.action === 'deny') return NextResponse.json({ code: decision.code, message: dynamicUploadMessage(decision.code) }, { status: 403 })
     if (decision.action === 'preserve-original') {
-      await validateBoundedDynamicGif(input)
-      dynamicOriginal = originalDynamicImageObject('today/' + guard.user.id + '/'+randomUUID(), input, decision)
+      dynamicAuth=auth
     } else generated = await createImageVariants(input, { sourceMaxWidth: 2000, sourceMaxHeight: 1400, sourceQuality: 84, variants: ['thumb-md', 'card', 'large'] })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
+    if(error instanceof ImageNormalizeError)return NextResponse.json({message:error.message},{status:400})
     if (!(error instanceof ImageNormalizeError)) {
       console.error('[today-image.normalize]', { errorName: error instanceof Error ? error.name : 'UnknownError' })
     }
@@ -61,10 +63,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    if (dynamicOriginal) {
-      const url = publicImageUrl(await uploadSiteImage(dynamicOriginal))
+    if(dynamicAuth){
+      const url=publicImageUrl(await withOriginalDynamicGif(guard.user,'today-image','today/'+guard.user.id+'/'+ randomUUID(),input,dynamicAuth,uploadSiteImage))
       if (!url) return NextResponse.json({ message: '图片 URL 无效' }, { status: 502 })
-      return NextResponse.json({ url, mimeType: dynamicOriginal.contentType, format: 'gif' })
+      return NextResponse.json({ url, mimeType: 'image/gif', format: 'gif' })
     }
     if (!generated) throw new Error('image normalization absent')
     const uploadResult = await uploadImageVariantFamily({
@@ -78,6 +80,8 @@ export async function POST(request: Request) {
     if (!url) return NextResponse.json({ message: '图片上传结果无效，请重试' }, { status: 502 })
     return NextResponse.json({ url, mimeType: 'image/webp', format: 'webp' })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
+    if(error instanceof ImageNormalizeError)return NextResponse.json({message:error.message},{status:400})
     if (!(error instanceof SiteMediaStorageError)) {
       console.error('[today-image.upload]', { errorName: error instanceof Error ? error.name : 'UnknownError' })
     }

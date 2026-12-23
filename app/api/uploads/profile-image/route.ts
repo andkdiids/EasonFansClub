@@ -9,8 +9,8 @@ import { invalidateCurrentUserCache } from '@/lib/auth'
 import { isDefaultAvatarUrl } from '@/lib/default-avatars'
 import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
-import { decideDynamicUpload, originalDynamicImageObject } from '@/lib/dynamic-image-upload-policy'
-import { validateBoundedDynamicGif, dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 
 export const runtime = 'nodejs'
 
@@ -121,14 +121,16 @@ export async function POST(request: Request) {
     const rawBuffer = Buffer.from(await file.arrayBuffer())
     const decoded = await sharp(rawBuffer, { animated: true, failOn: 'none', limitInputPixels: 100_000_000 }).metadata()
     const variants = kind === 'avatar' ? ['avatar-sm', 'avatar-md'] as const : ['large'] as const
-    const decision = decideDynamicUpload(guard.user, kind === 'avatar' ? 'avatar' : 'profile-background', { format: decoded.format || '', animated: isAnimatedImageInput(rawBuffer, decoded) })
+    const moduleScope=kind==='avatar'?'avatar':'profile-background'
+    const auth=await authorizeDynamicImageUpload(guard.user,moduleScope,{format:decoded.format||'',animated:isAnimatedImageInput(rawBuffer,decoded)})
+    const decision=auth.decision
     if (decision.action === 'deny') return NextResponse.json({ code: decision.code, message: dynamicUploadMessage(decision.code) }, { status: 403 })
     if (decision.action === 'preserve-original') {
-      await validateBoundedDynamicGif(rawBuffer)
-      const original = originalDynamicImageObject(objectPath.replace(/\/source\.webp$/, ''), rawBuffer, decision)
-      objectPath = original.key
-      url = await uploadToCos(original)
-      uploadedMimeType = original.contentType
+      url=await withOriginalDynamicGif(guard.user,moduleScope,objectPath.replace(/\/source\.webp$/,''),rawBuffer,auth,async original=>{
+        objectPath=original.key
+        uploadedMimeType=original.contentType
+        return uploadToCos(original)
+      })
     } else {
       const generated = await createImageVariants(rawBuffer, {
         sourceMaxWidth: kind === 'avatar' ? 512 : 1920,
@@ -148,6 +150,7 @@ export async function POST(request: Request) {
 
   } catch (error) {
 
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
     if (error instanceof ImageNormalizeError) {
       return NextResponse.json({ message: error.message }, { status: 400 })
     }

@@ -1,3 +1,4 @@
+import { isDynamicAvatarFrameReference, verifyAvatarFrameGifReceipt } from '@/lib/avatar-frame-gif-receipt'
 import { parseTemplateEffects } from '@/lib/avatar-frame-effects-server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -74,6 +75,8 @@ export async function POST(request: Request) {
   if (!imageUrl || !/^https?:\/\//.test(imageUrl) || !storageKey.startsWith('avatar-frames/')) {
     return NextResponse.json({ message: '请先通过后台上传透明 PNG 头像框' }, { status: 400 })
   }
+
+  if(isDynamicAvatarFrameReference(storageKey,imageUrl)&&!verifyAvatarFrameGifReceipt(input.motionReceipt,{owner:guard.user.id,key:storageKey,url:imageUrl}))return NextResponse.json({message:'GIF 头像框上传凭证无效，请重新上传'},{status:400})
 
   let validity
   try {

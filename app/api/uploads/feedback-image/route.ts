@@ -4,10 +4,10 @@ import sharp from 'sharp'
 import { publicImageUrl } from '@/lib/images'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { FEEDBACK_ALLOWED_IMAGE_TYPES, FEEDBACK_MAX_FILE_SIZE } from '@/lib/feedback'
-import { createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
+import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
-import { decideDynamicUpload, originalDynamicImageObject } from '@/lib/dynamic-image-upload-policy'
-import { validateBoundedDynamicGif, dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 import { SiteMediaStorageError, uploadSiteImage } from '@/lib/site-media-storage'
 
 export const runtime = 'nodejs'
@@ -56,20 +56,22 @@ export async function POST(request: Request) {
 
   let input: Buffer
   let generated: Awaited<ReturnType<typeof createImageVariants>> | null = null
-  let dynamicOriginal: ReturnType<typeof originalDynamicImageObject> | null = null
+  let dynamicAuth: Awaited<ReturnType<typeof authorizeDynamicImageUpload>> | null = null
   let originalContentType = 'image/webp'
   try {
     input = Buffer.from(await file.arrayBuffer())
     const image = sharp(input, { animated: true, failOn: 'none', limitInputPixels: 100_000_000 })
     const metadata = await image.metadata()
     originalContentType = imageContentType(metadata.format)
-    const decision = decideDynamicUpload(guard.user, 'feedback', { format: metadata.format || '', animated: isAnimatedImageInput(input, metadata) })
+    const auth=await authorizeDynamicImageUpload(guard.user,'feedback',{format:metadata.format||'',animated:isAnimatedImageInput(input,metadata)})
+    const decision=auth.decision
     if (decision.action === 'deny') return NextResponse.json({ code: decision.code, message: dynamicUploadMessage(decision.code) }, { status: 403 })
     if (decision.action === 'preserve-original') {
-      await validateBoundedDynamicGif(input)
-      dynamicOriginal = originalDynamicImageObject('feedback/' + guard.user.id + '/'+'feedback-' + randomUUID(), input, decision)
+      dynamicAuth=auth
     } else generated = await createImageVariants(input, { sourceMaxWidth: 1600, sourceQuality: 82, variants: ['thumb-md', 'card', 'large'] })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
+    if(error instanceof ImageNormalizeError)return NextResponse.json({message:error.message},{status:400})
     const detail = errorDetail(error)
     console.error('[feedback-image.normalize]', { ...uploadMeta, error: detail })
     return NextResponse.json({
@@ -80,10 +82,10 @@ export async function POST(request: Request) {
 
   const objectPath = `feedback/${guard.user.id}/feedback-${randomUUID()}/source.webp`
   try {
-    if (dynamicOriginal) {
-      const url = publicImageUrl(await uploadSiteImage(dynamicOriginal))
+    if(dynamicAuth){
+      const url=publicImageUrl(await withOriginalDynamicGif(guard.user,'feedback','feedback/'+guard.user.id+'/'+ 'feedback-'+randomUUID(),input,dynamicAuth,uploadSiteImage))
       if (!url) return NextResponse.json({ message: '图片 URL 无效' }, { status: 502 })
-      return NextResponse.json({ url, mimeType: dynamicOriginal.contentType })
+      return NextResponse.json({ url, mimeType: 'image/gif' })
     }
     if (!generated) throw new Error('image normalization absent')
     const family = await uploadImageVariantFamily({
@@ -100,6 +102,8 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ url, mimeType: 'image/webp' })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
+    if(error instanceof ImageNormalizeError)return NextResponse.json({message:error.message},{status:400})
     const detail = error instanceof SiteMediaStorageError ? error.detail || error.message : errorDetail(error)
     console.error('[feedback-image.upload]', {
       ...uploadMeta,

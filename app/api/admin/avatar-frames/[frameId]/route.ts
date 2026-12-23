@@ -1,3 +1,4 @@
+import { isDynamicAvatarFrameReference, verifyAvatarFrameGifReceipt } from '@/lib/avatar-frame-gif-receipt'
 import { parseTemplateEffects } from '@/lib/avatar-frame-effects-server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -55,6 +56,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
     if (!imageUrl || !/^https?:\/\//.test(imageUrl) || !storageKey.startsWith('avatar-frames/')) {
       return NextResponse.json({ message: '请先通过后台上传透明 PNG 头像框' }, { status: 400 })
     }
+    if((imageUrl!==current.imageUrl||storageKey!==current.storageKey)&&isDynamicAvatarFrameReference(storageKey,imageUrl)&&!verifyAvatarFrameGifReceipt(input.motionReceipt,{owner:guard.user.id,key:storageKey,url:imageUrl}))return NextResponse.json({message:'GIF 头像框上传凭证无效，请重新上传'},{status:400})
     data.imageUrl = imageUrl
     data.storageKey = storageKey
   }
@@ -118,7 +120,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ fr
   }
   const updated = await prisma.avatarFrame.update({ where: { id: frameId }, data, select: avatarFrameAdminSelect })
   // 素材被替换时清理旧对象；旧定义已无任何引用，删除历史对象不会影响发放记录。
-  if (data.storageKey && current.storageKey && data.storageKey !== current.storageKey) {
+  if (data.storageKey && current.storageKey && data.storageKey !== current.storageKey && !isDynamicAvatarFrameReference(current.storageKey)) {
     await deleteFromCos(current.storageKey).catch((error) => {
       console.error('[avatar-frame.update] delete old asset failed', { frameId, error })
     })
@@ -152,7 +154,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ f
   }
 
   await prisma.avatarFrame.delete({ where: { id: frameId } })
-  if (frame.storageKey) {
+  if (frame.storageKey && !isDynamicAvatarFrameReference(frame.storageKey)) {
     await deleteFromCos(frame.storageKey).catch((error) => {
       console.error('[avatar-frame.delete] delete asset failed', { frameId, error })
     })
