@@ -349,7 +349,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       assert.equal((await nativeDraftRequest('GET',draftQaPath)).status,404)
       await page.goto(origin+'/drafts',{waitUntil:'domcontentloaded',timeout:120000})
       await waitIdentity(page,a.id)
-      const confirmed=page.waitForEvent('dialog',{timeout:30000}).then(async dialog=>{assert.equal(dialog.type(),'confirm');await dialog.accept()})
+      const confirmed=page.waitForEvent('dialog',{timeout:30000}).then(async dialog=>{assert.equal(dialog.type(),'confirm');assert.match(dialog.message(),/iOS App/);assert.match(dialog.message(),/發布任何新帖/);assert.match(dialog.message(),/不能切回舊版草稿箱/);await dialog.accept()})
       const enroll=page.waitForResponse(res=>res.url()===origin+draftQaPath&&res.request().method()==='POST',{timeout:30000})
       await page.getByRole('button',{name:'啟用新版草稿箱'}).click()
       await confirmed
@@ -440,6 +440,8 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       assert.equal(removed.status(),200);assert.deepEqual((await removed.json()).deleted,[draftQaId])
       const gone=await nativeDraftRequest('GET');assert.equal(gone.status,200);assert.equal((await gone.json()).drafts[0]?.state,'DELETED')
       assert.equal((await nativeDraftRequest('PUT',draftQaPath,draftQaBody)).status,409)
+      assert.equal((await nativeDraftRequest('PUT',draftQaPath,{...draftQaBody,title:'offline stale autosave',expectedVersion:1})).status,409)
+      assert.equal((await (await nativeDraftRequest('GET')).json()).drafts[0]?.state,'DELETED')
       console.info('[isolated actual Next drafts] native create → Web same-owner read; B cannot read/delete; old generation rejected; Web exact delete → native tombstone/no resurrection')
       return
     }

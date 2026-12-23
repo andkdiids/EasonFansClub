@@ -117,6 +117,7 @@ test('V2 draft API: exact ownership, safe legacy import, batch CAS, real publish
     assert.equal((await send('DELETE',slug,selection)).status,200)
     assert.equal((await send('DELETE',slug,selection)).status,200)
     assert.equal((await send('PUT',slug,{...body,draftId:id,expectedVersion:null})).status,409)
+    assert.equal((await send('PUT',slug,{...body,title:'offline stale autosave',draftId:id,expectedVersion:1})).status,409)
     assert.equal((await (await send('GET',slug,undefined,{query:'?id='+id})).json()).drafts[0].state,'DELETED')
     const publishId=randomUUID()
     assert.equal((await send('PUT',slug,{...body,draftId:publishId,expectedVersion:null})).status,200)
@@ -126,6 +127,11 @@ test('V2 draft API: exact ownership, safe legacy import, batch CAS, real publish
     assert.ok(results.every(x=>[200,201].includes(x.status)),await Promise.all(results.map(async x=>x.status+':'+await x.clone().text())).then(v=>v.join('; ')))
     assert.equal(await prisma.post.count({where:{authorId:slug}}),1)
     assert.equal((await prisma.postDraftLifecycle.findUniqueOrThrow({where:{id:publishId}})).state,'PUBLISHED')
+    assert.equal((await send('PUT',slug,{...body,title:'offline stale autosave',draftId:publishId,expectedVersion:1})).status,409)
+    assert.equal((await send('PUT',slug,{...body,draftId:publishId,expectedVersion:null})).status,409)
+    const publishedTombstone=(await (await send('GET',slug,undefined,{query:'?id='+publishId})).json()).drafts[0]
+    assert.equal(publishedTombstone.state,'PUBLISHED')
+    assert.equal(await prisma.post.count({where:{authorId:slug}}),1)
     assert.equal((await submit(randomUUID())).status,409)
     const asyncId=randomUUID()
     const pending={id:asyncId,version:1}
