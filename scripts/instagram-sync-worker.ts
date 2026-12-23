@@ -18,6 +18,7 @@ import { fillOneArchivedVideoPoster } from '@/lib/anywhere-door/archived-video-p
 const POSTER_CHECK_INTERVAL_MS = 5 * 60 * 1000
 let nextPosterCheck = 0
 let stopping = false
+const activityGifShutdown=new AbortController()
 
 async function checkHomepageVideoPoster() {
   if (stopping || !isAnywhereDoorEnabled() || Date.now() < nextPosterCheck) return
@@ -37,6 +38,7 @@ async function checkHomepageVideoPoster() {
 let wakeCurrentWait: (() => void) | null = null
 function requestStop() {
   stopping = true
+  activityGifShutdown.abort()
   wakeCurrentWait?.()
 }
 process.once('SIGTERM', requestStop)
@@ -57,7 +59,7 @@ function waitOrStop(milliseconds: number) {
   })
 }
 
-const postVideoLoop = createWebPostVideoLoop(async () => {
+async function postVideoStep():Promise<'busy'|'idle'> {
   if (stopping || !isWebPostVideoProcessorConfigured()) return 'idle'
   try {
     const attempt = await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld, processOneWebPostVideo)
@@ -68,8 +70,21 @@ const postVideoLoop = createWebPostVideoLoop(async () => {
     console.warn('[web-post-video.worker]', { status: 'unavailable' })
     return 'idle'
   }
+}
+const postVideoLoop = createWebPostVideoLoop(async () => {
+  const video=await postVideoStep()
+  if(video==='busy'||stopping||process.env.ACTIVITY_GIF_ASYNC_ENABLED!=='1')return video
+  try{
+    const {processOneActivityGifJob}=await import('@/lib/activity-gif-worker')
+    const {default:ffmpeg}=await import('@ffmpeg-installer/ffmpeg')
+    const attempt=await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld,()=>processOneActivityGifJob(ffmpeg.path,activityGifShutdown.signal))
+    if(!attempt.held&&attempt.result!=='idle'){
+      console.info('[activity-gif.worker]',{status:attempt.result})
+      return 'busy'
+    }
+  }catch{console.warn('[activity-gif.worker]',{status:'unavailable'})}
+  return 'idle'
 })
-
 async function main() {
   const stopWatch = watchWebPostVideoWork(postVideoLoop.wake)
   postVideoLoop.wake()

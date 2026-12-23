@@ -16,11 +16,11 @@ export function badgeGifPartLength(bytes:number, index:number) {
   if(!Number.isSafeInteger(bytes)||bytes<14||bytes>BADGE_GIF_MAX_SOURCE_BYTES||!Number.isSafeInteger(index)||index<0||index>=badgeGifPartCount(bytes)) throw err('BADGE_GIF_PART_INVALID',400)
   return Math.min(BADGE_GIF_PART_BYTES,bytes-index*BADGE_GIF_PART_BYTES)
 }
-export function createBadgeGifPartStore(root=process.env.BADGE_GIF_SOURCE_DIR?.trim()) {
+export function createBadgeGifPartStore(root=process.env.BADGE_GIF_SOURCE_DIR?.trim(),prefix:'parts-'|'activity-parts-'='parts-') {
   if(!root||!isAbsolute(root))return null
   async function folder(id:string, create=false){
     if(!uuid.test(id)||await realpath(root!)!==root)throw err('BADGE_GIF_PART_INVALID',400)
-    const path=join(root!,'parts-'+id)
+    const path=join(root!,prefix+id)
     if(create)await mkdir(path,{mode:0o700}).catch((e:NodeJS.ErrnoException)=>{if(e.code!=='EEXIST')throw e})
     if(await realpath(path)!==path)throw err('BADGE_GIF_STORAGE_UNAVAILABLE',503)
     return path
@@ -31,7 +31,7 @@ export function createBadgeGifPartStore(root=process.env.BADGE_GIF_SOURCE_DIR?.t
     return createHash('sha256').update(await readFile(path)).digest('hex')
   }
   return {
-    async ids(){if(await realpath(root!)!==root)throw err('BADGE_GIF_STORAGE_UNAVAILABLE',503);return (await readdir(root!)).filter(name=>name.startsWith('parts-')&&uuid.test(name.slice(6))).map(name=>name.slice(6))},
+    async ids(){if(await realpath(root!)!==root)throw err('BADGE_GIF_STORAGE_UNAVAILABLE',503);return (await readdir(root!)).filter(name=>name.startsWith(prefix)&&uuid.test(name.slice(prefix.length))).map(name=>name.slice(prefix.length))},
     async ensure(id:string){await folder(id,true)},
     async contains(id:string){return Boolean(await folder(id).catch(()=>null))},
     async freeBytes(){const disk=await statfs(root!);return Number(disk.bavail)*Number(disk.bsize)},

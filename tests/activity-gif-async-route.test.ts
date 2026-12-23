@@ -1,0 +1,90 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import Module from 'node:module'
+import { createHash,randomUUID } from 'node:crypto'
+import { mkdtemp,realpath,rm,readFile,writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import ffmpeg from '@ffmpeg-installer/ffmpeg'
+import { BADGE_GIF_PART_BYTES,createBadgeGifPartStore } from '../lib/badge-gif-parts'
+type Row={key:string;group:string;value:string;updatedAt:Date}
+test('actual large activity GIF route resumes and separate normal worker verifies every original frame before COS publication',async()=>{
+ const loader=Module as unknown as {_load:(request:string,parent?:unknown,isMain?:boolean)=>unknown},load=loader._load
+ const root=await realpath(await mkdtemp(join(tmpdir(),'ecfc-activity-gif-')))
+ const rows=new Map<string,Row>(),actor={id:'admin-a',role:'ADMIN'}
+ const table={
+   findUnique:async({where}:{where:{key:string}})=>rows.get(where.key)||null,
+   findMany:async({where}:{where:{group:string;OR?:{value:{contains:string}}[]}})=>[...rows.values()].filter(row=>row.group===where.group&&(!where.OR||where.OR.some(x=>row.value.includes(x.value.contains)))),
+   create:async({data}:{data:Row})=>{const row={...data,updatedAt:new Date()};rows.set(row.key,row);return row},
+   updateMany:async({where,data}:{where:{key:string;group:string;updatedAt:Date};data:{value:string;updatedAt:Date}})=>{const row=rows.get(where.key);if(!row||row.updatedAt.getTime()!==where.updatedAt.getTime()||row.group!==where.group)return {count:0};rows.set(row.key,{...row,...data});return {count:1}},
+ }
+ const db={siteSetting:table,user:{findUnique:async()=>({id:'admin-a',role:'ADMIN',status:'ACTIVE',isDeleted:false})},$transaction:async(fn:(tx:{siteSetting:typeof table})=>unknown)=>fn({siteSetting:table})}
+ try{
+   process.env.BADGE_GIF_SOURCE_DIR=root
+   loader._load=function(req,parent,isMain){
+     if(req==='@/lib/prisma'||req==='./prisma')return {prisma:db}
+     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireAdmin:async()=>actor.role==='ADMIN'?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
+     if(req==='./admin-permissions')return {hasAdminPermission:async()=>true}
+     return load.call(this,req,parent,isMain)
+   }
+   const route=await import('../app/api/uploads/activity-image/chunks/route')
+   const id=randomUUID(),gif=Buffer.from('47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030102000021f90401070000002c000000000100010000020244010021f904010d0000002c00000000010001000002024c01003b','hex')
+   const comments=Buffer.concat([Buffer.from([0x21,0xfe]),...Array.from({length:22000},()=>Buffer.concat([Buffer.from([255]),Buffer.alloc(255,32)])),Buffer.from([0])])
+   const raw=Buffer.concat([gif.subarray(0,-1),comments,Buffer.from([0x3b])])
+   assert.ok(raw.length>5*1024*1024)
+   const digest=(b:Buffer)=>createHash('sha256').update(b).digest('hex')
+   async function send(action:string,method:'POST'|'PUT'|'GET'='POST',other:Record<string,string>={},part?:Buffer){
+     return route[method](new Request('https://ecfc.invalid/api/uploads/activity-image/chunks?'+new URLSearchParams({action,id,...other}),{method,body:part?new Uint8Array(part):undefined,headers:part?{'Content-Type':'application/octet-stream'}:undefined}))
+   }
+   delete process.env.ACTIVITY_GIF_ASYNC_ENABLED
+   assert.equal((await send('init','POST',{bytes:String(raw.length)})).status,404)
+   process.env.ACTIVITY_GIF_ASYNC_ENABLED='1'
+   actor.role='USER';assert.equal((await send('init','POST',{bytes:String(raw.length)})).status,403);actor.role='ADMIN'
+   assert.equal((await send('init','POST',{bytes:String(raw.length)})).status,200)
+   actor.id='admin-b';assert.equal((await send('status','GET')).status,404);actor.id='admin-a'
+   const first=raw.subarray(0,BADGE_GIF_PART_BYTES),second=raw.subarray(BADGE_GIF_PART_BYTES)
+   assert.equal((await send('part','PUT',{index:'0',sha256:digest(first)},first)).status,200)
+   assert.equal((await send('complete')).status,409)
+   assert.deepEqual((await (await send('status','GET')).json()).parts,[{index:0,sha256:digest(first)}])
+   assert.equal((await send('part','PUT',{index:'1',sha256:digest(second)},second)).status,200)
+   assert.equal((await send('complete')).status,202)
+   assert.equal((await send('complete')).status,202)
+   const before=await (await send('status','GET')).json()
+   assert.equal(before.state,'QUEUED');assert.equal(before.url,null)
+   const {processOneActivityGifJob}=await import('../lib/activity-gif-worker')
+   let uploadCount=0
+   const url='https://media.fixture.invalid/activities/'+id+'/motion-original.gif'
+   const workerUpload=async(p:{key:string;body:Buffer;contentType?:string})=>{
+     assert.equal(p.key,'activities/'+id+'/motion-original.gif');assert.equal(p.contentType,'image/gif');assert.deepEqual(p.body,raw);uploadCount++
+     if(uploadCount===1)throw new Error('fixture network failure')
+     return url
+   }
+   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,workerUpload),'retry')
+   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,workerUpload),'ready')
+   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,workerUpload),'idle')
+   const after=await (await send('status','GET')).json()
+   assert.equal(after.state,'READY');assert.equal(after.url,url);assert.equal(uploadCount,2)
+   assert.deepEqual(await readFile(join(root,'activity-'+id+'.gif')),raw)
+   assert.equal(rows.size,1)
+   const expired=randomUUID(),unknown=randomUUID(),active=randomUUID()
+   const {initActivityGifJob,leaseActivityGifUpload}=await import('../lib/activity-gif-jobs')
+   const parts=createBadgeGifPartStore(root,'activity-parts-')!
+   for(const tempId of [expired,active]){
+     await initActivityGifJob(tempId,'admin-a',gif.length)
+     await parts.ensure(tempId)
+     await parts.put(tempId,gif.length,0,digest(gif),new Request('http://localhost',{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:new Uint8Array(gif)}))
+     await writeFile(join(root,'activity-'+tempId+'.gif'),gif)
+   }
+   await leaseActivityGifUpload(active,'admin-a')
+   for(const tempId of [expired,active]){const row=rows.get('media.activityGifJob.'+tempId)!;row.value=JSON.stringify({...JSON.parse(row.value),created:Date.now()-26*60*60*1000})}
+   await parts.ensure(unknown)
+   const {sweepExpiredActivityGifParts}=await import('../lib/activity-gif-maintenance')
+   assert.equal(await sweepExpiredActivityGifParts(parts),1)
+   assert.equal(await parts.contains(expired),false);assert.equal(await parts.contains(active),true);assert.equal(await parts.contains(unknown),true)
+   assert.deepEqual(await readFile(join(root,'activity-'+expired+'.gif')),gif)
+   assert.deepEqual(await readFile(join(root,'activity-'+id+'.gif')),raw)
+ }finally{
+   loader._load=load;delete process.env.BADGE_GIF_SOURCE_DIR;delete process.env.ACTIVITY_GIF_ASYNC_ENABLED
+   await rm(root,{recursive:true,force:true})
+ }
+})

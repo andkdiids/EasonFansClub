@@ -80,7 +80,7 @@ test('real resumable route verifies administrator, ownership, partition and exac
     process.env.DAILY_JOB_SECRET='fixture-secret'
     assert.equal((await maintenance.POST(new Request('http://localhost',{method:'POST',headers:{'x-daily-job-secret':'wrong'}}))).status,403)
     const result=await maintenance.POST(new Request('http://localhost',{method:'POST',headers:{'x-daily-job-secret':'fixture-secret'}}))
-    assert.equal(result.status,200);assert.deepEqual(await result.json(),{cleaned:1})
+    assert.equal(result.status,200);assert.deepEqual(await result.json(),{cleaned:1,activityCleaned:0})
     assert.equal(rows.find(r=>r.id===expired)?.state,'FAILED')
     assert.equal(rows.find(r=>r.id===active)?.state,'UPLOADING')
     assert.equal(await store.contains(expired),false);assert.equal(await store.contains(active),true);assert.equal(await store.contains(unknown),true)
