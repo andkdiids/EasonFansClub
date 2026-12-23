@@ -8,6 +8,7 @@ import { frameOfferIsClaimable, officialFrameOfferSchema, type OfficialFrameCond
 import { ClaimOfficialFrameButton } from './ClaimOfficialFrameButton'
 
 const descriptions: Record<OfficialFrameCondition['kind'], string> = {
+  ANNUAL_MEMOIR_SHARE_APPROVED: '年度报告分享审核通过',
   CHECKIN_DATE: '指定日正式挂号', CHECKIN_TOTAL: '累计挂号', CHECKIN_STREAK: '连续挂号',
   PRESCRIPTION: '领取处方', POST: '发布有效帖子', COMMENT: '有效回复记账', DAILY_ALL_TASKS: '完成核心日常',
   GAME: '完成指定游戏', BADGE: '获得指定勋章', ACTIVITY: '完成指定活动', MEMOIR: '生成年度报告',

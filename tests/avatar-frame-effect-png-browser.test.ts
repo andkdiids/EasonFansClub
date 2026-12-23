@@ -84,3 +84,53 @@ test('real editor and wear renderer agree across sizes without resizing avatar o
     }
   } finally { await browser.close() }
 })
+
+const particleUrl = 'https://png-test-123.cos.ap-guangzhou.myqcloud.com/avatar-frame-particles/2026-12/12345678-1234-1234-1234-123456789abc.png'
+const originalProgram = [
+  "import {createRoot} from 'react-dom/client'",
+  "import {useState} from 'react'",
+  "import {FrameEffectsEditor} from './app/admin/avatar-frames/FrameEffectsEditor'",
+  "import {normalizeAvatarFrameEffects} from './lib/avatar-frame-effects'",
+  "const base = { frameScale: 1, avatarOffsetX: 0, avatarOffsetY: 0, avatarScale: 1, imageUrl:'/face.svg', name:'Fixture' }",
+  "function Case() { const [config,setConfig] = useState(normalizeAvatarFrameEffects({enabled:true,effects:[{ type:'COIN_RISE',count:2,speed:2,offsetX:13,offsetY:-5 }]})); return <main style={{padding:8}}><FrameEffectsEditor frames={[]} form={{...base,effects:config}} avatarUrl='/face.svg' onChange={setConfig} pngOverlayUploads={true}/><pre id='config' style={{display:'none'}}>{JSON.stringify(config)}</pre></main> }",
+  "createRoot(document.getElementById('root')).render(<Case/>)",
+].join('\n')
+
+test('original editor uploads a non-square particle at phone widths and replaces only its asset', {
+  skip: process.env.AVATAR_FRAME_EFFECT_PNG_BROWSER_QA !== '1', timeout: 120_000,
+}, async () => {
+  const [code,css,png] = await Promise.all([buildFixtureBundle(originalProgram),productionCss(),
+    sharp({create:{width:665,height:806,channels:4,background:{r:210,g:40,b:60,alpha:.6}}}).png().toBuffer()])
+  const browser=await chromium.launch()
+  try {
+    for(const width of [320,390]) {
+      const context=await browser.newContext({viewport:{width,height:800}})
+      try {
+        await serveShell(context,css+'\n'+code.css)
+        await context.route('**/face.svg',route=>route.fulfill({contentType:'image/svg+xml',body:face}))
+        await context.route(particleUrl,route=>route.fulfill({contentType:'image/png',body:png}))
+        let uploads=0
+        await context.route('**/api/admin/avatar-frames/upload', async route=>{
+          uploads++; assert.equal(route.request().method(),'POST')
+          const multipart=route.request().postDataBuffer()!
+          assert.ok(multipart.includes(png)); assert.ok(multipart.includes(Buffer.from('particle')))
+          await route.fulfill({status:200,json:{imageUrl:particleUrl,width:665,height:806}})
+        })
+        const page=await context.newPage();await page.goto('http://post-qa.test/');await page.addScriptTag({content:code.js})
+        const input=page.getByLabel(/自定义透明 PNG/);await input.waitFor()
+        assert.equal(await page.getByLabel('添加特效 PNG').count(),0)
+        const readConfig=async()=>JSON.parse(await page.locator('#config').textContent()||'{}')
+        const old=await readConfig();const response=page.waitForResponse('**/api/admin/avatar-frames/upload')
+        await input.setInputFiles({name:'tall.png',mimeType:'image/png',buffer:png});assert.equal((await response).status(),200)
+        const art=page.locator('.avatar-effect-coin-rise img:visible').first();await art.waitFor()
+        await page.waitForFunction(()=>Array.from(document.querySelectorAll<HTMLImageElement>('.avatar-effect-coin-rise img')).some(i=>i.naturalWidth===665&&i.naturalHeight===806))
+        assert.equal(await art.evaluate(i=>getComputedStyle(i).objectFit),'contain')
+        assert.deepEqual((await readConfig()).effects,[{...old.effects[0],assetUrl:particleUrl}])
+        assert.equal((await readConfig()).pngOverlays?.length||0,0);assert.equal(uploads,1)
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
+        await page.getByRole('button',{name:'恢复内置素材'}).click()
+        assert.deepEqual((await readConfig()).effects,[{...old.effects[0],assetUrl:null}])
+      } finally {await context.close()}
+    }
+  } finally {await browser.close()}
+})

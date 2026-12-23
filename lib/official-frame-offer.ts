@@ -6,7 +6,7 @@ export type OfficialFrameCondition =
   | { kind: 'CHECKIN_DATE'; date: string }
   | { kind: CountKind; count: number }
   | { kind: 'GAME'; game: string; count: number }
-  | { kind: 'BADGE' | 'ACTIVITY'; id: string }
+  | { kind: 'BADGE' | 'ACTIVITY' | 'ANNUAL_MEMOIR_SHARE_APPROVED'; id: string }
   | { kind: 'MEMOIR'; year: number }
 export type OfficialFrameOffer = {
   rotation: 'ALL' | 'ANY'
@@ -64,7 +64,7 @@ function parseCondition(value: unknown): OfficialFrameCondition {
     exact(row, ['kind', 'game', 'count'])
     return { kind, game: reference(row.game), count: bounded(row.count, 1, 3650) }
   }
-  if (kind === 'BADGE' || kind === 'ACTIVITY') {
+  if (kind === 'BADGE' || kind === 'ACTIVITY' || kind === 'ANNUAL_MEMOIR_SHARE_APPROVED') {
     exact(row, ['kind', 'id'])
     return { kind, id: reference(row.id) }
   }

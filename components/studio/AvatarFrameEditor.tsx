@@ -14,7 +14,7 @@ import styles from './avatar-frame-workbench.module.css'
 type Workspace = ReturnType<typeof useAvatarFrameWorkspace>
 type LibraryTab = 'body' | 'decorations' | 'uploads'
 type Panel = 'materials' | 'properties' | 'layers'
-type AvatarProps = { avatarUrl?: string | null; viewerUid?: number;viewerId?:string; projectId?: string }
+type AvatarProps = { avatarUrl?: string | null; viewerUid?: number;viewerId?:string; projectId?: string; fresh?: string }
 
 function Dropzone({ kind, accept, title, subtitle, onFiles }: {
   kind: 'body' | 'decorations'; accept: string; title: string; subtitle: string; onFiles: (files: File[]) => void
@@ -283,8 +283,8 @@ function WorkDialog({ panel, children, close }: { panel: Panel; children: ReactN
   </dialog>
 }
 
-export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId }: AvatarProps) {
-  const w = useAvatarFrameWorkspace({ viewerUid,projectId }), draft = w.draft
+export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId,fresh }: AvatarProps) {
+  const w = useAvatarFrameWorkspace({ viewerUid,projectId,fresh }), draft = w.draft
   const accountFrameCallbacks=useRef({status:():AccountDraftStatus=>'busy',save:async():Promise<boolean>=>false,discard:():boolean=>false,fingerprint:():string=>''})
   accountFrameCallbacks.current={
     status:()=>{
@@ -337,6 +337,7 @@ export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId }: Av
       <div className={styles.identity}><Link href="/studio" aria-label="返回创作平台" className={styles.back}>← <span>创作平台</span></Link><div><h1>头像框制作</h1><span className={styles.workName}>{draft.title || '未命名头像框'}</span></div></div>
       <div className={styles.toolbar}>
         <span className={styles.saveStatus} role="status">{draftState}</span>
+        <button type="button" disabled={!draft.ready || draft.busy || w.editing || w.uploading || w.exporting} onClick={() => void draft.startFresh()}>新建头像框</button>
         <button type="button" disabled={!w.editable || !w.canUndo} onClick={w.undo}>撤销</button>
         <button type="button" disabled={!w.editable || !w.canRedo} onClick={w.redo}>重做</button>
         <button type="button" disabled={!w.editable || !w.doc.layers.length} onClick={() => {

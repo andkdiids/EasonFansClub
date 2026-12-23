@@ -29,6 +29,7 @@ export async function loadFrameQueue(status: ReviewStatus | 'ALL', keyword: stri
       Creator: { select: { id: true, uid: true, nickname: true } },
       FinalAsset: { select: { id: true, ownerId: true, purpose: true } },
       ActiveProduct: { select: { avatarFrameId: true } },
+      Project: { select: { FrameMarketProduct: { select: { activeSubmissionId: true, AvatarFrame: { select: { name: true } } } } } },
       AssetReferences: { orderBy: { id: 'asc' }, select: { Asset: { select: { id: true, ownerId: true, purpose: true } } } },
     },
   })
@@ -65,7 +66,7 @@ export async function loadFrameQueue(status: ReviewStatus | 'ALL', keyword: stri
       authorId: row.creatorId, createdAt: row.submittedAt.toISOString(), status: pending ? 'PENDING' : row.status as ReviewStatus,
       cover: null, media: [...media.values()], summary: row.description, category: '头像框制作',
       relatedEntity: 'avatar-frame', reviewedAt: pending ? null : row.reviewedAt?.toISOString() ?? null, rejectReason: row.rejectReason, reviewer: null,
-      frameReview: { projectId: row.projectId, publishing },
+      frameReview: { projectId: row.projectId, publishing, ...(row.Project.FrameMarketProduct ? { published: { id: row.Project.FrameMarketProduct.activeSubmissionId, name: row.Project.FrameMarketProduct.AvatarFrame.name } } : {}) },
       actions: { approve: pending, reject: row.status === 'PENDING', edit: Boolean(frameManagementUrl), delete: false, editUrl: frameManagementUrl },
     }
   })
