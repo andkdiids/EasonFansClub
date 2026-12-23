@@ -14,6 +14,10 @@ import * as receipt from '../lib/avatar-frame-effect-png-receipt'
 import * as config from '../lib/avatar-frame-effects'
 import * as frame from '../lib/avatar-frame'
 import * as admin from '../lib/avatar-frame-admin'
+import * as dynamicBoundary from '../lib/dynamic-image-upload-boundary'
+import * as dynamicValidation from '../lib/dynamic-image-original-validation'
+import * as gifReceipt from '../lib/avatar-frame-gif-receipt'
+import { ImageNormalizeError } from '../lib/image-webp'
 import * as validation from '../lib/avatar-frame-image-validation'
 
 type Handler = (request: Request, context: { params: Promise<{ frameId: string }> }) => Promise<Response>
@@ -86,6 +90,7 @@ test('isolated HTTP invokes actual upload, admin create and patch handlers with 
     'next/server': { NextResponse }, '@/lib/security': security, '@/lib/tencent-cos': storage,
     '@/lib/avatar-frame-effect-png-upload': pngUpload, '@/lib/avatar-frame-effect-png-receipt': receipt,
     '@/lib/avatar-frame-effects-server': parser, '@/lib/prisma': { prisma: db }, '@/lib/avatar-frame': frame,
+    '@/lib/dynamic-image-upload-boundary': dynamicBoundary, '@/lib/dynamic-image-original-validation': dynamicValidation, '@/lib/avatar-frame-gif-receipt': gifReceipt, '@/lib/image-webp': { ImageNormalizeError },
     '@/lib/avatar-frame-image-validation': validation, '@/lib/avatar-frame-admin': admin, '@/lib/avatar-frame-service': {},
     '@/lib/avatar-frame-market': {},
   }

@@ -6,6 +6,7 @@ import { createBadgeGifSourceDisk,BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif
 import { decodedBadgeGif,readBadgeGifStructure } from './badge-gif-decoder'
 import { writeVerifiedBadgeGifSource } from './badge-gif-worker'
 import { activityGifPublicKey,activityGifSourceKey,claimActivityGifJob,finishActivityGifJob } from './activity-gif-jobs'
+import { getCosUrl } from './tencent-cos'
 import { uploadSiteImage } from './site-media-storage'
 import { getDynamicImageConfig } from './dynamic-image-config-server'
 import { prisma } from './prisma'
@@ -13,7 +14,7 @@ const budget={sourceBytes:BADGE_GIF_MAX_SOURCE_BYTES,framePixels:4_194_304,maxFr
 class InvalidSource extends Error {}
 /** Run only through the existing normal media-worker loop, serially with video;
  * its existing DB/COS permissions are used, never the restricted badge worker. */
-export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,upload=uploadSiteImage){
+export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,upload?:typeof uploadSiteImage){
   if(process.env.ACTIVITY_GIF_ASYNC_ENABLED!=='1'||signal.aborted)return 'idle'
   const storage=createBadgeGifSourceDisk()
   if(!storage)return 'idle'
@@ -21,11 +22,11 @@ export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,
   if(!config.policy.enabled)return 'idle'
   const job=await claimActivityGifJob()
   if(!job)return 'idle'
-  const token=job.leaseToken!
+  const token=job.leaseToken!,purpose=job.purpose??'activity-cover'
   let dir:string|null=null
   try{
     const owner=await prisma.user.findUnique({where:{id:job.ownerId},select:{id:true,role:true,status:true,isDeleted:true}})
-    if(!owner||owner.isDeleted||owner.status!=='ACTIVE'||!['ADMIN','SUPER_ADMIN'].includes(owner.role)||!await hasAdminPermission(owner,'activity_manage')&&!await hasAdminPermission(owner,'user_reward_manage'))throw new InvalidSource('OWNER_NO_LONGER_AUTHORIZED')
+    if(!owner||owner.isDeleted||owner.status!=='ACTIVE'||!['ADMIN','SUPER_ADMIN'].includes(owner.role)||!(purpose==='avatar-frame'?await hasAdminPermission(owner,'avatar_frame_manage'):await hasAdminPermission(owner,'activity_manage')||await hasAdminPermission(owner,'user_reward_manage')))throw new InvalidSource('OWNER_NO_LONGER_AUTHORIZED')
     dir=await mkdtemp(join(tmpdir(),'activity-gif-worker-'))
     const path=join(dir,'source.gif')
     if(!job.sha256)throw new InvalidSource('MISSING_SOURCE_DIGEST')
@@ -35,14 +36,15 @@ export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,
     try{
       const structure=await readBadgeGifStructure(path,budget)
       if(structure.width*structure.height*structure.delays.length>200_000_000)throw new InvalidSource('PIXEL_BUDGET')
+      if(purpose==='avatar-frame'&&structure.width!==structure.height)throw new InvalidSource('FRAME_NOT_SQUARE')
       let frames=0
-      for await(const frame of decodedBadgeGif(path,ffmpeg,structure,budget.timeoutMs,signal).frames){if(!frame.rgba.length)throw new InvalidSource('EMPTY_FRAME');frames++}
+      for await(const frame of decodedBadgeGif(path,ffmpeg,structure,budget.timeoutMs,signal).frames){if(!frame.rgba.length)throw new InvalidSource('EMPTY_FRAME');if(purpose==='avatar-frame'){let alpha=false;for(let i=3;i<frame.rgba.length;i+=4)if(frame.rgba[i]<255){alpha=true;break}if(!alpha)throw new InvalidSource('FRAME_NOT_TRANSPARENT')}frames++}
       if(frames!==structure.delays.length||frames<1)throw new InvalidSource('INCOMPLETE_ANIMATION')
     }catch(e){if(signal.aborted)throw e;throw new InvalidSource('GIF_STRUCTURE_OR_DECODE_INVALID')}
     signal.throwIfAborted()
     const raw=await readFile(path)
     if(raw.length!==job.bytes)throw new InvalidSource('SOURCE_SIZE_MISMATCH')
-    const url=await upload({key:activityGifPublicKey(job.id),body:raw,contentType:'image/gif'})
+    const url=await (upload??(purpose==='avatar-frame'?async params=>{await uploadSiteImage(params);return getCosUrl(params.key)}:uploadSiteImage))({key:activityGifPublicKey(job.id,job.ownerId,purpose),body:raw,contentType:'image/gif'})
     return await finishActivityGifJob(job.id,token,'ready',url)?'ready':'lease-lost'
   }catch(e){
     const outcome=e instanceof InvalidSource?'rejected':'retry'

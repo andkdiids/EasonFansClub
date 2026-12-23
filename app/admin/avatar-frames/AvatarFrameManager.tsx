@@ -236,14 +236,25 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback, p
   async function upload(file: File) {
     if (!form || activeRequest.current) return
     setError('')
-    const gif=file.type==='image/gif'
-    if (file.size > (gif?10*1024*1024:AVATAR_FRAME_MAX_FILE_SIZE)) {
+    const gif=file.type==='image/gif'||/\.gif$/i.test(file.name)
+    if (!gif&&file.size > AVATAR_FRAME_MAX_FILE_SIZE) {
       setError(`头像框不能超过 ${Math.round(AVATAR_FRAME_MAX_FILE_SIZE / 1024 / 1024)}MB`)
       return
     }
     activeRequest.current = true
     setBusy(true)
     try {
+      if(file.size>10*1024*1024){
+        const header=String.fromCharCode(...new Uint8Array(await file.slice(0,6).arrayBuffer()))
+        if(header!=='GIF87a'&&header!=='GIF89a')throw new Error('INVALID_GIF')
+        const {activityGifAsyncCapability,uploadLargeAvatarFrameGif}=await import('@/lib/activity-gif-client')
+        const limit=await activityGifAsyncCapability('/api/admin/avatar-frames/upload/chunks')
+        if(!limit||file.size>limit)throw new Error('GIF 超出当前原图上传安全预算')
+        const payload=await uploadLargeAvatarFrameGif(file)
+        setForm(current=>current?{...current,...payload}:current)
+        setMessage('GIF 原图上传完成')
+        return
+      }
       const body = new FormData()
       body.append('file', file)
       const response = await fetch('/api/admin/avatar-frames/upload', { method: 'POST', body })
