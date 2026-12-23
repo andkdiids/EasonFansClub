@@ -1,5 +1,5 @@
 const PART=4*1024*1024
-type Status={assetId:string;state:string;partBytes:number;url?:string|null;failureCode?:string|null;parts?:{index:number;sha256:string}[]}
+type Status={assetId:string;state:string;partBytes:number;url?:string|null;storageKey?:string;motionReceipt?:string;failureCode?:string|null;parts?:{index:number;sha256:string}[]}
 type Send=(action:string,method:string,other?:Record<string,string>,body?:Blob)=>Promise<Status>
 type Options<T>={endpoint:string;context:Record<string,string>;resumeNamespace:string;file:File;signal:AbortSignal;progress:(sent:number)=>void;finish:(status:Status,send:Send,forget:()=>void)=>Promise<T>}
 export async function uploadResumableGifParts<T>({endpoint,context,resumeNamespace,file,signal,progress,finish}:Options<T>):Promise<T>{

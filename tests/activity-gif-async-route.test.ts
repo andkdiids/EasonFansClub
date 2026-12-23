@@ -24,6 +24,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    loader._load=function(req,parent,isMain){
      if(req==='@/lib/prisma'||req==='./prisma')return {prisma:db}
      if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireAdmin:async()=>actor.role==='ADMIN'?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
+     if(req==='@/lib/tencent-cos')return {getCosUrl:(key:string)=>'https://media.fixture.invalid/'+key}
      if(req==='./admin-permissions')return {hasAdminPermission:async()=>true}
      return load.call(this,req,parent,isMain)
    }
@@ -66,6 +67,43 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    assert.equal(after.state,'READY');assert.equal(after.url,url);assert.equal(uploadCount,2)
    assert.deepEqual(await readFile(join(root,'activity-'+id+'.gif')),raw)
    assert.equal(rows.size,1)
+   // Same queue and disk, distinct server-owned purpose and signed receipt.
+   process.env.JWT_SECRET='synthetic-only-avatar-frame-receipt-secret-123456789'
+   const frameRoute=await import('../app/api/admin/avatar-frames/upload/chunks/route')
+   let frameId=randomUUID()
+   const transparentGif=Buffer.from('47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030102000021f90401070000002c000000000100010000020244010021f904010d0000002c00000000010001000002024401003b','hex')
+   const frameRaw=Buffer.concat([transparentGif.subarray(0,-1),comments,comments,Buffer.from([0x3b])])
+   assert.ok(frameRaw.length>10*1024*1024)
+   const frameSend=(action:string,method:'POST'|'PUT'|'GET'='POST',other:Record<string,string>={},part?:Buffer)=>frameRoute[method](new Request('https://ecfc.invalid/api/admin/avatar-frames/upload/chunks?'+new URLSearchParams({action,id:frameId,...other}),{method,body:part?new Uint8Array(part):undefined,headers:part?{'Content-Type':'application/octet-stream'}:undefined}))
+   actor.role='USER';assert.equal((await frameSend('init','POST',{bytes:String(frameRaw.length)})).status,403);actor.role='ADMIN'
+   assert.equal((await frameSend('init','POST',{bytes:String(frameRaw.length)})).status,200)
+   assert.equal((await frameRoute.GET(new Request('https://ecfc.invalid/api/admin/avatar-frames/upload/chunks?'+new URLSearchParams({action:'status',id})))).status,404)
+   actor.id='admin-b';assert.equal((await frameSend('status','GET')).status,404);actor.id='admin-a'
+   for(let offset=0,index=0;offset<frameRaw.length;offset+=BADGE_GIF_PART_BYTES,index++){
+     const part=frameRaw.subarray(offset,offset+BADGE_GIF_PART_BYTES)
+     assert.equal((await frameSend('part','PUT',{index:String(index),sha256:digest(part)},part)).status,200)
+   }
+   assert.equal((await frameSend('complete')).status,202)
+   const frameKey='avatar-frames/admin-a/'+frameId+'/motion-original.gif',frameUrl='https://media.fixture.invalid/'+frameKey
+   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,frameKey);assert.deepEqual(p.body,frameRaw);return frameUrl}),'ready')
+   const frameReady=await (await frameSend('status','GET')).json()
+   assert.equal(frameReady.storageKey,frameKey);assert.equal(frameReady.url,frameUrl)
+   const {verifyAvatarFrameGifReceipt}=await import('../lib/avatar-frame-gif-receipt')
+   assert.equal(verifyAvatarFrameGifReceipt(frameReady.motionReceipt,{owner:'admin-a',key:frameKey,url:frameUrl}),true)
+   assert.equal(verifyAvatarFrameGifReceipt(frameReady.motionReceipt,{owner:'admin-b',key:frameKey,url:frameUrl}),false)
+   // Same owner cannot use a valid activity job ID to obtain a frame receipt.
+   assert.equal((await frameRoute.POST(new Request('https://ecfc.invalid/api/admin/avatar-frames/upload/chunks?'+new URLSearchParams({action:'init',id,bytes:String(raw.length)}),{method:'POST'}))).status,404)
+   // One fully opaque frame is sufficient to reject the original, without public COS.
+   frameId=randomUUID()
+   assert.equal((await frameSend('init','POST',{bytes:String(raw.length)})).status,200)
+   for(let offset=0,index=0;offset<raw.length;offset+=BADGE_GIF_PART_BYTES,index++){
+     const part=raw.subarray(offset,offset+BADGE_GIF_PART_BYTES)
+     assert.equal((await frameSend('part','PUT',{index:String(index),sha256:digest(part)},part)).status,200)
+   }
+   assert.equal((await frameSend('complete')).status,202)
+   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async()=>{throw Error('opaque frame must not publish')}),'rejected')
+   assert.equal((await (await frameSend('status','GET')).json()).state,'REJECTED')
+   delete process.env.JWT_SECRET
    const expired=randomUUID(),unknown=randomUUID(),active=randomUUID()
    const {initActivityGifJob,leaseActivityGifUpload}=await import('../lib/activity-gif-jobs')
    const parts=createBadgeGifPartStore(root,'activity-parts-')!

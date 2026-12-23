@@ -11,17 +11,18 @@ const leaseMs=5*60*1000
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const digestPattern=/^[a-f0-9]{64}$/
 const states=['UPLOADING','QUEUED','PROCESSING','READY','FAILED','REJECTED','CANCELLED'] as const
-export type ActivityGifJob={id:string;ownerId:string;bytes:number;state:typeof states[number];created:number;sha256:string|null;leaseToken:string|null;leaseUntil:number;attempts:number;failureCode:string|null;url:string|null}
+export type AdminGifPurpose='activity-cover'|'avatar-frame'
+export type ActivityGifJob={purpose?:AdminGifPurpose;id:string;ownerId:string;bytes:number;state:typeof states[number];created:number;sha256:string|null;leaseToken:string|null;leaseUntil:number;attempts:number;failureCode:string|null;url:string|null}
 type Db=Pick<Prisma.TransactionClient,'siteSetting'>
 type RecordWithJob={job:ActivityGifJob;updatedAt:Date}
 export const activityGifSourceKey=(id:string)=>'activity-gif/raw/'+id+'/original.gif'
-export const activityGifPublicKey=(id:string)=>'activities/'+id+'/motion-original.gif'
+export const activityGifPublicKey=(id:string,ownerId?:string,purpose:AdminGifPurpose='activity-cover')=>purpose==='avatar-frame'?'avatar-frames/'+ownerId+'/'+id+'/motion-original.gif':'activities/'+id+'/motion-original.gif'
 const error=(code:string,status=409)=>new BadgeGifUploadError(status,code)
 const key=(id:string)=>prefix+id
 const active=['UPLOADING','QUEUED','PROCESSING']
 function parse(value:string,id:string):ActivityGifJob{
   const job=JSON.parse(value) as ActivityGifJob
-  if(!job||job.id!==id||!idPattern.test(id)||typeof job.ownerId!=='string'||!job.ownerId||job.ownerId.length>191||!Number.isSafeInteger(job.bytes)||job.bytes<14||job.bytes>BADGE_GIF_MAX_SOURCE_BYTES||!states.includes(job.state)||!Number.isSafeInteger(job.created)||!Number.isSafeInteger(job.leaseUntil)||!Number.isSafeInteger(job.attempts)||job.attempts<0||job.attempts>3||job.sha256!==null&&!digestPattern.test(job.sha256)||job.leaseToken!==null&&!idPattern.test(job.leaseToken)||job.url!==null&&typeof job.url!=='string')throw error('ACTIVITY_GIF_JOB_INVALID',503)
+  if(!job||job.purpose!==undefined&&!['activity-cover','avatar-frame'].includes(job.purpose)||job.id!==id||!idPattern.test(id)||typeof job.ownerId!=='string'||!job.ownerId||job.ownerId.length>191||!Number.isSafeInteger(job.bytes)||job.bytes<14||job.bytes>BADGE_GIF_MAX_SOURCE_BYTES||!states.includes(job.state)||!Number.isSafeInteger(job.created)||!Number.isSafeInteger(job.leaseUntil)||!Number.isSafeInteger(job.attempts)||job.attempts<0||job.attempts>3||job.sha256!==null&&!digestPattern.test(job.sha256)||job.leaseToken!==null&&!idPattern.test(job.leaseToken)||job.url!==null&&typeof job.url!=='string')throw error('ACTIVITY_GIF_JOB_INVALID',503)
   return job
 }
 export async function getActivityGifJob(id:string,db:Db=prisma):Promise<RecordWithJob|null>{
@@ -34,16 +35,16 @@ async function save(current:RecordWithJob,job:ActivityGifJob,db:Db=prisma){
   return result.count===1?job:null
 }
 const stateFilter=(values:string[])=>values.map(state=>({value:{contains:'"state":"'+state+'"'}}))
-export async function initActivityGifJob(id:string,ownerId:string,bytes:number){
+export async function initActivityGifJob(id:string,ownerId:string,bytes:number,purpose:AdminGifPurpose='activity-cover'){
   if(!idPattern.test(id)||!ownerId||ownerId.length>191||!Number.isSafeInteger(bytes)||bytes<14||bytes>BADGE_GIF_MAX_SOURCE_BYTES)throw error('ACTIVITY_GIF_SOURCE_BUDGET',413)
   return prisma.$transaction(async tx=>{
     const prior=await getActivityGifJob(id,tx)
-    if(prior){if(prior.job.ownerId!==ownerId||prior.job.bytes!==bytes)throw error('NOT_FOUND',404);return prior.job}
+    if(prior){if(prior.job.ownerId!==ownerId||prior.job.bytes!==bytes||(prior.job.purpose??'activity-cover')!==purpose)throw error('NOT_FOUND',404);return prior.job}
     const rows=await tx.siteSetting.findMany({where:{group,OR:stateFilter(active)},select:{key:true,value:true},take:101})
     if(rows.length>=100)throw error('ACTIVITY_GIF_UPLOAD_BUSY',503)
     const pending=rows.map(row=>parse(row.value,row.key.slice(prefix.length)))
     if(pending.filter(job=>job.ownerId===ownerId).length>=2||pending.reduce((sum,job)=>sum+job.bytes,0)+bytes>maxPending)throw error('ACTIVITY_GIF_UPLOAD_BUSY',503)
-    const job:ActivityGifJob={id,ownerId,bytes,state:'UPLOADING',created:Date.now(),sha256:null,leaseToken:null,leaseUntil:0,attempts:0,failureCode:null,url:null}
+    const job:ActivityGifJob={id,ownerId,bytes,purpose,state:'UPLOADING',created:Date.now(),sha256:null,leaseToken:null,leaseUntil:0,attempts:0,failureCode:null,url:null}
     await tx.siteSetting.create({data:{key:key(id),group,label:'活动原图GIF任务',valueType:'JSON',value:JSON.stringify(job)}})
     return job
   },{isolationLevel:'Serializable'})
