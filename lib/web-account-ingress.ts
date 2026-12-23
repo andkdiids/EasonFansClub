@@ -48,10 +48,20 @@ function finish(response: ServerResponse, status: number, code: string) {
 
 /** Exact, public build assets only; do not open dynamic image optimisation or any API. */
 export function isAccountPublicBuildAsset(request: IncomingMessage) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return false
   const path = request.url?.split('?')[0] ?? ''
-  return (request.method === 'GET' || request.method === 'HEAD') &&
-    /^\/_next\/static\/[A-Za-z0-9._/-]+$/.test(path) && !path.includes('//') &&
-    !path.split('/').some((part) => part === '.' || part === '..')
+  if (path.split('/').some((part) => part === '.' || part === '..')) return false
+  if (/^\/_next\/static\/[A-Za-z0-9._/-]+$/.test(path) && !path.includes('//')) return true
+
+  // Next emits literal or percent-encoded brackets for dynamic route chunks.
+  // Recognize only complete parameter directory segments; never URL-decode.
+  if (request.url !== path || !path.startsWith('/_next/static/chunks/app/') ||
+      ['rsc', 'next-router-prefetch', 'next-router-state-tree', 'next-url', 'next-action'].some((name) => request.headers[name] !== undefined)) return false
+  const segments = path.slice('/_next/static/chunks/app/'.length).split('/')
+  if (!/^[A-Za-z0-9._-]+\.js$/.test(segments.pop() ?? '')) return false
+  const dynamic = /^(?:\[[A-Za-z0-9_-]+\]|%5[bB][A-Za-z0-9_-]+%5[dD])$/
+  return segments.some((part) => dynamic.test(part)) &&
+    segments.every((part) => /^[A-Za-z0-9._-]+$/.test(part) || dynamic.test(part))
 }
 
 /** The only recovery document permitted without an active business actor.
