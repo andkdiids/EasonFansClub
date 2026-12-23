@@ -1,3 +1,6 @@
+import { uploadScopedContentGif } from '@/lib/scoped-dynamic-content-server'
+import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
+import { rejectInvalidRequestOrigin } from '@/lib/security'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
@@ -290,7 +293,16 @@ export async function POST(request: Request, { params }: Params) {
   if (limited) return limited
 
   const { postId } = await params
+  if(/^multipart\/form-data\s*(?:;|$)/i.test(request.headers.get('content-type')||'')){
+    const origin=rejectInvalidRequestOrigin(request);if(origin)return origin
+    // Topic activity images have separate eligibility/private submission rules.
+    if(await prisma.activity.findFirst({where:{activityPostId:postId,type:'TOPIC_ACTIVITY'},select:{id:true}}))return NextResponse.json({code:'DYNAMIC_UPLOAD_SCOPE_UNAVAILABLE'},{status:403})
+    const target=await prisma.post.findFirst({where:{...publicPostWhere(),id:postId,isLocked:false,Board:{isActive:true}},select:{id:true}})
+    if(!target)return NextResponse.json({code:'NOT_FOUND'},{status:404})
+    return uploadScopedContentGif(request,user,{kind:'reply',ownerId:user.id,postId:target.id})
+  }
   const body = await request.json().catch(() => null)
+  if(!validateScopedDynamicReferences(body,{kind:'reply',ownerId:user.id,postId}))return NextResponse.json({code:'DYNAMIC_MEDIA_SCOPE_INVALID',message:'动态图片不属于当前帖子或账号，请重新上传'},{status:400})
   const stickerId = body?.stickerId ? String(body.stickerId).trim() : ''
   if (stickerId && !(await isStickerVisible(stickerId, user.id))) return NextResponse.json({ message: '该表情不可用或已被隐藏' }, { status: 400 })
 

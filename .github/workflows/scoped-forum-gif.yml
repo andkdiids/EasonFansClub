@@ -1,0 +1,54 @@
+name: Scoped forum GIF upload and draft boundary QA
+on:
+  pull_request:
+    paths:
+      - 'app/api/uploads/post-gif/**'
+      - 'app/api/posts/**'
+      - 'app/notifications/NotificationsClient.tsx'
+      - 'components/ContentImageUploader.tsx'
+      - 'components/NotificationReplyComposer.tsx'
+      - 'components/ReplyForm.tsx'
+      - 'components/posts/RichTextEditor.tsx'
+      - 'app/admin/appearance/DynamicImageSettingsPanel.tsx'
+      - 'lib/scoped-dynamic-content*.ts'
+      - 'lib/content-image-browser.ts'
+      - 'lib/live-photo-browser.ts'
+      - 'lib/dynamic-image-upload-boundary.ts'
+      - 'tests/scoped-post-reply-gif*.test.ts'
+      - '.github/workflows/scoped-forum-gif.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Actual upload scopes, composer and reply browser, static/legacy regression
+        env:
+          ECFC_SCOPED_CONTENT_GIF_BROWSER_QA: '1'
+          PROFILE_QA: '1'
+          BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
+          ECFC_CONCERT_GIF_BROWSER_QA: '1'
+          DYNAMIC_AVATAR_BROWSER: '1'
+        run: pnpm exec tsx --test tests/scoped-post-reply-gif-route.test.ts tests/scoped-post-reply-gif-browser.test.ts tests/post-draft-sync.test.ts tests/post-reply-temp-draft.test.ts tests/content-image-route-v612.test.ts tests/rich-text.test.ts tests/dynamic-image-upload-routes.test.ts tests/concert-discussion-gif-scope.test.ts tests/concert-discussion-gif-boundary.test.ts tests/post-composer-media-picker-browser.test.ts tests/post-draft-composer-browser.test.ts
+      - name: Cumulative prior GIF route, original source and admin interaction checks
+        env:
+          BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
+          ECFC_CONCERT_GIF_BROWSER_QA: '1'
+          DYNAMIC_AVATAR_BROWSER: '1'
+        run: pnpm exec tsx --test tests/badge-gif-parts.test.ts tests/badge-gif-parts-route.test.ts tests/badge-gif-parts-browser.test.ts tests/badge-gif-source-upload.test.ts tests/badge-gif-admin-browser.test.ts tests/concert-discussion-gif-browser.test.ts tests/concert-events.test.ts tests/dynamic-image-config-admin.test.ts tests/dynamic-image-upload-policy.test.ts tests/dynamic-image-upload-decoder.test.ts tests/dynamic-avatar-browser.test.ts tests/dynamic-image-admin-browser.test.ts tests/production-media-message-profile-fixes.test.ts

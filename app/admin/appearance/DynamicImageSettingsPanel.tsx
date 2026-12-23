@@ -33,15 +33,15 @@ export function DynamicImageSettingsPanel({initial,revision:initialRevision}:{in
     }catch(e){setMessage(e instanceof Error?e.message:'保存失败');setError(true)}
     finally{setBusy(false)}
   }
-  const enabled=ordinary.includes(target)||target==='comment'
+  const enabled=ordinary.includes(target)||target==='comment'||target==='post'
   const fieldClass='w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] p-2 text-sm'
   return <section id="dynamic-image-settings" className="space-y-4 border border-[var(--border)] bg-[var(--surface)] p-4 md:p-6">
     <header><h2 className="text-xl font-black">动态图片管理</h2><p className="mt-1 text-sm text-[var(--muted)]">动态资源的上传权限与展示权益独立。普通用户默认关闭；管理员不受普通额度限制。大文件独立队列尚未启用。</p></header>
     <fieldset disabled={busy} className="space-y-4">
       <label className="flex gap-2 text-sm font-bold"><input type="checkbox" checked={config.policy.enabled} onChange={e=>setConfig(c=>({...c,policy:{...c.policy,enabled:e.target.checked}}))}/>动态图片总开关</label>
       <label className="flex gap-2 text-sm font-bold"><input type="checkbox" checked={config.policy.ordinaryUploadsEnabled} onChange={e=>setConfig(c=>({...c,policy:{...c.policy,ordinaryUploadsEnabled:e.target.checked}}))}/>普通用户动态图片上传总开关</label>
-      <label className="block text-sm font-bold">业务模块<select value={target} onChange={e=>setTarget(e.target.value as DynamicImageModule)} className={fieldClass}>{DYNAMIC_IMAGE_MODULES.map(moduleScope=><option key={moduleScope} value={moduleScope}>{labels[moduleScope]}{moduleScope==='comment'?'（仅演出讨论）':ordinary.includes(moduleScope)?'':'（普通授权待接入）'}</option>)}</select></label>
-      <p className="text-xs text-[var(--muted)]">{target==='comment'?'目前普通评论授权仅适用于演出讨论，其他评论入口仍未开放。':enabled?'普通用户须总开关开启，并匹配下方授权。':'该模块普通上传尚未完成服务端授权绑定；配置保留但不会提前放行。'}</p>
+      <label className="block text-sm font-bold">业务模块<select value={target} onChange={e=>setTarget(e.target.value as DynamicImageModule)} className={fieldClass}>{DYNAMIC_IMAGE_MODULES.map(moduleScope=><option key={moduleScope} value={moduleScope}>{labels[moduleScope]}{moduleScope==='comment'?'（论坛及演出讨论）':moduleScope==='post'?'':ordinary.includes(moduleScope)?'':'（普通授权待接入）'}</option>)}</select></label>
+      <p className="text-xs text-[var(--muted)]">{target==='comment'?'普通评论授权适用于论坛及演出讨论；活动私有投稿等入口另行授权。':enabled?'普通用户须总开关开启，并匹配下方授权。':'该模块普通上传尚未完成服务端授权绑定；配置保留但不会提前放行。'}</p>
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={grant.allUsers===true} onChange={e=>updateGrant({allUsers:e.target.checked})}/>允许此模块所有普通用户</label>
       <div className="grid gap-3 md:grid-cols-3">
         <label className="text-xs font-bold">指定用户 ID<input className={fieldClass} key={target+':userIds:'+revision} defaultValue={(grant.userIds||[]).join(',')} onBlur={e=>updateGrant({userIds:split(e.target.value)})} placeholder="逗号分隔"/></label>

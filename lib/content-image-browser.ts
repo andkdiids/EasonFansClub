@@ -19,6 +19,8 @@ const MAX_COMPRESSION_PASSES = 7
 export type ContentImageProcessingPhase = 'processing' | 'compressing'
 export type ContentImageUploadPhase = ContentImageProcessingPhase | 'queued' | 'uploading'
 export type ContentImageUploadOptions = Readonly<{
+  gifUploadEndpoint?: string
+  gifSignatureVerified?: boolean
   onTransferProgress?: (percent: number) => void
   signal?: AbortSignal
   timeoutMs?: number
@@ -468,7 +470,7 @@ function uploadErrorFromResponse(data: unknown, response: Pick<Response, 'status
   return new ContentImageClientError(code, message)
 }
 
-function uploadContentImageWithProgress(form: FormData, signal: AbortSignal, onProgress: (percent: number) => void): Promise<Response> {
+function uploadContentImageWithProgress(form: FormData, signal: AbortSignal, onProgress: (percent: number) => void, endpoint='/api/uploads/content-image'): Promise<Response> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException('Aborted', 'AbortError'))
@@ -477,7 +479,7 @@ function uploadContentImageWithProgress(form: FormData, signal: AbortSignal, onP
     const request = new XMLHttpRequest()
     const abort = () => request.abort()
     const cleanup = () => signal.removeEventListener('abort', abort)
-    request.open('POST', '/api/uploads/content-image')
+    request.open('POST', endpoint)
     setCurrentDocumentUploadView(request)
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(Math.min(100, Math.floor(100 * event.loaded / event.total)))
@@ -514,7 +516,18 @@ export async function uploadContentImage(
   try {
     throwIfAborted(signal)
     onPhase?.('processing')
-    const preparedFile = await prepareContentImageFile(file, (phase) => onPhase?.(phase), {
+    let selectedFile=file
+    let endpoint='/api/uploads/content-image'
+    if(options.gifUploadEndpoint&&options.gifSignatureVerified){
+      if(contentImageKind(file)==='gif')endpoint=options.gifUploadEndpoint
+    }else if(options.gifUploadEndpoint){
+      const header=new Uint8Array(await file.slice(0,6).arrayBuffer())
+      if(/^GIF8[79]a$/.test(String.fromCharCode(...header))){
+        endpoint=options.gifUploadEndpoint
+        if(contentImageKind(file)!=='gif')selectedFile=new File([file],file.name+'.gif',{type:'image/gif',lastModified:file.lastModified})
+      }
+    }
+    const preparedFile = await prepareContentImageFile(selectedFile, (phase) => onPhase?.(phase), {
       allowServerHeicDecode: true,
       signal,
     })
@@ -530,8 +543,8 @@ export async function uploadContentImage(
       return form
     }
     const send = (form: FormData, useProgress: boolean) => useProgress && options.onTransferProgress && typeof XMLHttpRequest !== 'undefined'
-      ? uploadContentImageWithProgress(form, signal, options.onTransferProgress)
-      : fetch('/api/uploads/content-image', { method: 'POST', body: form, cache: 'no-store', signal })
+      ? uploadContentImageWithProgress(form, signal, options.onTransferProgress, endpoint)
+      : fetch(endpoint, { method: 'POST', body: form, cache: 'no-store', signal })
     const readPayload = (response: Response) => response.json().catch(() => null) as Promise<{
       url?: unknown; mimeType?: unknown; code?: unknown; message?: unknown
     } | null>

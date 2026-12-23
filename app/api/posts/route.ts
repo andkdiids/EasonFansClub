@@ -1,3 +1,4 @@
+import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { checkPublishDraft, commitDraftPublication, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleOwnerEnrolled, draftLifecycleId } from '@/lib/post-draft-lifecycle-v2'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
@@ -354,6 +355,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: '\u8bf7\u6c42\u5185\u5bb9\u65e0\u6548\uff0c\u8bf7\u5237\u65b0\u540e\u91cd\u8bd5' }, { status: 400 })
   }
 
+  if(!validateScopedDynamicReferences(body,{kind:'post',ownerId:user.id}))return NextResponse.json({code:'DYNAMIC_MEDIA_SCOPE_INVALID',message:'动态图片用途或账号不匹配，请从当前发布器重新上传'},{status:400})
   const rawTitle = sanitizeText(body.title, 120)
   const hasRichContent = Object.prototype.hasOwnProperty.call(body, 'richContent')
   const contentInput = resolvePostContentInput({
