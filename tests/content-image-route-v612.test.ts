@@ -5,10 +5,10 @@ import sharp from 'sharp'
 import { CONTENT_IMAGE_MAX_FILE_SIZE } from '../lib/content-image-upload'
 
 type Route = typeof import('../app/api/uploads/content-image/route')
-type AuthUser = { id: string }
+type AuthUser = { id: string; role: 'USER' | 'ADMIN' }
 type TraceLog = Record<string, unknown>
 
-const fixtureUser: AuthUser = { id: 'upload-user-1' }
+const fixtureUser: AuthUser = { id: 'upload-user-1', role: 'USER' }
 const originalLoad = (Module as unknown as { _load: (request: string, parent?: unknown, isMain?: boolean) => unknown })._load
 const originalConsoleError = console.error
 const logs: Array<unknown[]> = []
@@ -90,6 +90,7 @@ after(() => {
 })
 
 beforeEach(() => {
+  fixtureUser.role = 'USER'
   logs.length = 0
   uploaded.length = 0
   uploadFamilyShouldFail = false
@@ -186,12 +187,11 @@ test('anonymous upload requests remain unauthorized and receive a safe trace hea
   traceFor(response, { code: 'AUTH_REQUIRED', stage: 'auth', status: 401 })
 })
 
-test('JPEG, PNG, WebP, and GIF real bytes use Sharp magic detection and the unchanged normalized output path', async () => {
+test('JPEG, PNG, and WebP real bytes use Sharp magic detection and the unchanged normalized output path', async () => {
   const inputs = [
     ['jpeg', 'photo.jpg', 'image/jpeg'],
     ['png', 'photo.png', 'image/png'],
     ['webp', 'photo.webp', 'image/webp'],
-    ['gif', 'photo.gif', 'image/gif'],
   ] as const
   for (const [format, name, mime] of inputs) {
     const response = await imageRequest(imageFile(await realImage(format), name, mime))
@@ -204,6 +204,24 @@ test('JPEG, PNG, WebP, and GIF real bytes use Sharp magic detection and the unch
   }
   assert.equal(uploaded.length, inputs.length)
   assert.ok(uploaded.every((entry) => entry.contentType === 'image/webp'))
+})
+
+test('GIF magic is administrator-only and uses an unchanged GIF source', async () => {
+  const bytes = await realImage('gif')
+  const response = await imageRequest(imageFile(bytes, 'disguised.jpg', 'image/jpeg'))
+  assert.equal(response.status, 403)
+  traceFor(response, {code:'DYNAMIC_UPLOAD_FORBIDDEN',stage:'dynamic.policy',status:403,format:'gif'})
+  assert.equal(uploaded.length,0)
+  fixtureUser.role = 'ADMIN'
+  const adminResponse = await imageRequest(imageFile(bytes, 'photo.gif', 'image/gif'))
+  assert.equal(adminResponse.status,200)
+  const result = await responseJson(adminResponse)
+  assert.equal(result.mimeType,'image/gif')
+  assert.equal(typeof result.url,'string')
+  assert.match(String(result.url),/\/motion-original\.gif$/)
+  assert.equal(uploaded.length,1)
+  assert.equal(uploaded[0].contentType,'image/gif')
+  assert.equal(uploaded[0].size,bytes.length)
 })
 
 test('a generic browser MIME does not reject valid bytes when the accepted extension identifies the image', async () => {

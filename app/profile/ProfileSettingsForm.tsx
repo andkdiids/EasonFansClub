@@ -1,5 +1,7 @@
 'use client'
 
+import { appendOriginalAvatarGif, detectAvatarInputMotion } from '@/lib/dynamic-avatar-input'
+
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { InternationalPhoneInput } from '@/components/InternationalPhoneInput'
@@ -91,6 +93,7 @@ function extractProfileFieldErrors(data: unknown): ProfileFieldErrors {
 }
 
 type CropState = {
+  originalGif: boolean
   file: File
   url: string
   scale: number
@@ -102,8 +105,8 @@ type CropState = {
 }
 
 const maxAvatarSourceSize = 10 * 1024 * 1024
-const allowedAvatarTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
-const allowedAvatarExtensions = new Set(['jpg', 'jpeg', 'png', 'webp'])
+const allowedAvatarTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+const allowedAvatarExtensions = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif'])
 const unsupportedAvatarExtensions = new Set(['heic', 'heif'])
 const avatarProcessTimeoutMs = 12000
 const avatarUploadTimeoutMs = 30000
@@ -350,7 +353,7 @@ export function ProfileSettingsForm({
   }, [emailCooldown])
 
   useEffect(() => {
-    if (!crop) return
+    if (!crop || crop.originalGif) return
     let cancelled = false
     const timer = window.setTimeout(() => {
       void loadImage(crop.url).then((image) => {
@@ -436,7 +439,7 @@ export function ProfileSettingsForm({
     if (avatarInputRef.current) avatarInputRef.current.value = ''
   }
 
-  function openAvatarCrop(event: ChangeEvent<HTMLInputElement>) {
+  async function openAvatarCrop(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     if (!file) return
 
@@ -461,20 +464,24 @@ export function ProfileSettingsForm({
       return
     }
 
+    let motion: Awaited<ReturnType<typeof detectAvatarInputMotion>>
+    try { motion = await detectAvatarInputMotion(file) } catch { setError('读取图片失败'); event.target.value = ''; return }
+    if (event.target.files?.[0] !== file || !mountedRef.current) return
+    if (motion === 'unsupported-motion') { setError('暂仅支持 GIF 动态头像，未转换原图'); event.target.value = ''; return }
     if (crop?.url) URL.revokeObjectURL(crop.url)
     setCropAspect(1)
-    setCrop({ file, url: URL.createObjectURL(file), scale: 1, x: 0, y: 0 })
+    setCrop({ file, originalGif: motion === 'gif', url: URL.createObjectURL(file), scale: 1, x: 0, y: 0 })
   }
 
   function onCropPointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (!crop) return
+    if (!crop || crop.originalGif) return
     event.currentTarget.setPointerCapture(event.pointerId)
     dragRef.current = { x: event.clientX, y: event.clientY, startX: crop.x, startY: crop.y }
   }
 
   function onCropPointerMove(event: PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current
-    if (!crop || !drag) return
+    if (!crop || crop.originalGif || !drag) return
     const scaleToCanvas = 512 / Math.max(1, event.currentTarget.getBoundingClientRect().width)
     setCrop({ ...crop, x: drag.startX + (event.clientX - drag.x) * scaleToCanvas, y: drag.startY + (event.clientY - drag.y) * scaleToCanvas })
   }
@@ -492,9 +499,12 @@ export function ProfileSettingsForm({
     setMessage('')
 
     try {
-      const cropped = await cropAvatarToWebp(crop)
       const body = new FormData()
-      body.append('file', cropped.blob, cropped.fileName)
+      if (crop.originalGif) appendOriginalAvatarGif(body, crop.file)
+      else {
+        const cropped = await cropAvatarToWebp(crop)
+        body.append('file', cropped.blob, cropped.fileName)
+      }
       body.append('kind', 'avatar')
 
       const response = await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, avatarUploadTimeoutMs)
@@ -844,7 +854,7 @@ export function ProfileSettingsForm({
   }
 
   const avatarPreview = profileImageUrl(form.avatarUrl)
-  const draftAvatarPreview = crop && localCropPreview?.source === crop.url ? localCropPreview.url : avatarPreview
+  const draftAvatarPreview = crop?.originalGif ? crop.url : crop && localCropPreview?.source === crop.url ? localCropPreview.url : avatarPreview
   const birthdayConfigured = isBirthdayConfigured(persistedBirthday)
   const birthdateSelfEditCount = persistedBirthday.birthdateSelfEditCount ?? 0
   const canEditBirthday = persistedBirthday.canEditBirthdate
@@ -981,7 +991,7 @@ export function ProfileSettingsForm({
                     </button>
                   </div>
                   <p className="mt-2 text-xs font-bold leading-5 text-slate-500">自动裁剪为 512 × 512，优先 WebP，原图最大 10MB。</p>
-                  <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp,.heic,.heif" onChange={openAvatarCrop} className="hidden" />
+                  <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,.gif,.heic,.heif" onChange={openAvatarCrop} className="hidden" />
                 </div>
               </div>
               {avatarPickerOpen ? (
@@ -1334,7 +1344,7 @@ export function ProfileSettingsForm({
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 px-4">
           <section role="dialog" aria-modal="true" aria-labelledby="profile-avatar-crop-title" className="profile-avatar-crop w-full max-w-md rounded-sm p-5 shadow-none" onKeyDown={(event) => { if (event.key === 'Escape' && !uploading) { event.stopPropagation(); resetCrop() } }}>
             <h3 id="profile-avatar-crop-title" className="text-xl font-black text-brand-950">调整头像</h3>
-            <p className="mt-1 text-sm font-bold text-slate-500">拖动图片调整位置，使用滑块缩放。</p>
+            <p className="mt-1 text-sm font-bold text-slate-500">{crop.originalGif ? 'GIF 原样上传，头像区域居中显示，暂不支持动态裁剪。' : '拖动图片调整位置，使用滑块缩放。'}</p>
             <div
               className="profile-edit-crop-stage relative mx-auto mt-4 touch-none overflow-hidden rounded-full bg-sky-50"
               onPointerDown={onCropPointerDown}
@@ -1359,7 +1369,7 @@ export function ProfileSettingsForm({
               />
               <div className="pointer-events-none absolute inset-0 rounded-full ring-4 ring-white/80" />
             </div>
-            <label className="mt-5 block">
+            {!crop.originalGif ? <label className="mt-5 block">
               <span className="profile-edit-field-label"><span className="text-sm font-black text-slate-700">缩放</span><small>{Math.round(crop.scale * 100)}%</small></span>
               <input
                 type="range"
@@ -1370,7 +1380,7 @@ export function ProfileSettingsForm({
                 onChange={(event) => setCrop({ ...crop, scale: Number(event.target.value) })}
                 className="mt-2 w-full"
               />
-            </label>
+            </label> : null}
             <div className="profile-edit-crop-preview"><span className="profile-edit-crop-avatar"><SafeAvatar key={draftAvatarPreview || 'crop'} src={draftAvatarPreview} uid={form.uid} name="裁剪后头像和当前头像框" className="h-full w-full rounded-full" /></span><small>裁剪预览 · 确认上传后立即更新头像</small></div>
             {error ? <p className="profile-edit-error" role="alert">{error}</p> : null}
             {uploading ? <p className="profile-edit-uploading" role="status">正在上传头像，稍等片刻…</p> : null}

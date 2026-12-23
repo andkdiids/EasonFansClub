@@ -39,7 +39,7 @@ export function normalizeOwnedConcertDiscussionImageUrl(value: unknown, userId: 
     const segments = parsed.pathname.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment))
     if (segments.length !== 4 || segments[0] !== 'content' || segments[1] !== userId
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(segments[2])
-      || segments[3] !== 'source.webp') return null
+      || !['source.webp', 'motion-original.gif'].includes(segments[3])) return null
     return `${parsed.origin}${parsed.pathname}`
   } catch {
     return null
