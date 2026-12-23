@@ -9,6 +9,14 @@ on:
       - lib/auth.ts
       - lib/db-timeout.ts
       - tests/root-document-recovery-browser.test.ts
+      - tests/web-account-old-ios-browser.test.ts
+      - tests/community-document-recovery.test.ts
+      - lib/web-account-cross-tab-draft.ts
+      - lib/web-account-tab-channel.ts
+      - lib/web-account-local-editor-draft.ts
+      - lib/community-optional-update.ts
+      - lib/document-recovery-reference.ts
+      - app/community/page.tsx
       - tests/db-read-resilience.test.ts
       - .github/workflows/root-document-recovery.yml
   workflow_dispatch:
@@ -29,6 +37,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: node --import tsx --test tests/root-document-recovery-browser.test.ts tests/db-read-resilience.test.ts
+      - run: node --import tsx --test tests/root-document-recovery-browser.test.ts tests/db-read-resilience.test.ts tests/web-account-old-ios-browser.test.ts tests/community-document-recovery.test.ts
         env:
           ROOT_DOCUMENT_RECOVERY_BROWSER: '1'
+          WEB_ACCOUNT_OLD_IOS_QA: '1'

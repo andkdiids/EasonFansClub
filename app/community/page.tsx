@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { HomeLayoutSurface } from '@/components/HomeLayoutSurface'
 import { getCurrentUser } from '@/lib/auth'
 import { getHomeUpdate } from '@/lib/home-announcement'
+import { loadCommunityOptionalUpdate } from '@/lib/community-optional-update'
 import { getSiteAppearance } from '@/lib/site-config'
 import { buildPageMetadata, SITE_DESCRIPTION, SITE_TITLE } from '@/lib/share-metadata'
 import { WECHAT_SHARE_IMAGE_PATH } from '@/lib/wechat-share-image'
@@ -27,7 +28,7 @@ export default async function CommunityPage() {
 
   const [config, update, featuredConcert] = await Promise.all([
     getSiteAppearance({ cache: 'no-store' }),
-    getHomeUpdate(),
+    loadCommunityOptionalUpdate(getHomeUpdate),
     loadWelcomeOptionalData('featured-event-query', getHomepageFeaturedConcert),
   ])
   return <HomeLayoutSurface siteConfig={config} slides={config.heroSlides} announcement={update} featuredConcert={featuredConcert} viewerScope={'viewer:' + user.id} />

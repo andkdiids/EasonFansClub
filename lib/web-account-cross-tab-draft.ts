@@ -1,5 +1,6 @@
 import { webAccountDocumentDraftGuard } from './web-account-draft-guard'
 import { openWebAccountTabChannel } from './web-account-tab-channel'
+import { createUUID } from './utils/uuid'
 
 const channelName = 'ecfc:web-account-draft-preflight:v1'
 type State = 'pending' | 'ready' | 'blocked'
@@ -10,7 +11,7 @@ const idFormat = /^[0-9a-f-]{36}$/i
 let documentId: string | null = null
 
 function ownDocumentId() {
-  return documentId ??= crypto.randomUUID()
+  return documentId ??= createUUID()
 }
 function parseMessage(value: unknown): PreflightMessage | null {
   if (!value || typeof value !== 'object') return null
@@ -26,7 +27,10 @@ function parseMessage(value: unknown): PreflightMessage | null {
  * user identity, media, draft content, credentials or a new account view. */
 export function listenForOtherDocumentDrafts(ownerId: string, enabled = true) {
   if (!enabled) return null
-  const self = ownDocumentId()
+  // Older iOS may lack randomUUID; createUUID uses secure getRandomValues.
+  // If neither is allowed, do not mount a coordination channel or crash the shell.
+  let self: string
+  try { self = ownDocumentId() } catch { return null }
   let closed = false
   let preparing = false
   const channel = openWebAccountTabChannel(channelName, (value) => { void receive(value) })
@@ -60,8 +64,8 @@ export function listenForOtherDocumentDrafts(ownerId: string, enabled = true) {
 export async function prepareOtherDocumentDrafts(
   discoveryMs = 750, timeoutMs = 9_000,
 ): Promise<boolean> {
-  const self = ownDocumentId()
-  const requestId = crypto.randomUUID()
+  let self: string, requestId: string
+  try { self = ownDocumentId(); requestId = createUUID() } catch { return false }
   return new Promise<boolean>((resolve) => {
     const states = new Map<string, State>()
     let discovered = false
