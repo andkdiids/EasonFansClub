@@ -4,8 +4,10 @@ import { publicImageUrl } from '@/lib/images'
 import { NextResponse } from 'next/server'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { uploadSiteImage } from '@/lib/site-media-storage'
-import { createAnimatedImageVariants, createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
+import { createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
+import { decideDynamicUpload, originalDynamicImageObject } from '@/lib/dynamic-image-upload-policy'
+import { validateBoundedDynamicGif, dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 import { deleteFromCos } from '@/lib/tencent-cos'
 import {
   CONTENT_IMAGE_ERROR_MESSAGES,
@@ -184,14 +186,18 @@ export async function POST(request: Request) {
     }
 
     try {
-      const animated = isAnimatedImageInput(buffer, metadata)
-      generated = animated
-        ? await createAnimatedImageVariants(buffer, {
-          sourceMaxWidth: CONTENT_IMAGE_MAX_WIDTH,
-          sourceQuality: CONTENT_IMAGE_QUALITY,
-          variants: ['thumb-md', 'card', 'large'],
-        })
-        : await createImageVariants(buffer, {
+      const decision = decideDynamicUpload(guard.user, 'content-image', { format, animated: isAnimatedImageInput(buffer, metadata) })
+      if (decision.action === 'deny') return failureResponse(traceId, 'dynamic.policy', decision.code, dynamicUploadMessage(decision.code), 403, { ...fileDetails, format })
+      if (decision.action === 'preserve-original') {
+        await validateBoundedDynamicGif(buffer)
+        const original = originalDynamicImageObject('content/' + guard.user.id + '/' + randomUUID(), buffer, decision)
+        try {
+          const url = publicImageUrl(await uploadSiteImage(original))
+          if (!url) return failureResponse(traceId, 'cos.upload', 'UPLOAD_FAILED', '图片上传失败，请稍后重试', 502, { ...fileDetails, format })
+          return NextResponse.json({ url, mimeType: 'image/gif' }, { headers: { [CONTENT_IMAGE_TRACE_HEADER]: traceId } })
+        } catch { return failureResponse(traceId, 'cos.upload', 'UPLOAD_FAILED', '图片上传失败，请稍后重试', 502, { ...fileDetails, format }) }
+      }
+      generated = await createImageVariants(buffer, {
           sourceMaxWidth: CONTENT_IMAGE_MAX_WIDTH,
           sourceQuality: CONTENT_IMAGE_QUALITY,
           variants: ['thumb-md', 'card', 'large'],

@@ -15,7 +15,7 @@ import {
 
 const maxBackgroundSourceSize = 10 * 1024 * 1024
 const backgroundUploadTimeoutMs = 30000
-const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 
 type TransformDraft = {
   desktop: ProfileBackgroundTransform
@@ -319,7 +319,7 @@ export function ProfileBackgroundEditor({
         {sourceUrl ? <button type="button" onClick={openEditor} disabled={disabled || uploading} className="rounded-sm border border-[var(--primary)] bg-[var(--surface)] px-4 py-2 text-sm font-black text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60">调整背景显示</button> : null}
       </div>
       <p className="mt-2 text-xs font-bold leading-5 text-slate-500">桌面端和移动端共用同一张原图，可分别调整缩放与位置；缩小后允许自然留黑，最终保存资料后生效。</p>
-      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled || uploading} onChange={handleFileChange} className="sr-only" />
+      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,.gif" disabled={disabled || uploading} onChange={handleFileChange} className="sr-only" />
       {error ? <p className="mt-2 text-xs font-black leading-5 text-rose-600">{error}</p> : null}
 
       {isOpen ? (

@@ -4,8 +4,10 @@ import sharp from 'sharp'
 import { publicImageUrl } from '@/lib/images'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { FEEDBACK_ALLOWED_IMAGE_TYPES, FEEDBACK_MAX_FILE_SIZE } from '@/lib/feedback'
-import { createAnimatedImageVariants, createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
+import { createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
+import { decideDynamicUpload, originalDynamicImageObject } from '@/lib/dynamic-image-upload-policy'
+import { validateBoundedDynamicGif, dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 import { SiteMediaStorageError, uploadSiteImage } from '@/lib/site-media-storage'
 
 export const runtime = 'nodejs'
@@ -53,17 +55,20 @@ export async function POST(request: Request) {
   const uploadMeta = { size: file.size, type: file.type }
 
   let input: Buffer
-  let generated: Awaited<ReturnType<typeof createImageVariants>>
+  let generated: Awaited<ReturnType<typeof createImageVariants>> | null = null
+  let dynamicOriginal: ReturnType<typeof originalDynamicImageObject> | null = null
   let originalContentType = 'image/webp'
   try {
     input = Buffer.from(await file.arrayBuffer())
     const image = sharp(input, { animated: true, failOn: 'none', limitInputPixels: 100_000_000 })
     const metadata = await image.metadata()
     originalContentType = imageContentType(metadata.format)
-    const animated = isAnimatedImageInput(input, metadata)
-    generated = animated
-      ? await createAnimatedImageVariants(input, { sourceMaxWidth: 1600, variants: ['thumb-md', 'card', 'large'] })
-      : await createImageVariants(input, { sourceMaxWidth: 1600, sourceQuality: 82, variants: ['thumb-md', 'card', 'large'] })
+    const decision = decideDynamicUpload(guard.user, 'feedback', { format: metadata.format || '', animated: isAnimatedImageInput(input, metadata) })
+    if (decision.action === 'deny') return NextResponse.json({ code: decision.code, message: dynamicUploadMessage(decision.code) }, { status: 403 })
+    if (decision.action === 'preserve-original') {
+      await validateBoundedDynamicGif(input)
+      dynamicOriginal = originalDynamicImageObject('feedback/' + guard.user.id + '/'+'feedback-' + randomUUID(), input, decision)
+    } else generated = await createImageVariants(input, { sourceMaxWidth: 1600, sourceQuality: 82, variants: ['thumb-md', 'card', 'large'] })
   } catch (error) {
     const detail = errorDetail(error)
     console.error('[feedback-image.normalize]', { ...uploadMeta, error: detail })
@@ -75,6 +80,12 @@ export async function POST(request: Request) {
 
   const objectPath = `feedback/${guard.user.id}/feedback-${randomUUID()}/source.webp`
   try {
+    if (dynamicOriginal) {
+      const url = publicImageUrl(await uploadSiteImage(dynamicOriginal))
+      if (!url) return NextResponse.json({ message: '图片 URL 无效' }, { status: 502 })
+      return NextResponse.json({ url, mimeType: dynamicOriginal.contentType })
+    }
+    if (!generated) throw new Error('image normalization absent')
     const family = await uploadImageVariantFamily({
       sourceObjectPath: objectPath,
       original: input,
