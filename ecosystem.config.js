@@ -25,7 +25,7 @@ module.exports = {
         // Deploy the additive Listen schema/reader first; activate only after protected media QA.
         GUESS_SONG_PREPARED_PLAYBACK: "0",
         GUESS_SONG_BUFFER_RECOVERY: "0",
-        GUESS_SONG_SINGLE_GET_AUDIO: "0"
+        GUESS_SONG_SINGLE_GET_AUDIO: "1"
       }
     },
     {
