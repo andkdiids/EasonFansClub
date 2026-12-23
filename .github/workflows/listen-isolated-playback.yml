@@ -58,7 +58,34 @@ jobs:
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
-          git show "$LISTEN_BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/listen-base.prisma"
+          # Build a true pre-Listen baseline even when the PR base already includes
+          # the reviewed additive migrations. Reverse only their pinned schema diff
+          # in a disposable directory; leave the repository and all unrelated model
+          # changes intact. A partially applied or modified history is a hard fail.
+          mkdir -p "$RUNNER_TEMP/listen-baseline/prisma"
+          git show "$LISTEN_BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/listen-baseline/prisma/schema.prisma"
+          preparation=prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql
+          receipt=prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql
+          if git cat-file -e "$LISTEN_BASE_SHA:$preparation" 2>/dev/null; then
+            git cat-file -e "$LISTEN_BASE_SHA:$receipt"
+            cmp <(git show "$LISTEN_BASE_SHA:$preparation") "$preparation"
+            cmp <(git show "$LISTEN_BASE_SHA:$receipt") "$receipt"
+            landed=440c0f8e279a25a6b820d4aa916b59ac303c8e01
+            git diff "$landed^" "$landed" -- prisma/schema.prisma > "$RUNNER_TEMP/listen-schema.patch"
+            cmp <(git show "$landed:$preparation") "$preparation"
+            cmp <(git show "$landed:$receipt") "$receipt"
+            test -s "$RUNNER_TEMP/listen-schema.patch"
+            git -c core.autocrlf=false -C "$RUNNER_TEMP/listen-baseline" apply --reverse --check "$RUNNER_TEMP/listen-schema.patch"
+            git -c core.autocrlf=false -C "$RUNNER_TEMP/listen-baseline" apply --reverse "$RUNNER_TEMP/listen-schema.patch"
+            # Prove the reverse edit preserved every byte of unrelated schema.
+            git -c core.autocrlf=false -C "$RUNNER_TEMP/listen-baseline" apply "$RUNNER_TEMP/listen-schema.patch"
+            cmp <(git show "$LISTEN_BASE_SHA:prisma/schema.prisma") "$RUNNER_TEMP/listen-baseline/prisma/schema.prisma"
+            git -c core.autocrlf=false -C "$RUNNER_TEMP/listen-baseline" apply --reverse "$RUNNER_TEMP/listen-schema.patch"
+          elif git cat-file -e "$LISTEN_BASE_SHA:$receipt" 2>/dev/null; then
+            echo 'Listen base contains only the buffer receipt migration' >&2
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/listen-baseline/prisma/schema.prisma" "$RUNNER_TEMP/listen-base.prisma"
           pnpm exec prisma migrate diff --from-empty --to-schema-datamodel "$RUNNER_TEMP/listen-base.prisma" --script > "$RUNNER_TEMP/listen-base.sql"
           # Explicit client encoding preserves non-BMP defaults (e.g. BirthdayMessage.title).
           mysql --default-character-set=utf8mb4 --protocol=TCP -h 127.0.0.1 -P 33426 -uroot ecfc_guess_song_qa < "$RUNNER_TEMP/listen-base.sql"
