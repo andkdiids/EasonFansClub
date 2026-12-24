@@ -199,4 +199,3 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
   assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:last.id}}),1);assert.equal(await prisma.pharmacyDuplicateInventory.count({where:{campaignId:last.id}}),0);assert.equal(await prisma.user.count({where:{id:{in:contenders.map(u=>u.id)},points:100}}),99);assert.equal(awarded,1);assert.equal(charged,1);assert.equal(outcomes.filter(o=>o.status==='fulfilled').length,1);assert.deepEqual(failures,[])
   }finally{await prisma.$disconnect()}
 })
-
