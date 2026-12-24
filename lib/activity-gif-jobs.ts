@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
+import { publicImageUrl } from './images'
+import { buildPublicMediaUrl } from './media-url'
 import { prisma } from './prisma'
 import { BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-source-disk'
 import { BadgeGifUploadError } from './badge-gif-source-upload'
@@ -11,18 +13,20 @@ const leaseMs=5*60*1000
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const digestPattern=/^[a-f0-9]{64}$/
 const states=['UPLOADING','QUEUED','PROCESSING','READY','FAILED','REJECTED','CANCELLED'] as const
-export type AdminGifPurpose='activity-cover'|'avatar-frame'|'site-image'|'hero-media'|'angel-visual'
-export type ActivityGifJob={purpose?:AdminGifPurpose;id:string;ownerId:string;bytes:number;state:typeof states[number];created:number;sha256:string|null;leaseToken:string|null;leaseUntil:number;attempts:number;failureCode:string|null;url:string|null}
+export type AdminGifPurpose='activity-cover'|'avatar-frame'|'site-image'|'hero-media'|'angel-visual'|'avatar'|'profile-background'
+export type ProfileGifExpectation={user:string|null;profile:string|null}
+export type ActivityGifJob={purpose?:AdminGifPurpose;profileExpected?:ProfileGifExpectation;profileApplied?:boolean;id:string;ownerId:string;bytes:number;state:typeof states[number];created:number;sha256:string|null;leaseToken:string|null;leaseUntil:number;attempts:number;failureCode:string|null;url:string|null}
 type Db=Pick<Prisma.TransactionClient,'siteSetting'>
 type RecordWithJob={job:ActivityGifJob;updatedAt:Date}
 export const activityGifSourceKey=(id:string)=>'activity-gif/raw/'+id+'/original.gif'
-export const activityGifPublicKey=(id:string,ownerId?:string,purpose:AdminGifPurpose='activity-cover')=>purpose==='avatar-frame'?'avatar-frames/'+ownerId+'/'+id+'/motion-original.gif':purpose==='site-image'?'site/'+id+'/motion-original.gif':purpose==='hero-media'?'page-visuals/admin-gif/original/'+id+'.gif':purpose==='angel-visual'?'angel-gift/'+id+'/motion-original.gif':'activities/'+id+'/motion-original.gif'
+export const activityGifPublicKey=(id:string,ownerId?:string,purpose:AdminGifPurpose='activity-cover')=>purpose==='avatar-frame'?'avatar-frames/'+ownerId+'/'+id+'/motion-original.gif':purpose==='site-image'?'site/'+id+'/motion-original.gif':purpose==='hero-media'?'page-visuals/admin-gif/original/'+id+'.gif':purpose==='angel-visual'?'angel-gift/'+id+'/motion-original.gif':purpose==='avatar'?'avatars/'+ownerId+'/'+id+'/motion-original.gif':purpose==='profile-background'?'profiles/'+ownerId+'/background-'+id+'/motion-original.gif':'activities/'+id+'/motion-original.gif'
 const error=(code:string,status=409)=>new BadgeGifUploadError(status,code)
 const key=(id:string)=>prefix+id
 const active=['UPLOADING','QUEUED','PROCESSING']
 function parse(value:string,id:string):ActivityGifJob{
   const job=JSON.parse(value) as ActivityGifJob
-  if(!job||job.purpose!==undefined&&!['activity-cover','avatar-frame','site-image','hero-media','angel-visual'].includes(job.purpose)||job.id!==id||!idPattern.test(id)||typeof job.ownerId!=='string'||!job.ownerId||job.ownerId.length>191||!Number.isSafeInteger(job.bytes)||job.bytes<14||job.bytes>BADGE_GIF_MAX_SOURCE_BYTES||!states.includes(job.state)||!Number.isSafeInteger(job.created)||!Number.isSafeInteger(job.leaseUntil)||!Number.isSafeInteger(job.attempts)||job.attempts<0||job.attempts>3||job.sha256!==null&&!digestPattern.test(job.sha256)||job.leaseToken!==null&&!idPattern.test(job.leaseToken)||job.url!==null&&typeof job.url!=='string')throw error('ACTIVITY_GIF_JOB_INVALID',503)
+  if(job&&(job.purpose==='avatar'||job.purpose==='profile-background')&&(!job.profileExpected||![job.profileExpected.user,job.profileExpected.profile].every(v=>v===null||typeof v==='string')||job.profileApplied!==undefined&&typeof job.profileApplied!=='boolean'))throw error('PROFILE_GIF_EXPECTATION_REQUIRED',503)
+  if(!job||job.purpose!==undefined&&!['activity-cover','avatar-frame','site-image','hero-media','angel-visual','avatar','profile-background'].includes(job.purpose)||job.id!==id||!idPattern.test(id)||typeof job.ownerId!=='string'||!job.ownerId||job.ownerId.length>191||!Number.isSafeInteger(job.bytes)||job.bytes<14||job.bytes>BADGE_GIF_MAX_SOURCE_BYTES||!states.includes(job.state)||!Number.isSafeInteger(job.created)||!Number.isSafeInteger(job.leaseUntil)||!Number.isSafeInteger(job.attempts)||job.attempts<0||job.attempts>3||job.sha256!==null&&!digestPattern.test(job.sha256)||job.leaseToken!==null&&!idPattern.test(job.leaseToken)||job.url!==null&&typeof job.url!=='string')throw error('ACTIVITY_GIF_JOB_INVALID',503)
   return job
 }
 export async function getActivityGifJob(id:string,db:Db=prisma):Promise<RecordWithJob|null>{
@@ -35,7 +39,7 @@ async function save(current:RecordWithJob,job:ActivityGifJob,db:Db=prisma){
   return result.count===1?job:null
 }
 const stateFilter=(values:string[])=>values.map(state=>({value:{contains:'"state":"'+state+'"'}}))
-export async function initActivityGifJob(id:string,ownerId:string,bytes:number,purpose:AdminGifPurpose='activity-cover'){
+export async function initActivityGifJob(id:string,ownerId:string,bytes:number,purpose:AdminGifPurpose='activity-cover',profileExpected?:ProfileGifExpectation){
   if(!idPattern.test(id)||!ownerId||ownerId.length>191||!Number.isSafeInteger(bytes)||bytes<14||bytes>BADGE_GIF_MAX_SOURCE_BYTES)throw error('ACTIVITY_GIF_SOURCE_BUDGET',413)
   return prisma.$transaction(async tx=>{
     const prior=await getActivityGifJob(id,tx)
@@ -44,7 +48,8 @@ export async function initActivityGifJob(id:string,ownerId:string,bytes:number,p
     if(rows.length>=100)throw error('ACTIVITY_GIF_UPLOAD_BUSY',503)
     const pending=rows.map(row=>parse(row.value,row.key.slice(prefix.length)))
     if(pending.filter(job=>job.ownerId===ownerId).length>=2||pending.reduce((sum,job)=>sum+job.bytes,0)+bytes>maxPending)throw error('ACTIVITY_GIF_UPLOAD_BUSY',503)
-    const job:ActivityGifJob={id,ownerId,bytes,purpose,state:'UPLOADING',created:Date.now(),sha256:null,leaseToken:null,leaseUntil:0,attempts:0,failureCode:null,url:null}
+    if((purpose==='avatar'||purpose==='profile-background')&&!profileExpected)throw error('PROFILE_GIF_EXPECTATION_REQUIRED',409)
+    const job:ActivityGifJob={id,ownerId,bytes,purpose,...(profileExpected?{profileExpected}:{}),state:'UPLOADING',created:Date.now(),sha256:null,leaseToken:null,leaseUntil:0,attempts:0,failureCode:null,url:null}
     await tx.siteSetting.create({data:{key:key(id),group,label:'活动原图GIF任务',valueType:'JSON',value:JSON.stringify(job)}})
     return job
   },{isolationLevel:'Serializable'})
@@ -95,4 +100,32 @@ export async function expireActivityGifJob(id:string,now=Date.now()){
   const current=await getActivityGifJob(id)
   if(!current||current.job.state!=='UPLOADING'||current.job.leaseUntil>now||now-current.job.created<ACTIVITY_GIF_EXPIRATION_MS)return null
   return save(current,{...current.job,state:'CANCELLED',leaseToken:null,leaseUntil:0,failureCode:'ACTIVITY_GIF_EXPIRED'})
+}
+
+/** Explicit user-authorized attach only, never from background worker.
+ * Per-purpose starting URLs and durable CAS prevent stale and replayed commits.
+ */
+export async function applyReadyProfileGif(id:string,ownerId:string,purpose:'avatar'|'profile-background'){
+  return prisma.$transaction(async tx=>{
+    const record=await getActivityGifJob(id,tx),job=record?.job
+    if(!record||!job||job.ownerId!==ownerId||job.purpose!==purpose)return null
+    if(job.state!=='READY'||!job.url||!job.profileExpected)return null
+    const key=activityGifPublicKey(id,ownerId,purpose)
+    if(job.url!==buildPublicMediaUrl(key))throw error('PROFILE_GIF_URL_UNCONFIRMED',503)
+    const url=publicImageUrl(job.url)
+    if(!url)throw error('PROFILE_GIF_URL_UNCONFIRMED',503)
+    const user=await tx.user.findUnique({where:{id:ownerId},select:{id:true,nickname:true,role:true,status:true,isDeleted:true,avatarUrl:true,backgroundUrl:true,Profile:{select:{avatarUrl:true,backgroundUrl:true}}}})
+    if(!user||user.status!=='ACTIVE'||user.isDeleted||!['ADMIN','SUPER_ADMIN'].includes(user.role))throw error('NOT_FOUND',404)
+    const avatar=purpose==='avatar'
+    const old={user:avatar?user.avatarUrl:user.backgroundUrl,profile:(avatar?user.Profile?.avatarUrl:user.Profile?.backgroundUrl)??null}
+    if(job.profileApplied){if(old.user===url&&old.profile===url)return url;throw error('PROFILE_GIF_STALE')}
+    if(old.user!==job.profileExpected.user||old.profile!==job.profileExpected.profile)throw error('PROFILE_GIF_STALE')
+    const applied=await save(record,{...job,profileApplied:true},tx)
+    if(!applied)throw error('PROFILE_GIF_STALE')
+    const value=avatar?{avatarUrl:url}:{backgroundUrl:url}
+    const reset=avatar?{}:{backgroundDesktopScale:null,backgroundDesktopX:null,backgroundDesktopY:null,backgroundMobileScale:null,backgroundMobileX:null,backgroundMobileY:null}
+    await tx.user.update({where:{id:ownerId},data:value,select:{id:true}})
+    await tx.profile.upsert({where:{userId:ownerId},update:{...value,...reset},create:{userId:ownerId,displayName:user.nickname,...value,...reset},select:{id:true}})
+    return url
+  },{isolationLevel:'Serializable'})
 }

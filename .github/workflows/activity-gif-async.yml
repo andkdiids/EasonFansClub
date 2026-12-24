@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'app/api/uploads/activity-image/**'
+      - 'app/api/uploads/profile-image/**'
+      - 'app/profile/ProfileSettingsForm.tsx'
+      - 'components/ProfileBackgroundEditor.tsx'
       - 'app/api/uploads/site-image/chunks/**'
       - 'app/api/uploads/hero-media/chunks/**'
       - 'app/api/admin/angel-gift/visual-image/chunks/**'
@@ -64,7 +67,7 @@ jobs:
           ECFC_ACTIVITY_GIF_BROWSER_QA: '1'
           BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
           DYNAMIC_AVATAR_BROWSER: '1'
-        run: pnpm exec tsx --test tests/activity-gif-async-route.test.ts tests/activity-gif-async-browser.test.ts tests/badge-gif-parts-browser.test.ts tests/badge-gif-parts-route.test.ts tests/badge-gif-parts.test.ts tests/badge-gif-source-upload.test.ts tests/dynamic-image-admin-browser.test.ts tests/dynamic-image-upload-routes.test.ts tests/web-post-video-wake.test.ts tests/instagram-sync-worker-entrypoint.test.ts
+        run: pnpm exec tsx --test tests/activity-gif-async-route.test.ts tests/activity-gif-async-browser.test.ts tests/badge-gif-parts-browser.test.ts tests/badge-gif-parts-route.test.ts tests/badge-gif-parts.test.ts tests/badge-gif-source-upload.test.ts tests/dynamic-image-admin-browser.test.ts tests/dynamic-avatar-browser.test.ts tests/dynamic-image-upload-routes.test.ts tests/web-post-video-wake.test.ts tests/instagram-sync-worker-entrypoint.test.ts
       - name: Cumulative actual post, forum, notifications and scoped concert regressions
         env:
           ECFC_SCOPED_CONTENT_GIF_BROWSER_QA: '1'

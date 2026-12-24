@@ -5,14 +5,16 @@ import { mkdtemp,unlink,rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NextResponse } from 'next/server'
-import { enforceApiRateLimit,requireAdmin,rejectInvalidRequestOrigin } from '@/lib/security'
+import { enforceApiRateLimit,requireAdmin,requireUser,rejectInvalidRequestOrigin } from '@/lib/security'
 import { authorizeDynamicImageUpload,DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
 import { BADGE_GIF_MAX_SOURCE_BYTES,createBadgeGifSourceDisk } from '@/lib/badge-gif-source-disk'
 import { BADGE_GIF_PART_BYTES,createBadgeGifPartStore } from '@/lib/badge-gif-parts'
 import { BadgeGifUploadError } from '@/lib/badge-gif-source-upload'
+import { prisma } from '@/lib/prisma'
+import { invalidateCurrentUserCache } from '@/lib/auth'
 import { issueAvatarFrameGifReceipt } from '@/lib/avatar-frame-gif-receipt'
 import { getCosUrl } from '@/lib/tencent-cos'
-import { activityGifPublicKey,type AdminGifPurpose,type ActivityGifJob,activityGifSourceKey,finishActivityGifUpload,getActivityGifJob,initActivityGifJob,leaseActivityGifUpload,retryActivityGifJob } from '@/lib/activity-gif-jobs'
+import { applyReadyProfileGif,activityGifPublicKey,type AdminGifPurpose,type ActivityGifJob,activityGifSourceKey,finishActivityGifUpload,getActivityGifJob,initActivityGifJob,leaseActivityGifUpload,retryActivityGifJob } from '@/lib/activity-gif-jobs'
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const json=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store'}})
 const error=(code:string,status:number)=>json({code},status)
@@ -21,7 +23,7 @@ async function requireActivityAdmin(request:Request){
   return guard.user||guard.response?.status!==403?guard:requireAdmin('user_reward_manage',request)
 }
 export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
-  const endpoint=({'avatar-frame':'/api/admin/avatar-frames/upload/chunks','activity-cover':'/api/uploads/activity-image/chunks','site-image':'/api/uploads/site-image/chunks','hero-media':'/api/uploads/hero-media/chunks','angel-visual':'/api/admin/angel-gift/visual-image/chunks'} as const)[purpose]
+  const endpoint=({'avatar-frame':'/api/admin/avatar-frames/upload/chunks','activity-cover':'/api/uploads/activity-image/chunks','site-image':'/api/uploads/site-image/chunks','hero-media':'/api/uploads/hero-media/chunks','angel-visual':'/api/admin/angel-gift/visual-image/chunks',avatar:'/api/uploads/profile-image/avatar/chunks','profile-background':'/api/uploads/profile-image/background/chunks'} as const)[purpose]
   const ready=(job:ActivityGifJob)=>{
     if(purpose!=='avatar-frame'||job.state!=='READY')return {url:job.url}
     const storageKey=activityGifPublicKey(job.id,job.ownerId,purpose)
@@ -35,10 +37,12 @@ export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
   const origin=rejectInvalidRequestOrigin(request);if(origin)return origin
   let guard
   if(purpose==='avatar-frame')guard=await requireAdmin('avatar_frame_manage',request)
+  else if(purpose==='avatar'||purpose==='profile-background')guard=await requireUser()
   else if(purpose==='angel-visual')guard=await requireAdmin('angel_gift_manage',request)
   else if(purpose==='site-image'||purpose==='hero-media'){guard=await requireAdmin('site_config_manage',request);if(!guard.user&&guard.response?.status===403)guard=await requireAdmin('home_manage',request)}
   else guard=await requireActivityAdmin(request)
   if(!guard.user)return guard.response
+  if((purpose==='avatar'||purpose==='profile-background')&&!['ADMIN','SUPER_ADMIN'].includes(guard.user.role))return error('DYNAMIC_UPLOAD_FORBIDDEN',403)
   const ownerId=guard.user.id
   try{
     const auth=await authorizeDynamicImageUpload(guard.user,purpose==='angel-visual'?'virtual-gift':purpose,{format:'gif',animated:true})
@@ -55,13 +59,25 @@ export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
       if(!Number.isSafeInteger(bytes)||bytes<14||bytes>BADGE_GIF_MAX_SOURCE_BYTES)return error('ACTIVITY_GIF_SOURCE_BUDGET',413)
       await sweepExpiredActivityGifParts(parts)
       if(await parts.freeBytes()<3*bytes+512*1024*1024)return error('ACTIVITY_GIF_STORAGE_BUDGET',503)
-      const job=await initActivityGifJob(id,ownerId,bytes,purpose)
+      let expected
+      if(purpose==='avatar'||purpose==='profile-background'){
+        const self=await prisma.user.findUnique({where:{id:ownerId},select:{avatarUrl:true,backgroundUrl:true,Profile:{select:{avatarUrl:true,backgroundUrl:true}}}})
+        if(!self)return error('NOT_FOUND',404)
+        expected={user:purpose==='avatar'?self.avatarUrl:self.backgroundUrl,profile:(purpose==='avatar'?self.Profile?.avatarUrl:self.Profile?.backgroundUrl)??null}
+      }
+      const job=await initActivityGifJob(id,ownerId,bytes,purpose,expected)
       if(job.state==='UPLOADING')await parts.ensure(id)
       return json({assetId:id,state:job.state,partBytes:BADGE_GIF_PART_BYTES,...ready(job)})
     }
     const current=await getActivityGifJob(id)
     if(!current||current.job.ownerId!==ownerId||(current.job.purpose??'activity-cover')!==purpose)return error('NOT_FOUND',404)
     const job=current.job
+    if(action==='commit'&&request.method==='POST'&&query.size===2&&(purpose==='avatar'||purpose==='profile-background')){
+      const url=await applyReadyProfileGif(id,ownerId,purpose)
+      if(!url)return error('PROFILE_GIF_NOT_READY',409)
+      invalidateCurrentUserCache(ownerId)
+      return json({assetId:id,state:'READY',url,mimeType:'image/gif'})
+    }
     if(action==='status'&&request.method==='GET'&&query.size===2)return json({assetId:id,state:job.state,partBytes:BADGE_GIF_PART_BYTES,...ready(job),failureCode:job.failureCode,parts:job.state==='UPLOADING'?await parts.status(id,job.bytes):[]})
     if(action==='retry'&&request.method==='POST'&&query.size===2){
       const retry=await retryActivityGifJob(id,ownerId)

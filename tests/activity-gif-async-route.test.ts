@@ -19,12 +19,18 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    create:async({data}:{data:Row})=>{const row={...data,updatedAt:new Date()};rows.set(row.key,row);return row},
    updateMany:async({where,data}:{where:{key:string;group:string;updatedAt:Date};data:{value:string;updatedAt:Date}})=>{const row=rows.get(where.key);if(!row||row.updatedAt.getTime()!==where.updatedAt.getTime()||row.group!==where.group)return {count:0};rows.set(row.key,{...row,...data});return {count:1}},
  }
- const db={siteSetting:table,user:{findUnique:async()=>({id:'admin-a',role:'ADMIN',status:'ACTIVE',isDeleted:false})},$transaction:async(fn:(tx:{siteSetting:typeof table})=>unknown)=>fn({siteSetting:table})}
+ const self={id:'admin-a',nickname:'Fixture',role:'ADMIN',status:'ACTIVE',isDeleted:false,avatarUrl:null as string|null,backgroundUrl:null as string|null,Profile:{avatarUrl:null as string|null,backgroundUrl:null as string|null}}
+ let writes=0
+ const user={findUnique:async()=>({...self,Profile:{...self.Profile}}),update:async({data}:{data:Partial<typeof self>})=>{Object.assign(self,data);writes++;return self}}
+ const profile={upsert:async({update}:{update:Partial<typeof self.Profile>})=>{Object.assign(self.Profile,update);return self.Profile}}
+ const tx={siteSetting:table,user,profile}
+ const db={...tx,$transaction:async(fn:(client:typeof tx)=>unknown)=>fn(tx)}
  try{
    process.env.BADGE_GIF_SOURCE_DIR=root
    loader._load=function(req,parent,isMain){
      if(req==='@/lib/prisma'||req==='./prisma')return {prisma:db}
-     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireAdmin:async(permission:string)=>actor.role==='ADMIN'&&permitted.has(permission)?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
+     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireUser:async()=>({user:actor}),requireAdmin:async(permission:string)=>actor.role==='ADMIN'&&permitted.has(permission)?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
+     if(req==='@/lib/auth')return {invalidateCurrentUserCache:()=>{}}
      if(req==='@/lib/tencent-cos')return {getCosUrl:(key:string)=>'https://media.fixture.invalid/'+key}
      if(req==='./admin-permissions')return {hasAdminPermission:async(_owner:unknown,permission:string)=>permitted.has(permission)}
      return load.call(this,req,parent,isMain)
@@ -124,6 +130,32 @@ test('actual large activity GIF route resumes and separate normal worker verifie
      assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,frameRaw);return url}),'ready')
      assert.equal((await (await routeSend('status','GET')).json()).url,url)
      assert.equal((await frameRoute.GET(new Request('https://ecfc.invalid/api/admin/avatar-frames/upload/chunks?'+new URLSearchParams({action:'status',id:jobId})))).status,404)
+   }
+   const {buildPublicMediaUrl}=await import('../lib/media-url')
+   for(const [kind,handler] of [['avatar',await import('../app/api/uploads/profile-image/avatar/chunks/route')],['background',await import('../app/api/uploads/profile-image/background/chunks/route')]] as const){
+     const jobId=randomUUID(),field=kind==='avatar'?'avatarUrl':'backgroundUrl'
+     const profileSend=(action:string,method:'POST'|'PUT'|'GET'='POST',other:Record<string,string>={},part?:Buffer)=>handler[method](new Request('https://ecfc.invalid/profile/'+kind+'?'+new URLSearchParams({action,id:jobId,...other}),{method,body:part?new Uint8Array(part):undefined,headers:part?{'Content-Type':'application/octet-stream'}:undefined}))
+     actor.role='USER';assert.equal((await profileSend('init','POST',{bytes:String(frameRaw.length)})).status,403);actor.role='ADMIN'
+     assert.equal((await profileSend('init','POST',{bytes:String(frameRaw.length)})).status,200)
+     assert.equal((await profileSend('commit')).status,409)
+     for(let offset=0,index=0;offset<frameRaw.length;offset+=BADGE_GIF_PART_BYTES,index++){
+       const part=frameRaw.subarray(offset,offset+BADGE_GIF_PART_BYTES)
+       assert.equal((await profileSend('part','PUT',{index:String(index),sha256:digest(part)},part)).status,200)
+     }
+     assert.equal((await profileSend('complete')).status,202)
+     const key=kind==='avatar'?'avatars/admin-a/'+jobId+'/motion-original.gif':'profiles/admin-a/background-'+jobId+'/motion-original.gif',url=buildPublicMediaUrl(key)
+     const before=writes
+     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,frameRaw);return url}),'ready')
+     assert.equal(self[field],null);assert.equal(writes,before)
+     actor.id='admin-b';assert.equal((await profileSend('commit')).status,404);actor.id='admin-a'
+     if(kind==='background'){
+       self.backgroundUrl='https://fixture.invalid/replaced.gif'
+       assert.equal((await profileSend('commit')).status,409);assert.equal(writes,before)
+       self.backgroundUrl=null
+     }
+     assert.equal((await profileSend('commit')).status,200);assert.equal(self[field],url);assert.equal(self.Profile[field],url);assert.equal(writes,before+1)
+     assert.equal((await profileSend('commit')).status,200);assert.equal(writes,before+1)
+     self[field]='https://fixture.invalid/newer.gif';assert.equal((await profileSend('commit')).status,409);assert.equal(writes,before+1)
    }
    permitted.add('activity_manage')
    const expired=randomUUID(),unknown=randomUUID(),active=randomUUID()

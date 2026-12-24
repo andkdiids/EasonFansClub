@@ -458,7 +458,7 @@ export function ProfileSettingsForm({
       return
     }
 
-    if (file.size > maxAvatarSourceSize) {
+    if (file.size > maxAvatarSourceSize && !await (await import('@/lib/activity-gif-client')).profileLargeGifEligible(file,'avatar')) {
       setError('原始头像图片不能超过 10MB。')
       event.target.value = ''
       return
@@ -507,7 +507,8 @@ export function ProfileSettingsForm({
       }
       body.append('kind', 'avatar')
 
-      const response = await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, avatarUploadTimeoutMs)
+      const original=crop.originalGif&&crop.file.size>maxAvatarSourceSize?await (await import('@/lib/activity-gif-client')).uploadLargeProfileGif(crop.file,'avatar'):null
+      const response = original?new Response(JSON.stringify({url:original}),{status:200}):await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, avatarUploadTimeoutMs)
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.message || '头像上传失败，请稍后再试')
       if (!data?.url) throw new Error('头像已上传，但资料更新失败')

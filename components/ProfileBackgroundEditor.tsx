@@ -187,7 +187,7 @@ export function ProfileBackgroundEditor({
       event.target.value = ''
       return
     }
-    if (file.size > maxBackgroundSourceSize) {
+    if (file.size > maxBackgroundSourceSize && !await (await import('@/lib/activity-gif-client')).profileLargeGifEligible(file,'background')) {
       setError('原始背景图片不能超过 10MB。')
       event.target.value = ''
       return
@@ -275,7 +275,8 @@ export function ProfileBackgroundEditor({
       // transforms, never as two separately cropped COS objects.
       body.append('file', pendingFile, pendingFile.name)
       body.append('kind', 'background')
-      const response = await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, backgroundUploadTimeoutMs)
+      const original=pendingFile.size>8*1024*1024?await (await import('@/lib/activity-gif-client')).uploadLargeProfileGif(pendingFile,'background'):null
+      const response = original?new Response(JSON.stringify({url:original}),{status:200}):await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, backgroundUploadTimeoutMs)
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.message || '背景图上传失败，请稍后重试')
       if (typeof data?.url !== 'string' || !data.url) throw new Error('背景图已上传，但服务器没有返回有效地址')

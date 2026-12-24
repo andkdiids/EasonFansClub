@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
 import { chromium } from 'playwright'
 import type { InitialProfile } from '@/app/profile/ProfileSettingsForm'
 const profile: InitialProfile = {
@@ -19,11 +20,26 @@ test('real mobile-width profile interaction uploads exact GIF without offering d
   try {
     const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true})
     const received:Buffer[]=[]
+    const comments=Buffer.concat([Buffer.from([0x21,0xfe]),...Array.from({length:44000},()=>Buffer.concat([Buffer.from([255]),Buffer.alloc(255,32)])),Buffer.from([0])])
+    const raw=Buffer.concat([gif.subarray(0,-1),comments,Buffer.from([0x3b])])
+    let chunks=0,commits=0;const done=new Set<string>()
     await ctx.route('**/*',async route=>{
       const url=new URL(route.request().url())
       if(url.hostname!=='profile.fixture.test')return route.abort()
       if(url.pathname==='/profile')return route.fulfill({contentType:'text/html',body:'<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div></html>'})
       if(url.pathname.endsWith('.svg'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#4c8ca9"/></svg>'})
+      if(url.pathname.endsWith('/chunks')){
+        const scope=url.pathname.includes('/avatar/')?'avatar':'background',query=url.searchParams,id=query.get('id')
+        if(!query.size)return route.fulfill({json:{enabled:true,maxBytes:128*1024*1024}})
+        switch(query.get('action')){
+          case 'init':assert.equal(Number(query.get('bytes')),raw.length);return route.fulfill({json:{assetId:id,state:'UPLOADING',partBytes:4*1024*1024}})
+          case 'status':return route.fulfill({json:done.has(scope)?{assetId:id,state:'READY',url:'/qa/avatar.gif'}:{assetId:id,state:'UPLOADING',parts:[]}})
+          case 'part':{const index=Number(query.get('index')),part=route.request().postDataBuffer()!;assert.deepEqual(part,raw.subarray(index*4*1024*1024,(index+1)*4*1024*1024));assert.equal(query.get('sha256'),createHash('sha256').update(part).digest('hex'));chunks++;return route.fulfill({json:{index}})}
+          case 'complete':done.add(scope);return route.fulfill({status:202,json:{assetId:id,state:'QUEUED'}})
+          case 'commit':assert.ok(done.has(scope));commits++;return route.fulfill({json:{assetId:id,state:'READY',url:'/qa/avatar.gif'}})
+          default:throw Error('unexpected profile operation')
+        }
+      }
       if(url.pathname==='/api/uploads/profile-image'){
         const body=route.request().postDataBuffer();assert.ok(body)
         const request=new Request('https://profile.fixture.test/upload',{method:'POST',headers:{'content-type':route.request().headers()['content-type']},body:new Uint8Array(body)})
@@ -60,6 +76,11 @@ test('real mobile-width profile interaction uploads exact GIF without offering d
     await background.getByRole('button',{name:'上传并保存'}).click()
     await background.waitFor({state:'detached'})
     assert.equal(received.length,2);assert.deepEqual(received[1],gif)
+    await input.setInputFiles({name:'large-original.gif',mimeType:'image/gif',buffer:raw})
+    await crop.waitFor();await crop.getByRole('button',{name:'确认并上传'}).click();await crop.waitFor({state:'detached'})
+    await backgroundInput.setInputFiles({name:'large-background.gif',mimeType:'image/gif',buffer:raw})
+    await background.waitFor();await background.getByRole('button',{name:'上传并保存'}).click();await background.waitFor({state:'detached'})
+    assert.equal(chunks,6);assert.equal(commits,2);assert.equal(received.length,2)
     await ctx.close()
   }finally{await browser.close()}
 })
