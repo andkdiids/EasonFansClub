@@ -123,6 +123,7 @@ legacy_web_was_running=false
 PNPM_CMD=()
 packet_http_managed=false
 packet_http_stopped=false
+packet_http_initial_drain_in_progress=false
 
 
 prune_worktrees() {
@@ -612,6 +613,13 @@ on_exit() {
      [ "${packet_http_stopped}" = true ] && [ "${safe_previous_release_verified}" = true ] &&
      [ "$active_target" = "$previous_normalized" ] && [ ! -e "$db_maintenance_hold_file" ]; then
     packet_http_start "$previous_sha" || echo "PACKET_HTTP_ROLLBACK_REQUIRES_RECOVERY=YES" >&2
+  elif [ "${deployment_succeeded}" != true ] && [ "${packet_http_initial_drain_in_progress}" = true ] &&
+       [ "${database_migration_started}" != true ] && [ "${release_switched}" != true ] &&
+       [ "${safe_previous_release_verified}" = true ] && [ "$active_target" = "$previous_normalized" ] &&
+       [ ! -e "$db_maintenance_hold_file" ]; then
+    # Keep the deployment aborted even if the unchanged old service can be recovered.
+    packet_http_recover_failed_initial_stop "$previous_sha" "$previous_normalized" "$APP_PORT" ||
+      echo "PACKET_HTTP_FAILED_DRAIN_REQUIRES_OPERATOR_RECOVERY=YES" >&2
   fi
 
   if [ -d "${release_dir}" ] && [ "${deployment_succeeded}" != true ]; then
@@ -979,7 +987,9 @@ fi
 
 # Only manage an intentionally enabled worker; first rollout leaves gateway unchanged.
 if systemctl is-enabled --quiet ecfc-packet-http.service 2>/dev/null; then
+  packet_http_initial_drain_in_progress=true
   packet_http_stop || die "Unable to drain the isolated packet service; no migration or release switch attempted."
+  packet_http_initial_drain_in_progress=false
 fi
 
 if [ "${db_mode}" = skip-db ]; then
