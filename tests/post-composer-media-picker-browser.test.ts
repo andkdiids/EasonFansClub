@@ -402,6 +402,7 @@ test('create and edit directly choose media; confirmed static-only Live falls ba
             return route.fulfill({status:202,json:{asset:{id:assetId,status:'PROCESSING'}}})
           })
           await page.route('**/api/media/live-photo/'+assetId, route => route.fulfill({json:{asset:{id:assetId,status:'READY'}}}))
+          await page.route('**/api/media/live-photo/'+assetId+'/cover', route => route.fulfill({contentType:'image/jpeg',body:image}))
           await page.route('**/api/media/post-video/upload**', route => {
             if (route.request().method() !== 'GET') reserves++
             return route.fulfill({json:{enabled:true,maxCount:3,maxDurationSeconds:15,maxBytes:2_000_000}})
@@ -432,7 +433,10 @@ test('create and edit directly choose media; confirmed static-only Live falls ba
             {name:'original.jpg',mimeType:'image/jpeg',buffer:knownStill},
             {name:'paired.mov',mimeType:'video/quicktime',buffer:movie(first,false)},
           ])
-          await page.getByAltText('已上传实况照片，点击 LIVE 可预览').waitFor()
+          const liveCover = page.getByAltText('已上传实况照片，点击 LIVE 可预览')
+          await liveCover.waitFor()
+          await liveCover.evaluate(async (element) => { await (element as HTMLImageElement).decode() })
+          assert.equal(await liveCover.evaluate(element => (element as HTMLImageElement).naturalWidth),64)
           assert.equal(live,1)
           assert.equal(reserves,0,'the paired clip is not a second standalone video')
           assert.equal(diagnosticRequests,0)
