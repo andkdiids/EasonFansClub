@@ -179,7 +179,7 @@ export function TodayAdminManager({ initialEvents, showReviewActions = false }: 
         <label className="mt-4 block text-sm font-black text-slate-600">标题<input required minLength={2} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 px-3 py-2" /></label>
         <label className="mt-4 block text-sm font-black text-slate-600">内容<textarea required minLength={5} rows={4} value={form.content} onChange={(event) => setForm({ ...form, content: event.target.value })} className="mt-2 w-full rounded-xl border border-sky-100 px-3 py-2" /></label>
         <div className="mt-4">
-          <TodayImageUploader key={editingId || 'new'} initialUrl={imageUrl} disabled={saving} status={uploadStatus} onSelectionChange={handleImageSelection} />
+          <TodayImageUploader scope='admin' key={editingId || 'new'} initialUrl={imageUrl} disabled={saving} status={uploadStatus} onSelectionChange={handleImageSelection} />
         </div>
         <button type="submit" disabled={saving} className="mt-5 rounded-full bg-brand-950 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-60">{saving ? '保存中...' : editingId ? '保存修改' : '新增并通过'}</button>
       </form>

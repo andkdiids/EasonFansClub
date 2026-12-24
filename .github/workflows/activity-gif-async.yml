@@ -3,6 +3,12 @@ on:
   pull_request:
     paths:
       - 'app/api/uploads/activity-image/**'
+      - 'app/api/uploads/post-gif/chunks/**'
+      - 'app/api/uploads/feedback-image/chunks/**'
+      - 'app/api/uploads/today-image/**'
+      - 'components/FeedbackImageUploader.tsx'
+      - 'components/TodayImageUploader.tsx'
+      - 'lib/content-image-browser.ts'
       - 'app/api/uploads/profile-image/**'
       - 'app/profile/ProfileSettingsForm.tsx'
       - 'components/ProfileBackgroundEditor.tsx'

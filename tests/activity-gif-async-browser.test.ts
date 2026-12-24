@@ -128,3 +128,41 @@ test('actual appearance, hero and Angel visual selectors send large GIF original
     }
   }finally{await browser.close()}
 })
+
+test('actual post, feedback and Today selectors use administrator-only original GIF queues',{skip:process.env.ECFC_ACTIVITY_GIF_BROWSER_QA!=='1',timeout:120000},async()=>{
+ const gif=Buffer.from('47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030102000021f90401070000002c000000000100010000020244010021f904010d0000002c00000000010001000002024401003b','hex')
+ const comments=Buffer.concat([Buffer.from([0x21,0xfe]),...Array.from({length:44000},()=>Buffer.concat([Buffer.from([255]),Buffer.alloc(255,32)])),Buffer.from([0])])
+ const raw=Buffer.concat([gif.subarray(0,-1),comments,Buffer.from([0x3b])]),postRaw=Buffer.concat([gif.subarray(0,-1),comments,comments,Buffer.from([0x3b])])
+ const bundle=await buildFixtureBundle([
+ "import {createRoot} from 'react-dom/client';import {useState} from 'react';import {PostCreateForm} from './components/PostCreateForm';import {FeedbackImageUploader} from './components/FeedbackImageUploader';import {TodayImageUploader,uploadTodayImage} from './components/TodayImageUploader'",
+ "function Fixture(){const [url,setUrl]=useState('');const [file,setFile]=useState(null);const p=location.pathname;return p==='/post'?<PostCreateForm userId='test-user' author={{nickname:'Fixture'}} boards={[{id:'qa-board',name:'QA',slug:'forum'}]} initialScheduleNow='2026-12-07T12:00:00.000Z' canScheduleNextDay={false}/>:<>{p==='/feedback'?<FeedbackImageUploader onChange={a=>setUrl(a[0]?.url||'')} onBusyChange={()=>{}}/>:<><TodayImageUploader scope={p==='/today-admin'?'admin':'user'} onSelectionChange={s=>setFile(s.file)}/><button id='save' disabled={!file} onClick={async()=>setUrl(await uploadTodayImage(file,p==='/today-admin'?'admin':'user'))}>Save</button></>}<output id='url'>{url}</output></>}",
+ "createRoot(document.getElementById('root')).render(<Fixture/>)"
+ ].join('\n'))
+ const browser=await chromium.launch()
+ try{for(const [kind,endpoint] of [['post','/api/uploads/post-gif/chunks'],['feedback','/api/uploads/feedback-image/chunks'],['today','/api/uploads/today-image/chunks'],['today-admin','/api/uploads/today-image/admin/chunks']]){
+  const page=await browser.newPage({viewport:{width:390,height:844}}),source=kind==='post'?postRaw:raw
+  try{
+   const url='https://media.fixture.invalid/'+kind+'.gif';let queued=false,parts=0,draftHasUrl=false
+   await page.route('https://post-qa.test/'+kind,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><div id="root"></div>'}))
+   await page.route('**/api/posts/draft',route=>{if(route.request().method()==='PUT'&&route.request().postData()?.includes(url))draftHasUrl=true;return route.fulfill({json:{draft:null}})})
+   await page.route('**/api/media/post-video/upload',route=>route.fulfill({json:{enabled:true,maxBytes:2000000,maxCount:3,maxDurationSeconds:15}}))
+   await page.route('**'+endpoint,route=>route.fulfill({json:{enabled:true,maxBytes:BADGE_GIF_MAX_SOURCE_BYTES}}))
+   await page.route('**'+endpoint+'?*',async route=>{const req=route.request(),query=new URL(req.url()).searchParams,id=query.get('id')
+    switch(query.get('action')){
+    case 'init':assert.equal(Number(query.get('bytes')),source.length);return route.fulfill({json:{assetId:id,state:'UPLOADING',partBytes:BADGE_GIF_PART_BYTES}})
+    case 'status':return route.fulfill({json:queued?{assetId:id,state:'READY',url}:{assetId:id,state:'UPLOADING',parts:[]}})
+    case 'part':{const index=Number(query.get('index')),body=req.postDataBuffer()!;assert.deepEqual(body,source.subarray(index*BADGE_GIF_PART_BYTES,(index+1)*BADGE_GIF_PART_BYTES));assert.equal(query.get('sha256'),createHash('sha256').update(body).digest('hex'));parts++;return route.fulfill({json:{index}})}
+    case 'complete':queued=true;return route.fulfill({status:202,json:{assetId:id,state:'QUEUED'}})
+    default:throw Error('Unexpected operation')
+    }})
+   await page.route('**'+endpoint.replace('/chunks',''),()=>{throw Error('large GIF took legacy sync path')})
+   await page.route(url+'*',route=>route.fulfill({contentType:'image/gif',body:gif}))
+   await page.goto('https://post-qa.test/'+kind);await page.addScriptTag({content:bundle.js})
+   await page.locator('input[type=file][accept*="image"]').first().setInputFiles({name:'large.gif',mimeType:'image/gif',buffer:source})
+   if(kind.startsWith('today'))await page.locator('#save').click()
+   if(kind==='post'){await page.getByAltText(/已上传内容/).waitFor();for(let retry=0;!draftHasUrl&&retry<20;retry++)await page.waitForTimeout(200);assert.equal(draftHasUrl,true)}
+   else await page.waitForFunction(u=>Array.from(document.querySelectorAll('img,input,output')).some(el=>(el as HTMLImageElement).src?.includes(u)||(el as HTMLInputElement).value===u||el.textContent===u),url).catch(async e=>{throw Error(kind+' parts='+parts+' queued='+queued+' text='+await page.locator('body').innerText(),{cause:e})})
+   assert.equal(parts,Math.ceil(source.length/BADGE_GIF_PART_BYTES))
+  }finally{await page.close()}
+ }}finally{await browser.close()}
+})

@@ -51,8 +51,19 @@ export async function uploadLargeProfileGif(file:File,kind:'avatar'|'background'
     throw Error(status.failureCode||'PROFILE_GIF_NOT_READY')
   }})
 }
-async function uploadLargeAdminGif<T>(file:File,endpoint:string,progress:(sent:number)=>void,result:(status:{url?:string|null;storageKey?:string;motionReceipt?:string})=>T){
-  const signal=AbortSignal.timeout(10*60*1000)
+export type ScopedLargeGifEndpoint='/api/uploads/post-gif/chunks'|'/api/uploads/feedback-image/chunks'|'/api/uploads/today-image/chunks'|'/api/uploads/today-image/admin/chunks'
+export async function canUploadScopedLargeGif(file:File,endpoint:ScopedLargeGifEndpoint){
+  try{const head=String.fromCharCode(...new Uint8Array(await file.slice(0,6).arrayBuffer()))
+  if(head!=='GIF87a'&&head!=='GIF89a')return false
+  const cap=await activityGifAsyncCapability(endpoint)
+  return Boolean(cap&&file.size<=cap)}catch{return false}
+}
+export async function uploadScopedLargeGif(file:File,endpoint:ScopedLargeGifEndpoint,signal?:AbortSignal,progress:(sent:number)=>void=()=>{}){
+  if(!await canUploadScopedLargeGif(file,endpoint))return null
+  return uploadLargeAdminGif(file,endpoint,progress,status=>status.url!,signal)
+}
+async function uploadLargeAdminGif<T>(file:File,endpoint:string,progress:(sent:number)=>void,result:(status:{url?:string|null;storageKey?:string;motionReceipt?:string})=>T,cancel?:AbortSignal){
+  const signal=cancel?AbortSignal.any([cancel,AbortSignal.timeout(10*60*1000)]):AbortSignal.timeout(10*60*1000)
   return uploadResumableGifParts({endpoint,context:{},resumeNamespace:endpoint===activityEndpoint?'activity-gif-upload-v1':endpoint===frameEndpoint?'avatar-frame-gif-upload-v1':'admin-visual-gif-upload-v1:'+endpoint,file,signal,progress,
     finish:async(status,send,forget)=>{
       if(status.state==='FAILED'){

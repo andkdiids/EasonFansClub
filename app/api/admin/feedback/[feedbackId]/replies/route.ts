@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { feedbackInclude, parseFeedbackAttachments, serializeFeedback } from '@/lib/feedback'
+import { feedbackInclude, asyncFeedbackReferencesOwned,parseFeedbackAttachments, serializeFeedback } from '@/lib/feedback'
 import { prisma } from '@/lib/prisma'
 import { emitRealtime } from '@/lib/realtime'
 import { requireAdmin } from '@/lib/security'
@@ -17,6 +17,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ fee
   const contentLength = getReplyLengthMetrics(body?.content)
   if (contentLength.exceededBy > 0) return NextResponse.json({ ok: false, ...replyTooLongPayload(contentLength) }, { status: 400 })
   const content = contentLength.content
+  if(!asyncFeedbackReferencesOwned(body?.attachments,guard.user.id))return NextResponse.json({message:'图片附件不属于当前账号'},{status:400})
   const attachments = parseFeedbackAttachments(body?.attachments)
 
   if (!content && attachments.length === 0) {

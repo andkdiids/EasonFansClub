@@ -29,7 +29,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    process.env.BADGE_GIF_SOURCE_DIR=root
    loader._load=function(req,parent,isMain){
      if(req==='@/lib/prisma'||req==='./prisma')return {prisma:db}
-     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireUser:async()=>({user:actor}),requireAdmin:async(permission:string)=>actor.role==='ADMIN'&&permitted.has(permission)?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
+     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireUser:async()=>({user:actor}),requireRequestUser:async()=>({user:actor}),requireAdmin:async(permission:string)=>actor.role==='ADMIN'&&permitted.has(permission)?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
      if(req==='@/lib/auth')return {invalidateCurrentUserCache:()=>{}}
      if(req==='@/lib/tencent-cos')return {getCosUrl:(key:string)=>'https://media.fixture.invalid/'+key}
      if(req==='./admin-permissions')return {hasAdminPermission:async(_owner:unknown,permission:string)=>permitted.has(permission)}
@@ -156,6 +156,35 @@ test('actual large activity GIF route resumes and separate normal worker verifie
      assert.equal((await profileSend('commit')).status,200);assert.equal(self[field],url);assert.equal(self.Profile[field],url);assert.equal(writes,before+1)
      assert.equal((await profileSend('commit')).status,200);assert.equal(writes,before+1)
      self[field]='https://fixture.invalid/newer.gif';assert.equal((await profileSend('commit')).status,409);assert.equal(writes,before+1)
+   }
+   const {asyncFeedbackReferencesOwned}=await import('../lib/feedback')
+   const {storedTodayImageUrl}=await import('../lib/today-image-url')
+   const {validateScopedDynamicReferences}=await import('../lib/scoped-dynamic-content')
+   for(const [kind,handler] of [
+     ['post',await import('../app/api/uploads/post-gif/chunks/route')],
+     ['feedback',await import('../app/api/uploads/feedback-image/chunks/route')],
+     ['today',await import('../app/api/uploads/today-image/chunks/route')],
+     ['today-admin',await import('../app/api/uploads/today-image/admin/chunks/route')],
+   ] as const){
+     const jobId=randomUUID(),rawLarge=kind==='post'?Buffer.concat([frameRaw.subarray(0,-1),comments,comments,Buffer.from([0x3b])]):frameRaw
+     const sendScoped=(action:string,method:'POST'|'PUT'|'GET'='POST',other:Record<string,string>={},part?:Buffer)=>handler[method](new Request('https://ecfc.invalid/'+kind+'?'+new URLSearchParams({action,id:jobId,...other}),{method,body:part?new Uint8Array(part):undefined,headers:part?{'Content-Type':'application/octet-stream'}:undefined}))
+     permitted.delete('today_manage')
+     if(kind==='today-admin'){assert.equal((await sendScoped('init','POST',{bytes:String(rawLarge.length)})).status,403);permitted.add('today_manage')}
+     actor.role='USER';assert.equal((await sendScoped('init','POST',{bytes:String(rawLarge.length)})).status,403);actor.role='ADMIN'
+     assert.equal((await sendScoped('init','POST',{bytes:String(rawLarge.length)})).status,200)
+     actor.id='admin-b';assert.equal((await sendScoped('status','GET')).status,404);actor.id='admin-a'
+     for(let offset=0,index=0;offset<rawLarge.length;offset+=BADGE_GIF_PART_BYTES,index++){
+       const part=rawLarge.subarray(offset,offset+BADGE_GIF_PART_BYTES)
+       assert.equal((await sendScoped('part','PUT',{index:String(index),sha256:digest(part)},part)).status,200)
+     }
+     assert.equal((await sendScoped('complete')).status,202)
+     const key=kind==='post'?'content/admin-a/post-gif/'+jobId+'/motion-original.gif':kind==='feedback'?'feedback/admin-a/feedback-async-'+jobId+'/motion-original.gif':'today/admin-a/'+jobId+'/motion-original.gif'
+     const url=buildPublicMediaUrl(key)
+     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,rawLarge);return url}),'ready')
+     assert.equal((await (await sendScoped('status','GET')).json()).url,url)
+     if(kind==='post'){assert.equal(validateScopedDynamicReferences([url],{kind:'post',ownerId:'admin-a'}),true);assert.equal(validateScopedDynamicReferences([url],{kind:'post',ownerId:'admin-b'}),false)}
+     if(kind==='feedback'){assert.equal(asyncFeedbackReferencesOwned([{url}], 'admin-a'),true);assert.equal(asyncFeedbackReferencesOwned([{url}], 'admin-b'),false)}
+     if(kind.startsWith('today')){assert.ok(storedTodayImageUrl(url,'admin-a'));assert.equal(storedTodayImageUrl(url,'admin-b'),null)}
    }
    permitted.add('activity_manage')
    const expired=randomUUID(),unknown=randomUUID(),active=randomUUID()
