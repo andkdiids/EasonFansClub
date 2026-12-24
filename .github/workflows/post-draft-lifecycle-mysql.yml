@@ -3,6 +3,9 @@ name: Post Draft Lifecycle MySQL
 on:
   pull_request:
     paths:
+      - lib/admin-gif-chunk-route.ts
+      - lib/activity-gif-jobs.ts
+      - lib/activity-gif-worker.ts
       - app/api/posts/**
       - app/drafts/page.tsx
       - app/posts/new/page.tsx

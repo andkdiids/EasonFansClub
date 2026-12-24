@@ -24,9 +24,17 @@ export async function uploadLargeActivityGif(file:File,progress:((sent:number)=>
 export async function uploadLargeAvatarFrameGif(file:File){
   return uploadLargeAdminGif(file,frameEndpoint,()=>{},status=>{if(!status.storageKey||!status.motionReceipt)throw new Error('DYNAMIC_RECEIPT_UNAVAILABLE');return {imageUrl:status.url!,storageKey:status.storageKey,motionReceipt:status.motionReceipt}})
 }
+export async function uploadLargeAdminVisualGif(file:File,endpoint:'/api/uploads/site-image/chunks'|'/api/uploads/hero-media/chunks'|'/api/admin/angel-gift/visual-image/chunks',legacyLargeAllowed=false){
+  if(file.size<=10*1024*1024)return null
+  const head=String.fromCharCode(...new Uint8Array(await file.slice(0,6).arrayBuffer()))
+  if(head!=='GIF87a'&&head!=='GIF89a')return null
+  const cap=await activityGifAsyncCapability(endpoint)
+  if(!cap||file.size>cap){if(legacyLargeAllowed)return null;throw new Error('GIF 超出当前原图上传安全预算')}
+  return uploadLargeAdminGif(file,endpoint,()=>{},status=>status.url!)
+}
 async function uploadLargeAdminGif<T>(file:File,endpoint:string,progress:(sent:number)=>void,result:(status:{url?:string|null;storageKey?:string;motionReceipt?:string})=>T){
   const signal=AbortSignal.timeout(10*60*1000)
-  return uploadResumableGifParts({endpoint,context:{},resumeNamespace:endpoint===activityEndpoint?'activity-gif-upload-v1':'avatar-frame-gif-upload-v1',file,signal,progress,
+  return uploadResumableGifParts({endpoint,context:{},resumeNamespace:endpoint===activityEndpoint?'activity-gif-upload-v1':endpoint===frameEndpoint?'avatar-frame-gif-upload-v1':'admin-visual-gif-upload-v1:'+endpoint,file,signal,progress,
     finish:async(status,send,forget)=>{
       if(status.state==='FAILED'){
         try{status=await send('retry','POST')}catch{forget();throw new Error('原文件验证或存储失败，请重新选择')}

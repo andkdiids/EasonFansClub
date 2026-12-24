@@ -3,6 +3,13 @@ on:
   pull_request:
     paths:
       - 'app/api/uploads/activity-image/**'
+      - 'app/api/uploads/site-image/chunks/**'
+      - 'app/api/uploads/hero-media/chunks/**'
+      - 'app/api/admin/angel-gift/visual-image/chunks/**'
+      - 'app/admin/appearance/AppearanceForm.tsx'
+      - 'app/admin/home/HomeHeroManager.tsx'
+      - 'app/admin/visuals/VisualManager.tsx'
+      - 'components/AngelGiftImageUploader.tsx'
       - 'app/api/internal/daily-jobs/badge-gif-upload-maintenance/**'
       - 'components/activities/ActivityImageUploader.tsx'
       - 'lib/activity-gif-*.ts'

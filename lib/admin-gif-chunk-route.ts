@@ -21,7 +21,7 @@ async function requireActivityAdmin(request:Request){
   return guard.user||guard.response?.status!==403?guard:requireAdmin('user_reward_manage',request)
 }
 export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
-  const endpoint=purpose==='avatar-frame'?'/api/admin/avatar-frames/upload/chunks':'/api/uploads/activity-image/chunks'
+  const endpoint=({'avatar-frame':'/api/admin/avatar-frames/upload/chunks','activity-cover':'/api/uploads/activity-image/chunks','site-image':'/api/uploads/site-image/chunks','hero-media':'/api/uploads/hero-media/chunks','angel-visual':'/api/admin/angel-gift/visual-image/chunks'} as const)[purpose]
   const ready=(job:ActivityGifJob)=>{
     if(purpose!=='avatar-frame'||job.state!=='READY')return {url:job.url}
     const storageKey=activityGifPublicKey(job.id,job.ownerId,purpose)
@@ -33,10 +33,15 @@ export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
   return async function handle(request:Request){
   if(process.env.ACTIVITY_GIF_ASYNC_ENABLED!=='1')return error('NOT_FOUND',404)
   const origin=rejectInvalidRequestOrigin(request);if(origin)return origin
-  const guard=purpose==='avatar-frame'?await requireAdmin('avatar_frame_manage',request):await requireActivityAdmin(request);if(!guard.user)return guard.response
+  let guard
+  if(purpose==='avatar-frame')guard=await requireAdmin('avatar_frame_manage',request)
+  else if(purpose==='angel-visual')guard=await requireAdmin('angel_gift_manage',request)
+  else if(purpose==='site-image'||purpose==='hero-media'){guard=await requireAdmin('site_config_manage',request);if(!guard.user&&guard.response?.status===403)guard=await requireAdmin('home_manage',request)}
+  else guard=await requireActivityAdmin(request)
+  if(!guard.user)return guard.response
   const ownerId=guard.user.id
   try{
-    const auth=await authorizeDynamicImageUpload(guard.user,purpose,{format:'gif',animated:true})
+    const auth=await authorizeDynamicImageUpload(guard.user,purpose==='angel-visual'?'virtual-gift':purpose,{format:'gif',animated:true})
     if(auth.decision.action==='deny')return error(auth.decision.code,403)
     const limited=await enforceApiRateLimit(request,ownerId,{endpoint,ip:{limit:720,windowSeconds:3600},user:{limit:360,windowSeconds:3600}},'图片上传过于频繁，请稍后再试')
     if(limited)return limited

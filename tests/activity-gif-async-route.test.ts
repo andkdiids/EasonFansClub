@@ -12,6 +12,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
  const loader=Module as unknown as {_load:(request:string,parent?:unknown,isMain?:boolean)=>unknown},load=loader._load
  const root=await realpath(await mkdtemp(join(tmpdir(),'ecfc-activity-gif-')))
  const rows=new Map<string,Row>(),actor={id:'admin-a',role:'ADMIN'}
+ const permitted=new Set(['activity_manage','avatar_frame_manage','site_config_manage','home_manage','angel_gift_manage','user_reward_manage'])
  const table={
    findUnique:async({where}:{where:{key:string}})=>rows.get(where.key)||null,
    findMany:async({where}:{where:{group:string;OR?:{value:{contains:string}}[]}})=>[...rows.values()].filter(row=>row.group===where.group&&(!where.OR||where.OR.some(x=>row.value.includes(x.value.contains)))),
@@ -23,9 +24,9 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    process.env.BADGE_GIF_SOURCE_DIR=root
    loader._load=function(req,parent,isMain){
      if(req==='@/lib/prisma'||req==='./prisma')return {prisma:db}
-     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireAdmin:async()=>actor.role==='ADMIN'?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
+     if(req==='@/lib/security')return {rejectInvalidRequestOrigin:()=>null,requireAdmin:async(permission:string)=>actor.role==='ADMIN'&&permitted.has(permission)?{user:actor}:{response:new Response(null,{status:403})},enforceApiRateLimit:async()=>null}
      if(req==='@/lib/tencent-cos')return {getCosUrl:(key:string)=>'https://media.fixture.invalid/'+key}
-     if(req==='./admin-permissions')return {hasAdminPermission:async()=>true}
+     if(req==='./admin-permissions')return {hasAdminPermission:async(_owner:unknown,permission:string)=>permitted.has(permission)}
      return load.call(this,req,parent,isMain)
    }
    const route=await import('../app/api/uploads/activity-image/chunks/route')
@@ -104,6 +105,27 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async()=>{throw Error('opaque frame must not publish')}),'rejected')
    assert.equal((await (await frameSend('status','GET')).json()).state,'REJECTED')
    delete process.env.JWT_SECRET
+   for(const [module,handler,path,required] of [
+     ['site',await import('../app/api/uploads/site-image/chunks/route'),'site/','site_config_manage'],
+     ['hero',await import('../app/api/uploads/hero-media/chunks/route'),'page-visuals/admin-gif/original/','home_manage'],
+     ['angel',await import('../app/api/admin/angel-gift/visual-image/chunks/route'),'angel-gift/','angel_gift_manage'],
+   ] as const){
+     const jobId=randomUUID(),routeSend=(action:string,method:'POST'|'PUT'|'GET'='POST',other:Record<string,string>={},part?:Buffer)=>handler[method](new Request('https://ecfc.invalid/'+module+'?'+new URLSearchParams({action,id:jobId,...other}),{method,body:part?new Uint8Array(part):undefined,headers:part?{'Content-Type':'application/octet-stream'}:undefined}))
+     permitted.clear();permitted.add('avatar_frame_manage')
+     assert.equal((await routeSend('init','POST',{bytes:String(frameRaw.length)})).status,403)
+     permitted.add(required)
+     assert.equal((await routeSend('init','POST',{bytes:String(frameRaw.length)})).status,200)
+     for(let offset=0,index=0;offset<frameRaw.length;offset+=BADGE_GIF_PART_BYTES,index++){
+       const part=frameRaw.subarray(offset,offset+BADGE_GIF_PART_BYTES)
+       assert.equal((await routeSend('part','PUT',{index:String(index),sha256:digest(part)},part)).status,200)
+     }
+     assert.equal((await routeSend('complete')).status,202)
+     const key=path+jobId+(module==='hero'?'.gif':'/motion-original.gif'),url='https://media.fixture.invalid/'+key
+     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,frameRaw);return url}),'ready')
+     assert.equal((await (await routeSend('status','GET')).json()).url,url)
+     assert.equal((await frameRoute.GET(new Request('https://ecfc.invalid/api/admin/avatar-frames/upload/chunks?'+new URLSearchParams({action:'status',id:jobId})))).status,404)
+   }
+   permitted.add('activity_manage')
    const expired=randomUUID(),unknown=randomUUID(),active=randomUUID()
    const {initActivityGifJob,leaseActivityGifUpload}=await import('../lib/activity-gif-jobs')
    const parts=createBadgeGifPartStore(root,'activity-parts-')!

@@ -2,6 +2,9 @@ name: Scoped forum GIF upload and draft boundary QA
 on:
   pull_request:
     paths:
+      - lib/admin-gif-chunk-route.ts
+      - lib/activity-gif-jobs.ts
+      - lib/activity-gif-worker.ts
       - 'app/api/uploads/post-gif/**'
       - 'app/api/posts/**'
       - 'app/notifications/NotificationsClient.tsx'
