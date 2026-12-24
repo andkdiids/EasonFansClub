@@ -1,6 +1,6 @@
 'use client'
 
-import { BadgeGifArtworkAdmin } from './BadgeGifArtworkAdmin'
+import { BadgeGifArtworkAdmin, NewBadgeGifSelection } from './BadgeGifArtworkAdmin'
 
 import { BadgeSerialConfig } from './BadgeSerialConfig'
 import { BadgeCdMusicConfig } from './BadgeCdMusicConfig'
@@ -284,6 +284,8 @@ const MuseumMaterialPreview = dynamic(() => import('@/components/BadgeMuseumPrev
 export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtworkEnabled = false }: { initialBadges: AdminBadge[]; ruleTools?: React.ReactNode; adminKey: string; gifArtworkEnabled?: boolean }) {
   const [badges, setBadges] = useState(initialBadges)
   const [draft, setDraft] = useState<BadgeDraft | null>(null)
+  const [newGif, setNewGif] = useState<{ file: File; badgeId: string | null } | null>(null)
+  const [gifBusy, setGifBusy] = useState(false)
   const [cdMusicFilter,setCdMusicFilter]=useState('')
   const [cdMusicRows,setCdMusicRows]=useState<Record<string,{title:string;status:string}>|null>(null)
   useEffect(()=>{
@@ -404,7 +406,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
     window.addEventListener('pagehide', persist)
     return () => window.removeEventListener('pagehide', persist)
   }, [draft, filters, pageNumber, pageSize, section, showFilters, storageKey, view, workspaceRestored])
-  const draftDirty = draft !== null && editableBadgeSnapshot(draft) !== draftSeed
+  const draftDirty = draft !== null && (editableBadgeSnapshot(draft) !== draftSeed || (!draft.id && newGif !== null))
 
   useEffect(() => {
     if (!draftDirty) return
@@ -422,7 +424,10 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
   }, [draftDirty])
 
   function enterEditor(next: BadgeDraft) {
+    if (busy || uploading || gifBusy || (draftDirty && !window.confirm('放弃未保存的勋章修改？'))) return
     sourceScroll.current = window.scrollY
+    setNewGif(null)
+    setGifBusy(false)
     setDraftSeed(editableBadgeSnapshot(next))
     setDraft(next)
     setPreviewSurface('checker')
@@ -432,8 +437,10 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
   }
 
   function leaveEditor(saved = false) {
-    if (!saved && (busy || uploading || draftDirty && !window.confirm('放弃未保存的勋章修改？'))) return
+    if (!saved && (busy || uploading || gifBusy || draftDirty && !window.confirm('放弃未保存的勋章修改？'))) return
     setDraft(null)
+    setNewGif(null)
+    setGifBusy(false)
     setShowMaterial(false)
     requestAnimationFrame(() => window.scrollTo({ top: sourceScroll.current, behavior: 'instant' }))
   }
@@ -555,7 +562,7 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
 
   async function saveDraft(event: React.FormEvent) {
     event.preventDefault()
-    if (!draft) return
+    if (!draft || busy || uploading || gifBusy) return
     const ruleError = getAutoRuleError(draft)
     if (ruleError) {
       setFormSections((current) => ({ ...current, rules: true }))
@@ -606,9 +613,22 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
       })
       const data = await response.json().catch(() => null) as { badge?: AdminBadge; message?: string } | null
       if (!response.ok || !data?.badge) throw new Error(data?.message || '保存失败')
-      leaveEditor(true)
-      notify(draft.id ? '勋章已更新' : '勋章已创建')
-      await reload()
+      if (gifArtworkEnabled && !draft.id && newGif && !newGif.badgeId) {
+        // A local file must never be sent to a guessed ID or a different editor.
+        // Only the successful creation response can bind it to the new badge.
+        if (typeof data.badge.id !== 'string' || !data.badge.id) throw new Error('勋章创建结果缺少编号，请返回列表确认，勿重复创建')
+        const createdBadge = data.badge
+        const createdDraft = toDraft(createdBadge)
+        setDraftSeed(editableBadgeSnapshot(createdDraft))
+        setDraft(createdDraft)
+        setNewGif({ file: newGif.file, badgeId: createdBadge.id })
+        setBadges(current => [createdBadge, ...current.filter(badge => badge.id !== createdBadge.id)])
+        notify('勋章已创建，请在下方查看 GIF 上传及处理结果。')
+      } else {
+        leaveEditor(true)
+        notify(draft.id ? '勋章已更新' : '勋章已创建')
+        await reload()
+      }
     } catch (saveError) {
       setFormSections({ basic: true, rules: true, display: true })
       fail(saveError instanceof Error ? saveError.message : '保存失败')
@@ -1016,14 +1036,17 @@ export function BadgeAdminManager({ initialBadges, ruleTools, adminKey, gifArtwo
           <div className="min-w-0"><p className="text-xs text-slate-500 dark:text-slate-400">勋章设置</p><h2 id="badge-editor-heading" className="break-words text-lg font-bold">{draft.id ? '编辑勋章' : '新建勋章'}</h2></div>
           <div className="flex items-center gap-2">
             {draftDirty ? <span className="hidden text-xs text-slate-500 sm:inline dark:text-slate-400">未保存</span> : null}
-            <button type="button" className="admin-badge-list-button" disabled={busy || uploading} onClick={() => leaveEditor()}>返回列表</button>
-            <button type="submit" disabled={busy || uploading || Boolean(getAutoRuleError(draft))} className="badge-workspace-primary min-h-10 rounded-lg text-sm font-semibold">{busy ? '保存中…' : '保存勋章'}</button>
+            <button type="button" className="admin-badge-list-button" disabled={busy || uploading || gifBusy} onClick={() => leaveEditor()}>返回列表</button>
+            <button type="submit" disabled={busy || uploading || gifBusy || Boolean(getAutoRuleError(draft))} className="badge-workspace-primary min-h-10 rounded-lg text-sm font-semibold">{busy ? '保存中…' : '保存勋章'}</button>
           </div>
         </div>
         <div className="badge-editor-grid">
           <aside className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">素材与实时预览</h3><div className="badge-workspace-switch" aria-label="预览背景">{([['checker', '透明'], ['light', '浅色'], ['dark', '深色']] as const).map(([value, label]) => <button type="button" key={value} aria-label={value === 'light' ? '浅色页面预览' : value === 'dark' ? '深色页面预览' : '透明背景预览'} aria-pressed={previewSurface === value} onClick={() => setPreviewSurface(value)}>{label}</button>)}</div></div>
-            {gifArtworkEnabled && draft.id && <BadgeGifArtworkAdmin key={draft.id} badgeId={draft.id} onApplied={iconUrl => {
+            {gifArtworkEnabled && !draft.id && <NewBadgeGifSelection file={newGif?.file ?? null} disabled={busy || uploading}
+              onSelect={file => setNewGif(file ? { file, badgeId: null } : null)} />}
+            {gifArtworkEnabled && draft.id && <BadgeGifArtworkAdmin key={draft.id} badgeId={draft.id}
+              initialFile={newGif?.badgeId === draft.id ? newGif.file : undefined} onBusyChange={setGifBusy} onApplied={iconUrl => {
               setDraft(current => current && current.id === draft.id ? { ...current, iconUrl, imageUrl: iconUrl } : current)
               setBadges(current => current.map(badge => badge.id === draft.id ? { ...badge, iconUrl } : badge))
             }} />}
