@@ -1,5 +1,5 @@
 import { hasAdminPermission } from './admin-permissions'
-import { mkdtemp,readFile,unlink,rmdir } from 'node:fs/promises'
+import { mkdtemp,stat,unlink,rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBadgeGifSourceDisk,BADGE_GIF_MAX_SOURCE_BYTES } from './badge-gif-source-disk'
@@ -7,14 +7,14 @@ import { decodedBadgeGif,readBadgeGifStructure } from './badge-gif-decoder'
 import { writeVerifiedBadgeGifSource } from './badge-gif-worker'
 import { activityGifPublicKey,activityGifSourceKey,claimActivityGifJob,finishActivityGifJob } from './activity-gif-jobs'
 import { getCosUrl } from './tencent-cos'
-import { uploadSiteImage } from './site-media-storage'
+import { uploadVerifiedSiteGif } from './site-media-storage'
 import { getDynamicImageConfig } from './dynamic-image-config-server'
 import { prisma } from './prisma'
 const budget={sourceBytes:BADGE_GIF_MAX_SOURCE_BYTES,framePixels:4_194_304,maxFrames:500,timeoutMs:60_000}
 class InvalidSource extends Error {}
 /** Run only through the existing normal media-worker loop, serially with video;
  * its existing DB/COS permissions are used, never the restricted badge worker. */
-export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,upload?:typeof uploadSiteImage){
+export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,upload?:typeof uploadVerifiedSiteGif){
   if(process.env.ACTIVITY_GIF_ASYNC_ENABLED!=='1'||signal.aborted)return 'idle'
   const storage=createBadgeGifSourceDisk()
   if(!storage)return 'idle'
@@ -42,9 +42,9 @@ export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,
       if(frames!==structure.delays.length||frames<1)throw new InvalidSource('INCOMPLETE_ANIMATION')
     }catch(e){if(signal.aborted)throw e;throw new InvalidSource('GIF_STRUCTURE_OR_DECODE_INVALID')}
     signal.throwIfAborted()
-    const raw=await readFile(path)
-    if(raw.length!==job.bytes)throw new InvalidSource('SOURCE_SIZE_MISMATCH')
-    const url=await (upload??(purpose==='avatar-frame'?async params=>{await uploadSiteImage(params);return getCosUrl(params.key)}:uploadSiteImage))({key:activityGifPublicKey(job.id,job.ownerId,purpose),body:raw,contentType:'image/gif'})
+    const sourceStat=await stat(path)
+    if(!sourceStat.isFile()||sourceStat.size!==job.bytes)throw new InvalidSource('SOURCE_SIZE_MISMATCH')
+    const url=await (upload??(purpose==='avatar-frame'?async params=>{await uploadVerifiedSiteGif(params);return getCosUrl(params.key)}:uploadVerifiedSiteGif))({key:activityGifPublicKey(job.id,job.ownerId,purpose),path,bytes:job.bytes,signal,contentType:'image/gif'})
     return await finishActivityGifJob(job.id,token,'ready',url)?'ready':'lease-lost'
   }catch(e){
     const outcome=e instanceof InvalidSource?'rejected':'retry'

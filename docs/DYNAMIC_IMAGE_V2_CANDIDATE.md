@@ -23,3 +23,19 @@ This draft covers original-byte GIF upload, administrator and ordinary-user auth
 - Known expired parts only; raw file remains. Routes/disk are not direct COS multipart. Resume ID retained in browser session storage, not guaranteed cross-browser or after closed page. Existing normal media worker reused; not separately measured cgroup/database pool.
 - Original GIF bytes preserved rather than changing frame timing, colors, transparency, dimensions or duration. Validator failures never signal success. No new bucket/account or historic data/reward mutations.
 - Isolated MySQL and browser emulation are not real-phone acceptance. Passing CI does not mean production deployment.
+
+## Verified-file upload resource optimization (independent follow-up)
+
+The normal media worker no longer reads the complete verified original into application memory before COS publication. SDK 3.0.0 supports ReadStream + explicit ContentLength and task cancellation; its internal retry excludes stream bodies. An ACL 403 retry uses a fresh stream after rechecking the private file's identity/size; other failures return to the bounded worker retry. A single total 120 second deadline cancels the SDK task and closes the file. No spool/data caps, storage account, deployment flags or queue semantics changed.
+
+Executed Windows local loopback transport benchmark using the same actual SDK for both modes, independent child for every input/mode, sampled RSS every 5ms. The destination incrementally checks exact byte count and SHA-256. This is transport-only synthetic material, not full decoder, WAN or production performance.
+
+| Original length | Buffer peak RSS delta | Stream peak RSS delta | Buffer elapsed | Stream elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| 32 MiB | 97.2 MiB | 21.4 MiB | 140 ms | 93 ms |
+| 64 MiB | 193.2 MiB | 37.2 MiB | 216 ms | 154 ms |
+| 128 MiB | 384.8 MiB | 55.1 MiB | 396 ms | 283 ms |
+
+All six received objects matched exact input SHA-256 and length. The 128 MiB sample measured approximately 86% lower incremental peak RSS. Results vary with system, GC and transport. Run locally: pnpm exec tsx scripts/qa-verified-cos-file-benchmark.ts. The script is loopback-only with synthetic credentials; no actual COS operation. Unit/integration regression additionally exercises real SDK ACL retry, error, timeout, cancellation, and validation failure paths.
+
+A second run with explicit SDK before-send loopback enforcement also matched all six hashes: 32 MiB RSS delta 97.2 -> 24.7 MiB (179 -> 114 ms), 64 MiB 193.1 -> 51.9 MiB (267 -> 199 ms), and 128 MiB 385.0 -> 49.3 MiB (489 -> 311 ms).

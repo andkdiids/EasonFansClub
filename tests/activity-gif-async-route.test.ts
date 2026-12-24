@@ -62,8 +62,8 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    const {processOneActivityGifJob}=await import('../lib/activity-gif-worker')
    let uploadCount=0
    const url='https://media.fixture.invalid/activities/'+id+'/motion-original.gif'
-   const workerUpload=async(p:{key:string;body:Buffer;contentType?:string})=>{
-     assert.equal(p.key,'activities/'+id+'/motion-original.gif');assert.equal(p.contentType,'image/gif');assert.deepEqual(p.body,raw);uploadCount++
+   const workerUpload=async(p:{key:string;path:string;bytes:number;contentType?:string})=>{
+     assert.equal(p.key,'activities/'+id+'/motion-original.gif');assert.equal(p.contentType,'image/gif');assert.equal(p.bytes,raw.length);assert.deepEqual(await readFile(p.path),raw);uploadCount++
      if(uploadCount===1)throw new Error('fixture network failure')
      return url
    }
@@ -92,7 +92,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
    }
    assert.equal((await frameSend('complete')).status,202)
    const frameKey='avatar-frames/admin-a/'+frameId+'/motion-original.gif',frameUrl='https://media.fixture.invalid/'+frameKey
-   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,frameKey);assert.deepEqual(p.body,frameRaw);return frameUrl}),'ready')
+   assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,frameKey);assert.equal(p.bytes,frameRaw.length);assert.deepEqual(await readFile(p.path),frameRaw);return frameUrl}),'ready')
    const frameReady=await (await frameSend('status','GET')).json()
    assert.equal(frameReady.storageKey,frameKey);assert.equal(frameReady.url,frameUrl)
    const {verifyAvatarFrameGifReceipt}=await import('../lib/avatar-frame-gif-receipt')
@@ -127,7 +127,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
      }
      assert.equal((await routeSend('complete')).status,202)
      const key=path+jobId+(module==='hero'?'.gif':'/motion-original.gif'),url='https://media.fixture.invalid/'+key
-     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,frameRaw);return url}),'ready')
+     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.equal(p.bytes,frameRaw.length);assert.deepEqual(await readFile(p.path),frameRaw);return url}),'ready')
      assert.equal((await (await routeSend('status','GET')).json()).url,url)
      assert.equal((await frameRoute.GET(new Request('https://ecfc.invalid/api/admin/avatar-frames/upload/chunks?'+new URLSearchParams({action:'status',id:jobId})))).status,404)
    }
@@ -145,7 +145,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
      assert.equal((await profileSend('complete')).status,202)
      const key=kind==='avatar'?'avatars/admin-a/'+jobId+'/motion-original.gif':'profiles/admin-a/background-'+jobId+'/motion-original.gif',url=buildPublicMediaUrl(key)
      const before=writes
-     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,frameRaw);return url}),'ready')
+     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.equal(p.bytes,frameRaw.length);assert.deepEqual(await readFile(p.path),frameRaw);return url}),'ready')
      assert.equal(self[field],null);assert.equal(writes,before)
      actor.id='admin-b';assert.equal((await profileSend('commit')).status,404);actor.id='admin-a'
      if(kind==='background'){
@@ -180,7 +180,7 @@ test('actual large activity GIF route resumes and separate normal worker verifie
      assert.equal((await sendScoped('complete')).status,202)
      const key=kind==='post'?'content/admin-a/post-gif/'+jobId+'/motion-original.gif':kind==='feedback'?'feedback/admin-a/feedback-async-'+jobId+'/motion-original.gif':'today/admin-a/'+jobId+'/motion-original.gif'
      const url=buildPublicMediaUrl(key)
-     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.deepEqual(p.body,rawLarge);return url}),'ready')
+     assert.equal(await processOneActivityGifJob(ffmpeg.path,new AbortController().signal,async p=>{assert.equal(p.key,key);assert.equal(p.bytes,rawLarge.length);assert.deepEqual(await readFile(p.path),rawLarge);return url}),'ready')
      assert.equal((await (await sendScoped('status','GET')).json()).url,url)
      if(kind==='post'){assert.equal(validateScopedDynamicReferences([url],{kind:'post',ownerId:'admin-a'}),true);assert.equal(validateScopedDynamicReferences([url],{kind:'post',ownerId:'admin-b'}),false)}
      if(kind==='feedback'){assert.equal(asyncFeedbackReferencesOwned([{url}], 'admin-a'),true);assert.equal(asyncFeedbackReferencesOwned([{url}], 'admin-b'),false)}

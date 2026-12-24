@@ -56,7 +56,7 @@ function getCosClient() {
 }
 
 // 提取 COS SDK 错误中的可读信息，避免静默失败
-function isCosAclPermissionError(error: unknown) {
+export function isCosAclPermissionError(error: unknown) {
   if (!error || typeof error !== 'object') return false
   const details = error as { statusCode?: number | string }
   return Number(details.statusCode) === 403
