@@ -26,7 +26,7 @@ export async function processOneActivityGifJob(ffmpeg:string,signal:AbortSignal,
   let dir:string|null=null
   try{
     const owner=await prisma.user.findUnique({where:{id:job.ownerId},select:{id:true,role:true,status:true,isDeleted:true}})
-    if(!owner||owner.isDeleted||owner.status!=='ACTIVE'||!['ADMIN','SUPER_ADMIN'].includes(owner.role)||!(purpose==='avatar-frame'?await hasAdminPermission(owner,'avatar_frame_manage'):await hasAdminPermission(owner,'activity_manage')||await hasAdminPermission(owner,'user_reward_manage')))throw new InvalidSource('OWNER_NO_LONGER_AUTHORIZED')
+    if(!owner||owner.isDeleted||owner.status!=='ACTIVE'||!['ADMIN','SUPER_ADMIN'].includes(owner.role)||!(purpose==='avatar-frame'?await hasAdminPermission(owner,'avatar_frame_manage'):purpose==='angel-visual'?await hasAdminPermission(owner,'angel_gift_manage'):purpose==='site-image'||purpose==='hero-media'?await hasAdminPermission(owner,'site_config_manage')||await hasAdminPermission(owner,'home_manage'):await hasAdminPermission(owner,'activity_manage')||await hasAdminPermission(owner,'user_reward_manage')))throw new InvalidSource('OWNER_NO_LONGER_AUTHORIZED')
     dir=await mkdtemp(join(tmpdir(),'activity-gif-worker-'))
     const path=join(dir,'source.gif')
     if(!job.sha256)throw new InvalidSource('MISSING_SOURCE_DIGEST')

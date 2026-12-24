@@ -9,7 +9,7 @@ const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as
 function validateFile(file: File) {
   if (!ACCEPTED_TYPES.includes(file.type.trim().toLowerCase() as (typeof ACCEPTED_TYPES)[number])) return '仅支持 JPG、PNG、WebP 或 GIF 图片'
   if (file.size < 1) return '图片内容为空'
-  if (file.size > MAX_FILE_SIZE) return '图片不能超过 10MB'
+  if (file.size > MAX_FILE_SIZE&&file.type!=='image/gif') return '图片不能超过 10MB'
   return ''
 }
 
@@ -44,7 +44,9 @@ export function AngelGiftImageUploader({ value, disabled = false, onChange, onUp
     try {
       const body = new FormData()
       body.append('file', file, file.name)
-      const response = await fetch('/api/admin/angel-gift/visual-image', {
+      const {uploadLargeAdminVisualGif}=await import('@/lib/activity-gif-client')
+      const original=await uploadLargeAdminVisualGif(file,'/api/admin/angel-gift/visual-image/chunks')
+      const response = original?new Response(JSON.stringify({url:original}),{status:200}):await fetch('/api/admin/angel-gift/visual-image', {
         method: 'POST',
         body,
         credentials: 'same-origin',

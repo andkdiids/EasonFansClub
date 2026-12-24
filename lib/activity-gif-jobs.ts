@@ -11,18 +11,18 @@ const leaseMs=5*60*1000
 const idPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const digestPattern=/^[a-f0-9]{64}$/
 const states=['UPLOADING','QUEUED','PROCESSING','READY','FAILED','REJECTED','CANCELLED'] as const
-export type AdminGifPurpose='activity-cover'|'avatar-frame'
+export type AdminGifPurpose='activity-cover'|'avatar-frame'|'site-image'|'hero-media'|'angel-visual'
 export type ActivityGifJob={purpose?:AdminGifPurpose;id:string;ownerId:string;bytes:number;state:typeof states[number];created:number;sha256:string|null;leaseToken:string|null;leaseUntil:number;attempts:number;failureCode:string|null;url:string|null}
 type Db=Pick<Prisma.TransactionClient,'siteSetting'>
 type RecordWithJob={job:ActivityGifJob;updatedAt:Date}
 export const activityGifSourceKey=(id:string)=>'activity-gif/raw/'+id+'/original.gif'
-export const activityGifPublicKey=(id:string,ownerId?:string,purpose:AdminGifPurpose='activity-cover')=>purpose==='avatar-frame'?'avatar-frames/'+ownerId+'/'+id+'/motion-original.gif':'activities/'+id+'/motion-original.gif'
+export const activityGifPublicKey=(id:string,ownerId?:string,purpose:AdminGifPurpose='activity-cover')=>purpose==='avatar-frame'?'avatar-frames/'+ownerId+'/'+id+'/motion-original.gif':purpose==='site-image'?'site/'+id+'/motion-original.gif':purpose==='hero-media'?'page-visuals/admin-gif/original/'+id+'.gif':purpose==='angel-visual'?'angel-gift/'+id+'/motion-original.gif':'activities/'+id+'/motion-original.gif'
 const error=(code:string,status=409)=>new BadgeGifUploadError(status,code)
 const key=(id:string)=>prefix+id
 const active=['UPLOADING','QUEUED','PROCESSING']
 function parse(value:string,id:string):ActivityGifJob{
   const job=JSON.parse(value) as ActivityGifJob
-  if(!job||job.purpose!==undefined&&!['activity-cover','avatar-frame'].includes(job.purpose)||job.id!==id||!idPattern.test(id)||typeof job.ownerId!=='string'||!job.ownerId||job.ownerId.length>191||!Number.isSafeInteger(job.bytes)||job.bytes<14||job.bytes>BADGE_GIF_MAX_SOURCE_BYTES||!states.includes(job.state)||!Number.isSafeInteger(job.created)||!Number.isSafeInteger(job.leaseUntil)||!Number.isSafeInteger(job.attempts)||job.attempts<0||job.attempts>3||job.sha256!==null&&!digestPattern.test(job.sha256)||job.leaseToken!==null&&!idPattern.test(job.leaseToken)||job.url!==null&&typeof job.url!=='string')throw error('ACTIVITY_GIF_JOB_INVALID',503)
+  if(!job||job.purpose!==undefined&&!['activity-cover','avatar-frame','site-image','hero-media','angel-visual'].includes(job.purpose)||job.id!==id||!idPattern.test(id)||typeof job.ownerId!=='string'||!job.ownerId||job.ownerId.length>191||!Number.isSafeInteger(job.bytes)||job.bytes<14||job.bytes>BADGE_GIF_MAX_SOURCE_BYTES||!states.includes(job.state)||!Number.isSafeInteger(job.created)||!Number.isSafeInteger(job.leaseUntil)||!Number.isSafeInteger(job.attempts)||job.attempts<0||job.attempts>3||job.sha256!==null&&!digestPattern.test(job.sha256)||job.leaseToken!==null&&!idPattern.test(job.leaseToken)||job.url!==null&&typeof job.url!=='string')throw error('ACTIVITY_GIF_JOB_INVALID',503)
   return job
 }
 export async function getActivityGifJob(id:string,db:Db=prisma):Promise<RecordWithJob|null>{
