@@ -10,7 +10,7 @@ import type {Policy} from './web-post-video-policy'
 
 type Job = Readonly<{
   id: string; leaseToken: string; leaseUntil: Date; rawKey: string; reservedBytes: number
-  trimStartMs: number | null; trimEndMs: number | null
+  trimStartMs: number | null; trimEndMs: number | null; coverTimeMs?: number | null
 }>
 type Output = Readonly<{videoKey: string; coverKey: string; durationMs: number; width: number; height: number; frameRate: number; outputBytes: number}>
 type Storage = Readonly<{
@@ -58,7 +58,7 @@ export async function processClaimedPostVideo(job: Job, policy: Policy, tools: T
     return await withProcessedPostVideo(raw, selection, policy, report ? {...tools, onTiming: report} : tools, async (output, measured) => {
       const prefix = 'web-post-video/ready/' + job.id + '/' + job.leaseToken + '/'
       const cover = join(temp, 'cover.webp')
-      await timed('cover', () => makePostVideoCover(output, measured.durationMs, tools.ffmpeg, cover))
+      await timed('cover', () => makePostVideoCover(output, measured.durationMs, tools.ffmpeg, cover, job.coverTimeMs ?? null))
       const coverFile = await lstat(cover)
       if (!coverFile.isFile() || coverFile.size < 1 || coverFile.size > maxCoverSize) throw new Error('invalid_video_cover')
       if (job.leaseUntil.getTime() - now() < 30_000) return false

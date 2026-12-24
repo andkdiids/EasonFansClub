@@ -18,8 +18,9 @@ type Props = Readonly<{
   preview: Preview
   limit: VideoDurationLimit
   initialSelection?: TrimSelection
+  initialCoverTimeMs?: number | null
   onCancel: () => void
-  onConfirm: (selection: TrimSelection) => void
+  onConfirm: (selection: TrimSelection, coverTimeMs: number | null) => void
 }>
 
 export function PostVideoTrimDialog({ open, onCancel, ...props }: Props) {
@@ -37,7 +38,7 @@ export function PostVideoTrimDialog({ open, onCancel, ...props }: Props) {
   </ProfileCollectionDialog>
 }
 
-function TrimControls({ preview, limit, initialSelection, onCancel, onConfirm }: Omit<Props, 'open'>) {
+function TrimControls({ preview, limit, initialSelection, initialCoverTimeMs, onCancel, onConfirm }: Omit<Props, 'open'>) {
   const { source, durationMs, frames: suppliedFrames } = preview
   const [sampledFrames, setSampledFrames] = useState<VideoTimelineFrame[]>([])
   const frames = suppliedFrames?.length ? suppliedFrames : sampledFrames
@@ -55,6 +56,7 @@ function TrimControls({ preview, limit, initialSelection, onCancel, onConfirm }:
     }
     return initialTrim(durationMs, limit)
   })
+  const [coverTime, setCoverTime] = useState<number | null>(() => initialCoverTimeMs == null ? null : Math.min(selection.endMs - 1, selection.startMs + initialCoverTimeMs))
   const [playing, setPlaying] = useState(false)
   const [mediaError, setMediaError] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
@@ -111,6 +113,7 @@ function TrimControls({ preview, limit, initialSelection, onCancel, onConfirm }:
     stop()
     selected.current = next
     setSelection(next)
+    setCoverTime(value => value !== null && (value < next.startMs || value >= next.endMs) ? null : value)
     seek(action === 'end' ? next.endMs : next.startMs)
   }
 
@@ -169,7 +172,7 @@ function TrimControls({ preview, limit, initialSelection, onCancel, onConfirm }:
   return <div className={styles.layout}>
     <div className={styles.scroll}>
       <video ref={video} className={styles.preview} src={source} preload="metadata" playsInline aria-label="视频片段预览"
-        onLoadedMetadata={() => seek(pendingSeek.current ?? selected.current.startMs)}
+        onLoadedMetadata={() => seek(pendingSeek.current ?? coverTime ?? selected.current.startMs)}
         onPlay={(event) => { if (!wantsPlayback.current) event.currentTarget.pause() }}
         onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { wantsPlayback.current = false; setPlaying(false) }}
         onError={() => { stop(); setMediaError(true) }} />
@@ -208,9 +211,27 @@ function TrimControls({ preview, limit, initialSelection, onCancel, onConfirm }:
         <div><dt>已选时长</dt><dd>{trimTimeLabel(widthMs)}{limit !== null && ` / 最长${limit}秒`}</dd></div>
       </dl>
     </div>
+    <div className="flex flex-col gap-2 px-3 py-2 text-sm">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={coverTime !== null} disabled={mediaError} onChange={event => {
+          stop()
+          const time = Math.max(selection.startMs, Math.min(selection.endMs - 1, Math.round((video.current?.currentTime ?? selection.startMs / 1000) * 1000)))
+          setCoverTime(event.target.checked ? time : null)
+          if (event.target.checked) seek(time)
+        }} />
+        {'\u81ea\u9009\u89c6\u9891\u5c01\u9762'}
+      </label>
+      {coverTime !== null ? <label className="flex items-center gap-2">
+        <input className="min-w-0 flex-1" type="range" aria-label={'\u5c01\u9762\u65f6\u95f4'} min={selection.startMs} max={Math.max(selection.startMs, selection.endMs - 1)} step={1} value={coverTime} onChange={event => {
+          const time = Number(event.target.value)
+          stop(); setCoverTime(time); seek(time)
+        }} />
+        <output>{trimTimeLabel(coverTime)}</output>
+      </label> : <span>{'\u9ed8\u8ba4\u81ea\u52a8\u751f\u6210\u6709\u6548\u5c01\u9762'}</span>}
+    </div>
     <footer className={styles.actions}>
       <button type="button" onClick={onCancel}>取消</button>
-      <button type="button" onClick={() => { stop(); onConfirm(validateTrim(durationMs, limit, selected.current)) }}>确定</button>
+      <button type="button" onClick={() => { stop(); onConfirm(validateTrim(durationMs, limit, selected.current), coverTime === null || mediaError ? null : coverTime - selected.current.startMs) }}>确定</button>
     </footer>
   </div>
 }

@@ -24,7 +24,7 @@ export function scoreVideoFrame(pixels: Uint8Array) {
 }
 
 /** Uses only the final validated local MP4. No requests, source media, or public object URL. */
-export async function makePostVideoCover(videoPath: string, durationMs: number, ffmpeg: string, thumbnailPath: string) {
+export async function makePostVideoCover(videoPath: string, durationMs: number, ffmpeg: string, thumbnailPath: string, coverTimeMs: number | null = null) {
   if (!Number.isSafeInteger(durationMs) || durationMs < 1) throw new Error('invalid_video_cover_duration')
   const base = [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-xerror', '-protocol_whitelist', 'file',
@@ -34,9 +34,11 @@ export async function makePostVideoCover(videoPath: string, durationMs: number, 
     ...base, '-ss', (ms / 1000).toFixed(3), '-i', videoPath, '-map', '0:V:0',
     '-frames:v', '1', '-an', '-sn', '-dn', '-filter_threads', '1',
   ]
-  let selected: number | null = null
+  if (coverTimeMs !== null && (!Number.isSafeInteger(coverTimeMs) || coverTimeMs < 0)) throw new Error('invalid_video_cover_selection')
+  // Only the chosen frame of the owner-bound final rendition is permitted. A deliberate dark frame is valid.
+  let selected: number | null = coverTimeMs === null ? null : Math.min(coverTimeMs, Math.max(0, durationMs - 100))
   let selectedScore = 0
-  for (const fraction of positions) {
+  for (const fraction of coverTimeMs === null ? positions : []) {
     const start = Math.floor(durationMs * fraction)
     const {stdout} = await exec(ffmpeg, [
       ...selection(start), '-vf', 'scale=32:32:flags=area,format=gray',

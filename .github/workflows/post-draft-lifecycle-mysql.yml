@@ -63,6 +63,7 @@ jobs:
           pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/post-draft-base.prisma"
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261223090000_post_draft_lifecycle_enrollment/migration.sql
+          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261225073000_web_post_video_selected_cover/migration.sql
           pnpm exec prisma generate
       - run: pnpm exec tsx --test tests/post-draft-lifecycle-v2-mysql.test.ts tests/profile-original-gif.mysql.integration.ts
       - name: Actual Web and App HTTP lifecycle with real account switch

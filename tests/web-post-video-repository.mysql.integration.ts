@@ -50,16 +50,21 @@ test('video upload reservation and background lease are atomic in disposable MyS
     await assert.rejects(completeOwnedVideoUpload(a.id, other, trim, policy, storage), /video_unavailable/)
     await assert.rejects(completeOwnedVideoUpload(a.id, owner, trim, policy, {...storage, listParts: async () => []}), /video_upload_incomplete/)
     assert.equal(completes, 0)
-    assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage), 'QUEUED')
-    assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage), 'QUEUED')
+    await assert.rejects(completeOwnedVideoUpload(a.id, owner, trim, policy, storage, new Date(), 1950), /invalid_video_cover_selection/)
+    await assert.rejects(completeOwnedVideoUpload(a.id, other, trim, policy, storage, new Date(), 500), /video_unavailable/)
+    assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage, new Date(), 500), 'QUEUED')
+    assert.equal(await completeOwnedVideoUpload(a.id, owner, trim, policy, storage, new Date(), 500), 'QUEUED')
+    await assert.rejects(completeOwnedVideoUpload(a.id, owner, trim, policy, storage, new Date(), 501), /video_request_conflict/)
+    await assert.rejects(completeOwnedVideoUpload(a.id, owner, trim, policy, storage), /video_request_conflict/)
     assert.equal(completes, 1)
     await assert.rejects(cancelOwnedVideoUpload(a.id, owner), /video_cancel_conflict/)
-    await assert.rejects(completeOwnedVideoUpload(a.id, owner, {...trim, startMs: 300}, policy, storage), /video_request_conflict/)
+    await assert.rejects(completeOwnedVideoUpload(a.id, owner, {...trim, startMs: 300}, policy, storage, new Date(), 500), /video_request_conflict/)
     const now = new Date(Date.now() + 5_000)
     const claims = (await Promise.all([claimWebPostVideo(now), claimWebPostVideo(now)])).filter(v => v !== null)
     assert.equal(claims.length, 1)
     const [first] = claims
     assert.equal(first.attempts, 1)
+    assert.equal(first.coverTimeMs, 500)
     if (!first?.leaseUntil || !first.leaseToken) throw new Error('first lease missing')
     const stale = {videoKey: 'web-post-video/ready/' + a.id + '/' + first.leaseToken + '/video.mp4',
       coverKey: 'web-post-video/ready/' + a.id + '/' + first.leaseToken + '/cover.jpg',
@@ -68,6 +73,7 @@ test('video upload reservation and background lease are atomic in disposable MyS
     const recovered = await claimWebPostVideo(future)
     if (!recovered?.leaseToken) throw new Error('recovered lease missing')
     assert.notEqual(recovered.leaseToken, first.leaseToken)
+    assert.equal(recovered.coverTimeMs, 500)
     assert.equal(recovered.attempts, 2)
     assert.equal(await finishWebPostVideo(a.id, first.leaseToken, stale, future), false)
     const result = {...stale, videoKey: stale.videoKey.replace(first.leaseToken, recovered.leaseToken),

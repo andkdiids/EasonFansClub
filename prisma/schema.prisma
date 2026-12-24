@@ -8506,6 +8506,7 @@ model WebPostVideoAsset {
   partCount         Int
   trimStartMs       Int?
   trimEndMs         Int?
+  coverTimeMs       Int?
   expiresAt         DateTime
   nextAttemptAt     DateTime
   leaseToken        String?  @db.Char(36)

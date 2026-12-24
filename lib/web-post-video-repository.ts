@@ -112,14 +112,17 @@ function verifyRequestedCut(trim: TrimSelection, policy: Policy) {
 
 /** CAS freezes the trim and yields one storage completion request; incomplete listings cannot queue processing.
  * A storage timeout leaves a recoverable finalizing intent, which must be replayed only with the same cut. */
-export async function completeOwnedVideoUpload(id: string, ownerId: string, trim: TrimSelection, policy: Policy, storage: CompleteStorage, now = new Date()) {
+export async function completeOwnedVideoUpload(id: string, ownerId: string, trim: TrimSelection, policy: Policy, storage: CompleteStorage, now = new Date(), coverTimeMs: number | null = null) {
   if (!policy.enabled || !REQUEST_ID.test(id)) throw new Error('video_unavailable')
   verifyRequestedCut(trim, policy)
+  if (coverTimeMs !== null && (!Number.isSafeInteger(coverTimeMs) || coverTimeMs < 0 || coverTimeMs > 2_147_483_647
+      || (trim && coverTimeMs >= trim.endMs - trim.startMs)
+      || (policy.maxDurationSeconds !== null && coverTimeMs >= policy.maxDurationSeconds * 1000))) throw new Error('invalid_video_cover_selection')
   const original = await prisma.webPostVideoAsset.findFirst({where: {id, ownerId}})
   if (!original || original.reservedBytes > policy.maxBytes) throw new Error('video_unavailable')
-  const fields = {trimStartMs: trim?.startMs ?? null, trimEndMs: trim?.endMs ?? null}
+  const fields = {trimStartMs: trim?.startMs ?? null, trimEndMs: trim?.endMs ?? null, coverTimeMs}
   if (['FINALIZING', 'QUEUED', 'PROCESSING', 'READY'].includes(original.state)
-      && (original.trimStartMs !== fields.trimStartMs || original.trimEndMs !== fields.trimEndMs)) throw new Error('video_request_conflict')
+      && (original.trimStartMs !== fields.trimStartMs || original.trimEndMs !== fields.trimEndMs || original.coverTimeMs !== fields.coverTimeMs)) throw new Error('video_request_conflict')
   if (['QUEUED', 'PROCESSING', 'READY'].includes(original.state)) return original.state
   if (!original.uploadId) throw new Error('video_unavailable')
   const leaseToken = randomUUID()
