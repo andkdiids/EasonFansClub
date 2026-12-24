@@ -138,7 +138,7 @@ test('活动帖子封面优先使用 Activity.cover，推荐和最新置顶共�
   // cover before this comparison so the ordering is unchanged.
   assert.match(forum, /const inlineCover = contentImages\[0\] \? contentImageSrc\(contentImages\[0\]\) : null/)
   assert.match(forum, /const coverMedia = activityCover \? undefined :/)
-  assert.match(forum, /const coverSource = activityCover \|\| \(webVideoMedia \? webVideoMedia\.url : inlineCover \? coverMedia\?\.thumbnail \|\| inlineCover : mediaCoverSource\)/)
+  assert.match(forum, /const coverSource = activityCover \|\| \(webVideoMedia \? resolvedCover\?\.coverUrl : inlineCover \? resolvedCover\?\.coverUrl \|\| inlineCover : resolvedCover\?\.coverUrl\)/)
   assert.match(forum, /coverUrl: true/)
   assert.match(forum, /await expireTopicActivityPins\(new Date\(\)\)/)
   assert.match(forum, /activePinWhere:[\s\S]*\{ isPinned: true \}, \{ activityPinned: true \}/)

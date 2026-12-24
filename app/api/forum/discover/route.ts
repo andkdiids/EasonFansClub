@@ -1,4 +1,5 @@
 import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+import { resolvePostMediaCover } from '@/lib/post-media-cover'
 import { withWebVideoCoverDurations } from '@/lib/web-post-video-forum'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { randomUUID } from 'node:crypto'
@@ -201,15 +202,16 @@ function serializePost(row: DiscoveryRow) {
     && (item.url === inlineCover || (publicImageUrl(inlineCover) && publicImageUrl(item.url) === publicImageUrl(inlineCover)))) : undefined
   const webVideoMedia = row.PostMedia.find(item => item.type === 'IMAGE' && postVideoSourcesFromCover(item.url))
   const coverMedia = activityCover ? undefined : webVideoMedia ?? (inlineCover ? inlineMedia : imageMedia || videoWithPoster)
-  const mediaCoverSource = coverMedia && (coverMedia.thumbnail || coverMedia.url)
-  const coverSource = activityCover || (webVideoMedia ? webVideoMedia.url : inlineCover ? coverMedia?.thumbnail || inlineCover : mediaCoverSource)
+  const resolvedCover = coverMedia ? resolvePostMediaCover(coverMedia) : null
+  const coverSource = activityCover || (webVideoMedia ? resolvedCover?.coverUrl : inlineCover ? resolvedCover?.coverUrl || inlineCover : resolvedCover?.coverUrl)
     || historicalStickerUrl(row.sticker) || null
   const liveId = coverMedia?.type === 'LIVE_PHOTO' ? livePhotoIdFromUrl(coverMedia.url) : null
   const cover = coverSource ? {
     url: postVideoSourcesFromCover(coverSource) ? coverSource : publicImageVariantUrl(coverSource, 'card') || coverSource,
     width: coverMedia?.width || null,
     height: coverMedia?.height || null,
-    mediaType: postVideoSourcesFromCover(coverSource) ? 'VIDEO' as const : coverMedia?.type ?? 'IMAGE',
+    candidates: resolvedCover?.coverCandidates?.length ? resolvedCover.coverCandidates : undefined,
+    mediaType: resolvedCover?.mediaType ?? (postVideoSourcesFromCover(coverSource) ? 'VIDEO' as const : 'IMAGE'),
     videoUrl: liveId ? '/api/media/live-photo/' + liveId + '/video' : null,
   } : null
   const media = row.PostMedia.map((item) => ({

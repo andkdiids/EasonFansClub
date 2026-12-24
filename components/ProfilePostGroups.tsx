@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { PostMediaCoverImage } from '@/components/PostMediaCoverImage'
 import { ProfileCollectionCreateDialog, ProfileCollectionDialog } from '@/components/ProfileCollectionDialog'
 import collectionStyles from '@/components/ProfileCollectionDialog.module.css'
 import { isProfilePostGroupVisibility, MAX_PROFILE_POST_GROUP_DESCRIPTION_LENGTH, PROFILE_POST_GROUP_UNGROUPED, type ProfilePostGroupView, type ProfilePostGroupVisibility } from '@/lib/profile-post-groups'
 
-type CoverChoice = { id: string; title: string; coverUrl: string | null }
+type CoverChoice = { id: string; title: string; coverUrl: string | null; coverCandidates?: string[] }
 
 type GroupBarProps = {
   manageOnly?: boolean
@@ -185,12 +186,13 @@ export function ProfilePostCollectionCards({
     try {
       const response = await fetch(`/api/users/${encodeURIComponent(uid)}/public-modules?module=posts&groupId=${encodeURIComponent(group.id)}&postsPage=1`, { cache: 'no-store', signal: controller.signal })
       if (!response.ok) throw new Error('合集内容加载失败')
-      const data = await response.json() as { items?: Array<{ id: string; title: string; media?: Array<{ coverUrl: string }> }> }
+      const data = await response.json() as { items?: Array<{ id: string; title: string; media?: Array<{ coverUrl: string; coverCandidates?: string[] }> }> }
       if (controller.signal.aborted) return
       setCoverChoices((data.items || []).slice(0, 24).map((item) => ({
         id: item.id,
         title: item.title,
         coverUrl: item.media?.[0]?.coverUrl || null,
+        coverCandidates: item.media?.[0]?.coverCandidates,
       })))
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '合集内容加载失败')
@@ -240,7 +242,7 @@ export function ProfilePostCollectionCards({
             onClick={() => onSelect(group.id)}
           >
             {group.coverUrl
-              ? <img className="profile-collection-card-thumb" src={group.coverUrl} alt="" loading="lazy" />
+              ? <PostMediaCoverImage className="profile-collection-card-thumb" candidates={[group.coverUrl]} alt="" loading="lazy" fallback={<span className="profile-collection-card-thumb is-empty">无封面</span>} />
               : <span className="profile-collection-card-thumb is-empty">无封面</span>}
             <span className="profile-collection-card-meta">
               <strong>{group.name}{isSelf && group.visibility === 'PRIVATE' ? ' · 私密' : null}</strong>
@@ -273,7 +275,7 @@ export function ProfilePostCollectionCards({
             <div className="profile-collection-cover-grid">
               {coverChoices.map((post) => (
                 <button key={post.id} type="button" disabled={busy} onClick={() => void saveCover(coverPickerId, post.id)} title={`设为封面：${post.title}`}>
-                  {post.coverUrl ? <img src={post.coverUrl} alt="" loading="lazy" /> : <span>{post.title.slice(0, 6)}</span>}
+                  {post.coverUrl ? <PostMediaCoverImage candidates={post.coverCandidates ?? [post.coverUrl]} alt="" loading="lazy" fallback={<span>{post.title.slice(0, 6)}</span>} /> : <span>{post.title.slice(0, 6)}</span>}
                 </button>
               ))}
             </div>
@@ -362,7 +364,7 @@ export function ProfilePostBatchBar({
           {groups.map(group => <button key={group.id} type="button" aria-pressed={targetGroupId===group.id} onClick={()=>setTargetGroupId(group.id)} disabled={busy}>
             <span className={collectionStyles.targetCover} aria-hidden="true">{group.coverUrl ?
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={group.coverUrl} alt="" loading="lazy" /> :
+              <PostMediaCoverImage candidates={[group.coverUrl]} alt="" loading="lazy" fallback={<span aria-hidden="true">无封面</span>} /> :
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>}
             </span>
             <span className={collectionStyles.targetCopy}><strong>{group.name}</strong>

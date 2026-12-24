@@ -1,6 +1,7 @@
 'use client'
 
 import { AccountMediaImage } from '@/components/WebAccountMedia'
+import { PostMediaCoverImage } from '@/components/PostMediaCoverImage'
 import { ForumVideoHoldPreview } from '@/components/posts/ForumVideoHoldPreview'
 import { formatWebPostVideoDuration, postVideoSourcesFromCover } from '@/lib/web-post-video-references'
 
@@ -80,14 +81,15 @@ export function DiscoveryCover({ post, priority, onOpen, natural = false, enable
   const duration = webVideo ? formatWebPostVideoDuration(cover.durationMs) : null
   const preview = (
     <>
-      <AccountMediaImage
-        src={cover.url}
+      <PostMediaCoverImage
+        candidates={[cover.url, ...(cover.candidates ?? [])]}
+        fallback={null}
         alt=""
         className={`forum-discovery-cover-image is-${coverFit}`}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : 'auto'}
         onLoad={measureCover}
-        onError={() => setFailed(true)}
+        onExhausted={() => setFailed(true)}
       />
       {((natural && cover.mediaType === 'VIDEO') || webVideo) ? <span className="xiaochenshu-video-marker" aria-label="视频">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75 12 8 6 12.25z" fill="currentColor" /></svg>

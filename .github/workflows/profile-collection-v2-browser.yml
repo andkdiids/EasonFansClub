@@ -38,6 +38,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm exec tsx --test --test-concurrency=1 tests/profile-post-groups.test.ts tests/profile-collection-v2-browser.test.ts tests/profile-collection-management-browser.test.ts tests/profile-v2-browser.test.ts tests/user-profile-preview-card-browser.test.ts
+      - name: Protected post media cover regression
+        env:
+          POST_COVER_BROWSER_QA: '1'
+        run: pnpm exec tsx --test tests/post-media-cover-render.test.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

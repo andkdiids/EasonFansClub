@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
+import { PostMediaCoverImage } from '@/components/PostMediaCoverImage'
 import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
 import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
@@ -96,7 +97,7 @@ type PostCard = {
   publicationStatus?: string
   videoProcessingStatus?: ProfileVideoStatus
   userPostGroupId?: string | null
-  media: Array<{ id: string; type: string; coverUrl: string }>
+  media: Array<{ id: string; type: string; coverUrl: string; coverCandidates?: string[] }>
 }
 type ProfilePostWindow = import('@/lib/profile-post-window').ProfilePostWindow
 const PROFILE_POST_RANGE_NOTICE: Partial<Record<ProfilePostWindow, string>> = {
@@ -1200,7 +1201,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
       {visibilityStatus && <p role="status" className="profile-v2-private-status">{visibilityStatus}</p>}
       <div className="profile-v2-grid">
         {state.items.map((post) => {
-          const cover = post.media[0]?.coverUrl
+          const coverCandidates = post.media.flatMap(row => row.coverCandidates?.length ? row.coverCandidates : [row.coverUrl]).filter(Boolean)
+          const cover = coverCandidates[0]
           const multi = post.mediaCount > 1
           const caption = post.title.trim() || post.content.trim().slice(0, 60)
           const art = !cover && post.isArtisticTextCover
@@ -1208,7 +1210,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
           const cardBody = <>
                 {post.videoProcessingStatus && <span className="absolute left-2 top-2 z-10 rounded bg-slate-900 px-2 py-1 text-xs text-white">{post.videoProcessingStatus === 'FAILED' ? '视频处理失败' : post.videoProcessingStatus === 'WAITING_REVIEW' ? '待审核' : '视频处理中'}</span>}
                 {cover ? (
-                  <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
+                  <PostMediaCoverImage candidates={coverCandidates} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }}
+                    fallback={<span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }} aria-label="媒体封面暂不可用"><span>{post.media.some(row => row.type === 'VIDEO') ? '视频' : post.hasLivePhoto ? 'LIVE' : caption}</span></span>} />
                 ) : art ? (
                   <ArtisticTextPostCover postId={post.id} title={post.title} publishedAt={post.publishedAt} />
                 ) : (
@@ -1228,6 +1231,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
                 {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
                 <span className="profile-v2-cell-badges">
                   {post.hasLivePhoto ? <i className="is-live">LIVE</i> : null}
+                  {post.media.some(row => row.type === 'VIDEO') ? <i aria-label="视频">▶</i> : null}
                   {multi ? <i className="is-multi" aria-label={`${post.mediaCount} 张图片`}>⧉</i> : null}
                 </span>
                 {caption ? (
