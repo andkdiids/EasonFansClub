@@ -1,6 +1,6 @@
 import { PUBLIC_COS_HOST, toStoredMediaUrl } from '@/lib/media-url'
 
-const ACTIVITY_SOURCE_PATH = /^\/activities\/([^/]+)\/source\.webp$/i
+const ACTIVITY_SOURCE_PATH = /^\/activities\/([^/]+)\/(?:source\.webp|motion-original\.gif)$/i
 
 export type ActivityImageInput = {
   provided: boolean

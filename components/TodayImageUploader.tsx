@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ImageEditor } from '@/components/ImageEditor'
 import { publicImageVariantUrl } from '@/lib/image-variants'
-import { todayImageFileError } from '@/lib/today-image'
+import { TODAY_IMAGE_MAX_FILE_SIZE,todayImageFileError } from '@/lib/today-image'
 
 export type TodayImageSelection = {
   file: File | null
@@ -13,6 +13,7 @@ export type TodayImageSelection = {
 export type TodayImageUploadStatus = 'idle' | 'uploading' | 'success' | 'error'
 
 type TodayImageUploaderProps = {
+  scope?: 'admin'|'user'
   initialUrl?: string | null
   disabled?: boolean
   status?: TodayImageUploadStatus
@@ -20,6 +21,7 @@ type TodayImageUploaderProps = {
 }
 
 export async function uploadTodayImage(file: File, scope: 'user' | 'admin' = 'user') {
+  if(file.size>TODAY_IMAGE_MAX_FILE_SIZE){const original=await (await import('@/lib/activity-gif-client')).uploadScopedLargeGif(file,scope==='admin'?'/api/uploads/today-image/admin/chunks':'/api/uploads/today-image/chunks');if(original)return original;throw new Error('GIF 超出当前授权上传安全预算')}
   const body = new FormData()
   body.append('file', file, file.name)
   const endpoint = scope === 'admin' ? '/api/uploads/today-image?scope=admin' : '/api/uploads/today-image'
@@ -35,9 +37,10 @@ export async function uploadTodayImage(file: File, scope: 'user' | 'admin' = 'us
   return data.url as string
 }
 
-export function TodayImageUploader({ initialUrl, disabled = false, status = 'idle', onSelectionChange }: TodayImageUploaderProps) {
+export function TodayImageUploader({ initialUrl, disabled = false, status = 'idle', onSelectionChange,scope='user' }: TodayImageUploaderProps) {
   const originalUrl = initialUrl?.trim() || null
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const selectionVersion=useRef(0)
   const objectUrlRef = useRef<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -46,6 +49,7 @@ export function TodayImageUploader({ initialUrl, disabled = false, status = 'idl
   const [selectionError, setSelectionError] = useState('')
 
   useEffect(() => {
+    selectionVersion.current++
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
     objectUrlRef.current = null
     setPreviewUrl(originalUrl ? publicImageVariantUrl(originalUrl, 'card') || originalUrl : null)
@@ -56,20 +60,23 @@ export function TodayImageUploader({ initialUrl, disabled = false, status = 'idl
   }, [originalUrl])
 
   useEffect(() => () => {
+    selectionVersion.current++
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
   }, [])
 
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
 
+    const version=++selectionVersion.current
     const validationError = todayImageFileError(file)
-    if (validationError) {
-      setSelectionError(validationError)
+    if (validationError&&!(file.size>TODAY_IMAGE_MAX_FILE_SIZE&&file.type==='image/gif'&&await (await import('@/lib/activity-gif-client')).canUploadScopedLargeGif(file,scope==='admin'?'/api/uploads/today-image/admin/chunks':'/api/uploads/today-image/chunks'))) {
+      if(version===selectionVersion.current)setSelectionError(validationError)
       return
     }
 
+    if(version!==selectionVersion.current)return
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
     const nextPreviewUrl = URL.createObjectURL(file)
     objectUrlRef.current = nextPreviewUrl
@@ -81,6 +88,7 @@ export function TodayImageUploader({ initialUrl, disabled = false, status = 'idl
   }
 
   function removeImage() {
+    selectionVersion.current++
     setEditing(false)
     setSelectedFile(null)
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)

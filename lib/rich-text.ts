@@ -1,3 +1,4 @@
+import { isConcertDiscussionScopedGifUrl } from './media-url'
 export const RICH_TEXT_COLOR_TOKENS = [
   'default',
   'gray',
@@ -222,7 +223,7 @@ export function normalizeRichTextHref(value: unknown): string | null {
  * URL is persisted.
  */
 export function normalizeRichTextImageSrc(value: unknown): string | null {
-  if (typeof value !== 'string') return null
+  if (typeof value !== 'string' || isConcertDiscussionScopedGifUrl(value)) return null
   const raw = value.trim().replace(/[\u0000-\u001f\u007f]/gu, '')
   if (!raw || raw.length > 2_048 || /["'<>\s]/u.test(raw)) return null
   if (raw.startsWith('/') && !raw.startsWith('//')) return raw

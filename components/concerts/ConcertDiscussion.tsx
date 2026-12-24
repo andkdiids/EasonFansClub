@@ -97,7 +97,7 @@ function DiscussionComposer({
       for (const file of files) {
         const form = new FormData()
         form.append('file', file, file.name)
-        const response = await fetch('/api/uploads/content-image', { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' })
+        const response = await fetch(file.type.toLowerCase()==='image/gif'||/\.gif$/i.test(file.name)?api:'/api/uploads/content-image', { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' })
         const data = await response.json().catch(() => ({}))
         if (response.status === 401) { onRequireLogin(); throw new Error('登录状态已失效，请重新登录后上传') }
         if (!response.ok || typeof data.url !== 'string') throw new Error(typeof data.message === 'string' ? data.message : '图片上传失败，请重试')

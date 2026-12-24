@@ -6,6 +6,8 @@ import { uploadSiteImage, SiteMediaStorageError } from '@/lib/site-media-storage
 import { heroMediaTypes, normalizeHeroMediaType, type HeroMediaType } from '@/lib/hero-visuals'
 import { enforceApiRateLimit, requireAdmin } from '@/lib/security'
 import { createAnimatedImageVariants, createImageVariants, type CreatedImageVariants } from '@/lib/image-webp'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 
 export const runtime = 'nodejs'
 
@@ -157,8 +159,13 @@ export async function POST(request: Request) {
       const typeError = kind === 'media' ? validateRequestedType(requestedType, detectedType) : null
       if (typeError) return NextResponse.json({ message: typeError }, { status: 400 })
 
+      const auth=await authorizeDynamicImageUpload(guard.user,'hero-media',{format:imageMetadata.format,animated})
+      if(auth.decision.action==='deny'&&!(auth.admin&&auth.decision.code==='DYNAMIC_FORMAT_UNSUPPORTED'&&imageMetadata.format!=='gif'))return NextResponse.json({code:auth.decision.code,message:dynamicUploadMessage(auth.decision.code)},{status:403})
       const canGenerateAnimatedVariants = animated && !(imageMetadata.format === 'png' && hasAnimatedPng(input))
-      if (animated && canGenerateAnimatedVariants) {
+      if(auth.decision.action==='preserve-original'){
+        output=await withOriginalDynamicGif(guard.user,'hero-media','validated-hero/'+randomUUID(),input,auth,async original=>original.body)
+        extension='gif';contentType='image/gif';originalExtension='gif';originalContentType='image/gif'
+      }else if (animated && canGenerateAnimatedVariants) {
         imageVariants = await createAnimatedImageVariants(input, {
           sourceMaxWidth: MAX_IMAGE_EDGE,
           sourceQuality: 86,
@@ -241,6 +248,7 @@ export async function POST(request: Request) {
       animated: kind === 'media' && detectedType === 'ANIMATED_IMAGE',
     })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
     if (!(error instanceof SiteMediaStorageError)) {
       console.error('[hero-media.upload]', { errorName: error instanceof Error ? error.name : 'UnknownError' })
     }

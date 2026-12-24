@@ -23,6 +23,7 @@ export function NotificationReplyComposer({
   initialContent = '',
   maxLength = REPLY_MAX_LENGTH,
   rich = false,
+  postId,
   submitting = false,
   disabled = false,
   onDraftChange,
@@ -34,6 +35,7 @@ export function NotificationReplyComposer({
   maxLength?: number
   /** Post replies use the same mention/image/sticker controls as the detail page. */
   rich?: boolean
+  postId?: string
   submitting?: boolean
   disabled?: boolean
   onDraftChange?: (content: string) => void
@@ -133,7 +135,7 @@ export function NotificationReplyComposer({
         />
       )}
 
-      {rich ? <div className="mt-2 min-w-0 max-w-full"><ContentImageUploader value={imageUrls} onChange={setImageUrls} /></div> : null}
+      {rich ? <div className="mt-2 min-w-0 max-w-full"><ContentImageUploader gifUploadEndpoint={postId?'/api/posts/'+encodeURIComponent(postId)+'/replies':undefined} value={imageUrls} onChange={setImageUrls} /></div> : null}
 
       <div className="relative mt-2 flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">

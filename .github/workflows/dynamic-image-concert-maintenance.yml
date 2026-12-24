@@ -1,0 +1,44 @@
+name: Scoped concert GIF and badge upload maintenance QA
+on:
+  pull_request:
+    paths:
+      - 'app/api/concert-events/**'
+      - 'app/api/internal/daily-jobs/badge-gif-upload-maintenance/**'
+      - 'app/api/admin/badges/motion/chunks/**'
+      - 'app/admin/appearance/DynamicImageSettingsPanel.tsx'
+      - 'components/concerts/ConcertDiscussion.tsx'
+      - 'lib/concert-discussion*.ts'
+      - 'lib/badge-gif-parts*.ts'
+      - 'lib/dynamic-image-upload-boundary.ts'
+      - 'lib/content-images.ts'
+      - 'lib/rich-text.ts'
+      - 'lib/media-url.ts'
+      - 'tests/concert-discussion-gif*.test.ts'
+      - 'tests/badge-gif-parts-route.test.ts'
+      - '.github/workflows/dynamic-image-concert-maintenance.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Actual routes and browser, GIF bytes, scope, quota, safe stale-part maintenance and regressions
+        env:
+          ECFC_CONCERT_GIF_BROWSER_QA: '1'
+        run: pnpm exec tsx --test tests/concert-discussion-gif-scope.test.ts tests/concert-discussion-gif-boundary.test.ts tests/concert-discussion-gif-browser.test.ts tests/concert-events.test.ts tests/dynamic-image-upload-routes.test.ts tests/badge-gif-parts-route.test.ts tests/badge-gif-parts.test.ts tests/rich-text.test.ts

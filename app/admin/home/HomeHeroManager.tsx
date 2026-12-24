@@ -196,7 +196,9 @@ export function HomeHeroManager({ initialSlides }: { initialSlides: SiteHeroSlid
       body.append('kind', kind)
       body.append('scope', `home-${index}-${device}`)
       if (kind === 'media') body.append('mediaType', current.mediaType)
-      const response = await fetch('/api/uploads/hero-media', { method: 'POST', body })
+      const {uploadLargeAdminVisualGif}=await import('@/lib/activity-gif-client')
+      const original=kind==='media'?await uploadLargeAdminVisualGif(file,'/api/uploads/hero-media/chunks',true):null
+      const response = original?new Response(JSON.stringify({url:original,sourceUrl:original,mediaType:'ANIMATED_IMAGE'}),{status:200}):await fetch('/api/uploads/hero-media', { method: 'POST', body })
       const data = await response.json().catch(() => null)
       if (!response.ok) {
         setError(data?.message || 'Hero 媒体上传失败')

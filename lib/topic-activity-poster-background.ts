@@ -1,4 +1,4 @@
-const ACTIVITY_SOURCE_PATH = /(?:^|\/)activities\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/source\.webp$/iu
+const ACTIVITY_SOURCE_PATH = /(?:^|\/)activities\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/(source\.webp|motion-original\.gif)$/iu
 
 /** Convert a trusted activity-image upload result to the existing COS proxy form. */
 export function topicActivityPosterBackgroundPath(value: string): string | null {
@@ -19,5 +19,5 @@ export function topicActivityPosterBackgroundPath(value: string): string | null 
   if (decodedPath.includes('..') || decodedPath.includes('\\') || /[\x00]/u.test(decodedPath)) return null
   const match = decodedPath.match(ACTIVITY_SOURCE_PATH)
   if (!match) return null
-  return `/cos/activities/${match[1]}/source.webp`
+  return '/cos/activities/'+match[1]+'/'+match[2].toLowerCase()
 }

@@ -1,3 +1,4 @@
+import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { livePhotoIdFromMarker, toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { DRAFT_BATCH_MAX, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleOwnerEnrolled, draftLifecycleId, type DraftIdentity } from '@/lib/post-draft-lifecycle-v2'
 import { parseComposerMediaOrder } from '@/lib/composer-media-order'
@@ -373,6 +374,7 @@ export async function PUT(request: Request) {
   const composerPostId = typeof body.composerKey === 'string' ? postIdForCreateRequest(auth.user.id, body.composerKey) : null
   if (body.composerKey !== undefined && !composerPostId) return json({ ok: false, message: '编辑会话无效' }, 400)
   const composerDraftId = composerPostId ? composerDraftIdForPost(composerPostId) : undefined
+  if(!validateScopedDynamicReferences(body,{kind:'post',ownerId:auth.user.id}))return json({ok:false,code:'DYNAMIC_MEDIA_SCOPE_INVALID',message:'动态图片用途或账号不匹配，请重新上传'},400)
   const input = parseDraftInput(body)
   if (!input.ok) return json({ ok: false, message: input.message, errors: input.errors }, 400)
 
