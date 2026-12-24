@@ -231,6 +231,11 @@ export function parseFeedbackStatusFilter(value: unknown): FeedbackStatus[] | nu
   return parsed ? [parsed] : null
 }
 
+export function asyncFeedbackReferencesOwned(value:unknown,ownerId:string){
+  if(!Array.isArray(value))return true
+  return value.every(item=>{const stored=storedImageUrl(typeof item?.url==='string'?item.url:'');if(!stored)return true;try{const p=new URL(stored).pathname.split('/').filter(Boolean).map(decodeURIComponent);return !(p[0]==='feedback'&&p[2]?.startsWith('feedback-async-'))||p[1]===ownerId}catch{return false}})
+}
+
 export function parseFeedbackAttachments(value: unknown) {
   if (!Array.isArray(value)) return []
 

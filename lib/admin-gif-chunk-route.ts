@@ -5,7 +5,7 @@ import { mkdtemp,unlink,rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NextResponse } from 'next/server'
-import { enforceApiRateLimit,requireAdmin,requireUser,rejectInvalidRequestOrigin } from '@/lib/security'
+import { enforceApiRateLimit,requireAdmin,requireUser,requireRequestUser,rejectInvalidRequestOrigin } from '@/lib/security'
 import { authorizeDynamicImageUpload,DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
 import { BADGE_GIF_MAX_SOURCE_BYTES,createBadgeGifSourceDisk } from '@/lib/badge-gif-source-disk'
 import { BADGE_GIF_PART_BYTES,createBadgeGifPartStore } from '@/lib/badge-gif-parts'
@@ -23,7 +23,7 @@ async function requireActivityAdmin(request:Request){
   return guard.user||guard.response?.status!==403?guard:requireAdmin('user_reward_manage',request)
 }
 export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
-  const endpoint=({'avatar-frame':'/api/admin/avatar-frames/upload/chunks','activity-cover':'/api/uploads/activity-image/chunks','site-image':'/api/uploads/site-image/chunks','hero-media':'/api/uploads/hero-media/chunks','angel-visual':'/api/admin/angel-gift/visual-image/chunks',avatar:'/api/uploads/profile-image/avatar/chunks','profile-background':'/api/uploads/profile-image/background/chunks'} as const)[purpose]
+  const endpoint=({'avatar-frame':'/api/admin/avatar-frames/upload/chunks','activity-cover':'/api/uploads/activity-image/chunks','site-image':'/api/uploads/site-image/chunks','hero-media':'/api/uploads/hero-media/chunks','angel-visual':'/api/admin/angel-gift/visual-image/chunks',avatar:'/api/uploads/profile-image/avatar/chunks','profile-background':'/api/uploads/profile-image/background/chunks',post:'/api/uploads/post-gif/chunks',feedback:'/api/uploads/feedback-image/chunks','today-image':'/api/uploads/today-image/chunks','today-admin':'/api/uploads/today-image/admin/chunks'} as const)[purpose]
   const ready=(job:ActivityGifJob)=>{
     if(purpose!=='avatar-frame'||job.state!=='READY')return {url:job.url}
     const storageKey=activityGifPublicKey(job.id,job.ownerId,purpose)
@@ -38,14 +38,17 @@ export function makeAdminGifChunkHandler(purpose:AdminGifPurpose){
   let guard
   if(purpose==='avatar-frame')guard=await requireAdmin('avatar_frame_manage',request)
   else if(purpose==='avatar'||purpose==='profile-background')guard=await requireUser()
+  else if(purpose==='post'||purpose==='feedback')guard=await requireRequestUser(request)
+  else if(purpose==='today-image')guard=await requireUser()
+  else if(purpose==='today-admin')guard=await requireAdmin('today_manage',request)
   else if(purpose==='angel-visual')guard=await requireAdmin('angel_gift_manage',request)
   else if(purpose==='site-image'||purpose==='hero-media'){guard=await requireAdmin('site_config_manage',request);if(!guard.user&&guard.response?.status===403)guard=await requireAdmin('home_manage',request)}
   else guard=await requireActivityAdmin(request)
   if(!guard.user)return guard.response
-  if((purpose==='avatar'||purpose==='profile-background')&&!['ADMIN','SUPER_ADMIN'].includes(guard.user.role))return error('DYNAMIC_UPLOAD_FORBIDDEN',403)
+  if((['avatar','profile-background','post','feedback','today-image','today-admin'].includes(purpose))&&!['ADMIN','SUPER_ADMIN'].includes(guard.user.role))return error('DYNAMIC_UPLOAD_FORBIDDEN',403)
   const ownerId=guard.user.id
   try{
-    const auth=await authorizeDynamicImageUpload(guard.user,purpose==='angel-visual'?'virtual-gift':purpose,{format:'gif',animated:true})
+    const auth=await authorizeDynamicImageUpload(guard.user,purpose==='angel-visual'?'virtual-gift':purpose==='today-admin'?'today-image':purpose,{format:'gif',animated:true},purpose==='post'?'validated-post-composer':undefined)
     if(auth.decision.action==='deny')return error(auth.decision.code,403)
     const limited=await enforceApiRateLimit(request,ownerId,{endpoint,ip:{limit:720,windowSeconds:3600},user:{limit:360,windowSeconds:3600}},'图片上传过于频繁，请稍后再试')
     if(limited)return limited

@@ -3,6 +3,7 @@ import { setCurrentDocumentUploadView } from './web-account-upload-view'
 
 import {
   CONTENT_IMAGE_COMPRESSION_TARGET,
+  CONTENT_IMAGE_MAX_FILE_SIZE,
   CONTENT_IMAGE_COMPRESSION_THRESHOLD,
   CONTENT_IMAGE_ERROR_MESSAGES,
   CONTENT_IMAGE_UPLOAD_TIMEOUT_MS,
@@ -526,6 +527,14 @@ export async function uploadContentImage(
         endpoint=options.gifUploadEndpoint
         if(contentImageKind(file)!=='gif')selectedFile=new File([file],file.name+'.gif',{type:'image/gif',lastModified:file.lastModified})
       }
+    }
+    if(endpoint==='/api/uploads/post-gif'&&selectedFile.size>CONTENT_IMAGE_MAX_FILE_SIZE){
+      deadline.dispose()
+      onPhase?.('uploading')
+      const {uploadScopedLargeGif}=await import('./activity-gif-client')
+      const url=await uploadScopedLargeGif(selectedFile,'/api/uploads/post-gif/chunks',options.signal,sent=>options.onTransferProgress?.(Math.round(sent/selectedFile.size*100)))
+      if(url)return {url,mimeType:'image/gif'}
+      throw clientError('FILE_TOO_LARGE')
     }
     const preparedFile = await prepareContentImageFile(selectedFile, (phase) => onPhase?.(phase), {
       allowServerHeicDecode: true,
