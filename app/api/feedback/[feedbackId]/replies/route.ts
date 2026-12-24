@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { feedbackInclude, parseFeedbackAttachments, serializeFeedback } from '@/lib/feedback'
+import { feedbackInclude, asyncFeedbackReferencesOwned,parseFeedbackAttachments, serializeFeedback } from '@/lib/feedback'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeToAdmins } from '@/lib/realtime'
 import { getClientIp, rateLimit, requireUser } from '@/lib/security'
@@ -18,6 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ fee
   if (contentLength.exceededBy > 0) return NextResponse.json({ ok: false, ...replyTooLongPayload(contentLength) }, { status: 400 })
   const content = contentLength.content
   if ((await checkBannedWords(content)).blocked) return NextResponse.json({ error: CONTENT_CONTAINS_BANNED_WORD, message: BANNED_WORD_MESSAGE }, { status: 400 })
+  if(!asyncFeedbackReferencesOwned(body?.attachments,guard.user.id))return NextResponse.json({message:'图片附件不属于当前账号'},{status:400})
   const attachments = parseFeedbackAttachments(body?.attachments)
 
   if (!content && attachments.length === 0) {

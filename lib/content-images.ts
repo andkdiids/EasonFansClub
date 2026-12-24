@@ -1,3 +1,4 @@
+import { isConcertDiscussionScopedGifUrl } from '@/lib/media-url'
 import { publicImageUrl, storedImageUrl } from '@/lib/images'
 import { livePhotoIdFromMarker, toLivePhotoMarker } from '@/lib/live-photo-markers'
 
@@ -30,14 +31,14 @@ export function reorderContentImageUrls(urls: readonly string[], fromIndex: numb
 export function parseContentImageUrls(value: unknown) {
   if (!Array.isArray(value)) return []
   return value.slice(0, MAX_CONTENT_IMAGES).map((item) => {
-    if (typeof item !== 'string') return null
+    if (typeof item !== 'string' || isConcertDiscussionScopedGifUrl(item)) return null
     const liveId = livePhotoIdFromMarker(item)
     return liveId ? toLivePhotoMarker(liveId) : storedImageUrl(item)
   }).filter((item): item is string => Boolean(item))
 }
 
 export function appendContentImages(content: string, urls: string[]) {
-  return `${content}${urls.map((url) => {
+  return `${content}${urls.filter(url=>!isConcertDiscussionScopedGifUrl(url)).map((url) => {
     const liveId = livePhotoIdFromMarker(url)
     return liveId ? `\n${toLivePhotoMarker(liveId)}` : `\n[[content-image:${url}]]`
   }).join('')}`
@@ -50,7 +51,7 @@ export function publicContentImageMarkers(content: string) {
       const id = livePhotoIdFromMarker(`[[live-photo:${value}]]`)
       return id ? `[[live-photo:${id}]]` : ''
     }
-    const safe = publicImageUrl(value)
+    const safe = isConcertDiscussionScopedGifUrl(value)?null:publicImageUrl(value)
     return safe ? `[[content-image:${safe}]]` : ''
   })
 }
@@ -63,7 +64,7 @@ export function splitContentImages(content: string) {
       if (id && images.length < MAX_CONTENT_IMAGES) images.push(toLivePhotoMarker(id))
       return ''
     }
-    const safe = publicImageUrl(value)
+    const safe = isConcertDiscussionScopedGifUrl(value)?null:publicImageUrl(value)
     if (safe && images.length < MAX_CONTENT_IMAGES) images.push(safe)
     return ''
   }).trim()

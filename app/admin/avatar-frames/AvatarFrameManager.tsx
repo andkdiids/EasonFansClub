@@ -60,6 +60,7 @@ type FormState = {
   description: string
   imageUrl: string
   storageKey: string
+  motionReceipt?: string
   avatarScale: number
   avatarOffsetX: number
   avatarOffsetY: number
@@ -235,20 +236,32 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback, p
   async function upload(file: File) {
     if (!form || activeRequest.current) return
     setError('')
-    if (file.size > AVATAR_FRAME_MAX_FILE_SIZE) {
+    const gif=file.type==='image/gif'||/\.gif$/i.test(file.name)
+    if (!gif&&file.size > AVATAR_FRAME_MAX_FILE_SIZE) {
       setError(`头像框不能超过 ${Math.round(AVATAR_FRAME_MAX_FILE_SIZE / 1024 / 1024)}MB`)
       return
     }
     activeRequest.current = true
     setBusy(true)
     try {
+      if(file.size>10*1024*1024){
+        const header=String.fromCharCode(...new Uint8Array(await file.slice(0,6).arrayBuffer()))
+        if(header!=='GIF87a'&&header!=='GIF89a')throw new Error('INVALID_GIF')
+        const {activityGifAsyncCapability,uploadLargeAvatarFrameGif}=await import('@/lib/activity-gif-client')
+        const limit=await activityGifAsyncCapability('/api/admin/avatar-frames/upload/chunks')
+        if(!limit||file.size>limit)throw new Error('GIF 超出当前原图上传安全预算')
+        const payload=await uploadLargeAvatarFrameGif(file)
+        setForm(current=>current?{...current,...payload}:current)
+        setMessage('GIF 原图上传完成')
+        return
+      }
       const body = new FormData()
       body.append('file', file)
       const response = await fetch('/api/admin/avatar-frames/upload', { method: 'POST', body })
-      const payload = await response.json().catch(() => null) as { imageUrl?: string; storageKey?: string; message?: string } | null
+      const payload = await response.json().catch(() => null) as { imageUrl?: string; storageKey?: string; motionReceipt?:string; message?: string } | null
       if (!response.ok || !payload?.imageUrl) throw new Error(payload?.message || '上传失败')
       const imageUrl = payload.imageUrl
-      setForm(current => current ? { ...current, imageUrl, storageKey: payload.storageKey || '' } : current)
+      setForm(current => current ? { ...current, imageUrl, storageKey: payload.storageKey || '', motionReceipt:payload.motionReceipt } : current)
       setMessage('头像框已上传，请检查透明区域与头像位置是否对齐')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '上传失败')
@@ -273,7 +286,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback, p
         name: form.name,
         description: form.description,
         ...((!original || original.imageUrl !== form.imageUrl || (original.storageKey || '') !== form.storageKey)
-          ? { imageUrl: form.imageUrl, storageKey: form.storageKey } : {}),
+          ? { imageUrl: form.imageUrl, storageKey: form.storageKey, ...(form.motionReceipt?{motionReceipt:form.motionReceipt}:{}) } : {}),
         ...((!original || Object.entries(geometrySnapshot(form)).some(([key, value]) => original[key as keyof AvatarFramePlacement] !== value))
           ? geometrySnapshot(form) : {}),
         status: form.status,
@@ -410,7 +423,7 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback, p
         <div>
           <h1 className="text-2xl font-black text-brand-950 dark:text-slate-100">头像框管理</h1>
           <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-            上传透明 PNG（推荐 {AVATAR_FRAME_RECOMMENDED_SIZE}×{AVATAR_FRAME_RECOMMENDED_SIZE}），设置头像缩放与偏移后保存。删除仍被持有或活动引用的素材会被拒绝。
+            上传透明 PNG/GIF（推荐 {AVATAR_FRAME_RECOMMENDED_SIZE}×{AVATAR_FRAME_RECOMMENDED_SIZE}），设置头像缩放与偏移后保存。删除仍被持有或活动引用的素材会被拒绝。
           </p>
         </div>
         <button type="button" onClick={() => openEditor({ ...EMPTY_FORM })} className="rounded-xl bg-brand-950 px-4 py-2 text-sm font-black text-white dark:bg-sky-400 dark:text-slate-900">
@@ -545,9 +558,9 @@ export function AvatarFrameManager({ initialFrames, avatarUrl, avatarFallback, p
 
                 <AdminAvatarFrameCanvas imageUrl={form.imageUrl} avatarUrl={avatarUrl} frameName={form.name || '预览'} placement={form} onChange={setGeometry} onHistory={navigateGeometry} />
                 {frames.some(f => f.id === form.id && f.source === 'CREATOR') ? <CreatorSourceRevision key={form.id} busy={busy} onSave={reviseSource} /> : <>
-                <input ref={fileRef} type="file" accept="image/png" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
+                <input ref={fileRef} type="file" accept="image/png,image/gif,.gif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
                 <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-black disabled:opacity-50 dark:border-slate-700">
-                  {form.imageUrl ? '重新上传透明 PNG' : '上传透明 PNG'}
+                  {form.imageUrl ? '重新上传透明 PNG/GIF' : '上传透明 PNG'}
                 </button>
                 <p className="text-[10px] leading-relaxed text-slate-400">仅接受含 Alpha 通道的正方形 PNG，上限 {Math.round(AVATAR_FRAME_MAX_FILE_SIZE / 1024 / 1024)}MB。</p>
                 </>}

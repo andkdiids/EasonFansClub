@@ -119,14 +119,22 @@ test('V2 draft API: exact ownership, safe legacy import, batch CAS, real publish
     assert.equal((await send('PUT',slug,{...body,draftId:id,expectedVersion:null})).status,409)
     assert.equal((await send('PUT',slug,{...body,title:'offline stale autosave',draftId:id,expectedVersion:1})).status,409)
     assert.equal((await (await send('GET',slug,undefined,{query:'?id='+id})).json()).drafts[0].state,'DELETED')
+    const scopedGif = 'https://ecfc-1306412725.cos.ap-guangzhou.myqcloud.com/content/'+slug+'/post-gif/'+randomUUID()+'/motion-original.gif'
+    const scopedBody={...body,imageUrls:[scopedGif]}
     const publishId=randomUUID()
-    assert.equal((await send('PUT',slug,{...body,draftId:publishId,expectedVersion:null})).status,200)
-    const submit=(key:string,version=1) => send('POST',slug,body,{headers:{'X-Post-Draft-Id':publishId,'X-Post-Draft-Version':String(version),'X-Post-Create-Key':key}})
+    assert.equal((await send('PUT',other,{...scopedBody,draftId:publishId,expectedVersion:null})).status,400)
+    assert.equal((await send('POST',other,scopedBody,{legacy:true})).status,400)
+    assert.equal((await send('PUT',slug,{...scopedBody,draftId:publishId,expectedVersion:null})).status,200)
+    const savedGif=(await (await send('GET',slug,undefined,{query:'?id='+publishId})).json()).drafts[0]
+    assert.deepEqual(savedGif.draft.imageUrls,[scopedGif])
+    const submit=(key:string,version=1) => send('POST',slug,scopedBody,{headers:{'X-Post-Draft-Id':publishId,'X-Post-Draft-Version':String(version),'X-Post-Create-Key':key}})
     const key=randomUUID()
     const results=await Promise.all([submit(key),submit(key)])
     assert.ok(results.every(x=>[200,201].includes(x.status)),await Promise.all(results.map(async x=>x.status+':'+await x.clone().text())).then(v=>v.join('; ')))
     assert.equal(await prisma.post.count({where:{authorId:slug}}),1)
-    assert.equal((await prisma.postDraftLifecycle.findUniqueOrThrow({where:{id:publishId}})).state,'PUBLISHED')
+    const scopedPublished=await prisma.postDraftLifecycle.findUniqueOrThrow({where:{id:publishId}})
+    assert.equal(scopedPublished.state,'PUBLISHED')
+    assert.equal((await prisma.postMedia.findFirst({where:{postId:scopedPublished.postId!,type:'IMAGE'},select:{url:true}}))?.url,scopedGif)
     assert.equal((await send('PUT',slug,{...body,title:'offline stale autosave',draftId:publishId,expectedVersion:1})).status,409)
     assert.equal((await send('PUT',slug,{...body,draftId:publishId,expectedVersion:null})).status,409)
     const publishedTombstone=(await (await send('GET',slug,undefined,{query:'?id='+publishId})).json()).drafts[0]

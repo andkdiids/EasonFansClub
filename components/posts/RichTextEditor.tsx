@@ -1187,7 +1187,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
                   ? '正在上传图片'
                   : '正在处理图片'
               setImageUploadNotice(`${label} ${progress}…`)
-            })
+            }, {gifUploadEndpoint:'/api/uploads/post-gif'})
             if (clipboardImageJobsRef.current[0] !== job) return
             const nextBookmark = insertUploadedImage(job.view, job.bookmark, result.url)
             if (!nextBookmark) {

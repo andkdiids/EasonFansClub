@@ -1,4 +1,5 @@
 import COS from 'cos-nodejs-sdk-v5'
+import { putVerifiedCosFile,type VerifiedCosFile } from './verified-cos-file'
 import { buildPublicMediaUrl } from '@/lib/media-url'
 import { putCosObjectWithAclFallback, readCosEnv } from '@/lib/tencent-cos'
 
@@ -108,4 +109,14 @@ export async function uploadPrivateSiteImage(params: { key: string; body: Buffer
   } finally {
     if (timeout) clearTimeout(timeout)
   }
+}
+
+/** Dedicated source-file form for the original-GIF worker only. No full-file
+ * Buffer or extra object is created. Same bucket, key, public cache and ACL. */
+export async function uploadVerifiedSiteGif(params:VerifiedCosFile){
+  const config=getConfig(),key=params.key.trim().replace(/^\/+/, '')
+  if(!key||key.includes('..'))throw new SiteMediaStorageError('Invalid original GIF storage key')
+  const client=new COS({SecretId:config.secretId,SecretKey:config.secretKey,...(config.sessionToken?{SecurityToken:config.sessionToken}:{}),Timeout:COS_UPLOAD_TIMEOUT_MS})
+  await putVerifiedCosFile(client,{Bucket:config.bucket,Region:config.region,Key:key,ContentType:params.contentType,CacheControl:'public, max-age=31536000, immutable',ACL:'public-read'},params,COS_UPLOAD_TIMEOUT_MS)
+  return buildPublicMediaUrl(key)
 }

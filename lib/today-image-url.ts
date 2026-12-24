@@ -1,6 +1,6 @@
 import { PUBLIC_COS_HOST, toStoredMediaUrl } from '@/lib/media-url'
 
-const TODAY_SOURCE_PATH = /^\/today\/([^/]+)\/([^/]+)\/source\.webp$/i
+const TODAY_SOURCE_PATH = /^\/today\/([^/]+)\/([^/]+)\/(?:source\.webp|motion-original\.gif)$/i
 
 export type TodayImageInput = {
   provided: boolean

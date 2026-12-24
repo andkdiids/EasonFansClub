@@ -3,6 +3,9 @@ name: Post Draft Lifecycle MySQL
 on:
   pull_request:
     paths:
+      - lib/admin-gif-chunk-route.ts
+      - lib/activity-gif-jobs.ts
+      - lib/activity-gif-worker.ts
       - app/api/posts/**
       - app/drafts/page.tsx
       - app/posts/new/page.tsx
@@ -61,7 +64,7 @@ jobs:
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci ecfc_post_draft_lifecycle_qa < prisma/migrations/20261223090000_post_draft_lifecycle_enrollment/migration.sql
           pnpm exec prisma generate
-      - run: pnpm exec tsx --test tests/post-draft-lifecycle-v2-mysql.test.ts
+      - run: pnpm exec tsx --test tests/post-draft-lifecycle-v2-mysql.test.ts tests/profile-original-gif.mysql.integration.ts
       - name: Actual Web and App HTTP lifecycle with real account switch
         env:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}

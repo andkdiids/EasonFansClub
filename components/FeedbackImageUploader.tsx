@@ -55,7 +55,9 @@ export function FeedbackImageUploader({ onChange, onBusyChange, disabled = false
     try {
       const body = new FormData()
       body.append('file', item.file)
-      const response = await fetch('/api/uploads/feedback-image', { method: 'POST', body, cache: 'no-store' })
+      const original=item.file.size>FEEDBACK_MAX_FILE_SIZE?await (await import('@/lib/activity-gif-client')).uploadScopedLargeGif(item.file,'/api/uploads/feedback-image/chunks'):null
+      if(item.file.size>FEEDBACK_MAX_FILE_SIZE&&!original)throw new Error('GIF 超出当前授权上传安全预算')
+      const response = original?new Response(JSON.stringify({url:original,mimeType:'image/gif'}),{status:200}):await fetch('/api/uploads/feedback-image', { method: 'POST', body, cache: 'no-store' })
       const data = await response.json().catch(() => null) as { url?: string; mimeType?: string; message?: string; detail?: string } | null
       const fallbackMessage = process.env.NODE_ENV === 'development'
         ? `图片上传失败（HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}）`
@@ -76,7 +78,7 @@ export function FeedbackImageUploader({ onChange, onBusyChange, disabled = false
     const accepted = files.slice(0, Math.max(0, remaining)).map((file) => {
       const error = !FEEDBACK_ALLOWED_IMAGE_TYPES.includes(file.type as typeof FEEDBACK_ALLOWED_IMAGE_TYPES[number])
         ? '仅支持 JPG、PNG、WEBP 或 GIF 图片'
-        : file.size > FEEDBACK_MAX_FILE_SIZE ? '单张图片不能超过 10MB' : undefined
+        : file.size > FEEDBACK_MAX_FILE_SIZE&&file.type!=='image/gif' ? '单张图片不能超过 10MB' : undefined
       return {
         id: createUUID(), file, previewUrl: URL.createObjectURL(file),
         status: error ? 'failed' as const : 'waiting' as const, error,

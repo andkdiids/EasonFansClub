@@ -1,0 +1,41 @@
+name: Dynamic image upload boundary
+on:
+  pull_request:
+    paths:
+      - 'app/api/uploads/**'
+      - 'app/profile/ProfileSettingsForm.tsx'
+      - 'components/ProfileBackgroundEditor.tsx'
+      - 'lib/dynamic-*.ts'
+      - 'lib/today-image-url.ts'
+      - 'lib/concert-discussion.ts'
+      - 'tests/dynamic-*.test.ts'
+      - 'tests/content-image-route-v612.test.ts'
+      - '.github/workflows/dynamic-image-upload-boundary.yml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Actual upload routes and profile interaction
+        env:
+          DYNAMIC_AVATAR_BROWSER: '1'
+        run: pnpm exec tsx --test tests/dynamic-image-upload-policy.test.ts tests/dynamic-image-upload-decoder.test.ts tests/dynamic-image-upload-routes.test.ts tests/content-image-route-v612.test.ts tests/dynamic-avatar-browser.test.ts

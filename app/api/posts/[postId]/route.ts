@@ -1,3 +1,4 @@
+import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { revalidatePath, revalidateTag } from 'next/cache'
@@ -486,6 +487,7 @@ export async function PATCH(request: Request, { params }: Params) {
     phase = `${requestKind}-load-permissions`
     const canManagePosts = await hasAdminPermission(guard.user, 'post_manage')
     const isOwner = existing.authorId === guard.user.id
+    if((isOwner||canManagePosts)&&!validateScopedDynamicReferences(body,{kind:'post',ownerId:existing.authorId},canManagePosts?[guard.user.id]:[],[existing.richContent,existing.content]))return NextResponse.json({code:'DYNAMIC_MEDIA_SCOPE_INVALID',message:'动态图片用途或账号不匹配，请重新上传'},{status:400})
     const isHeldVideo = Boolean(existing.WebVideoSubmission && ['PROCESSING', 'FAILED'].includes(existing.WebVideoSubmission.state))
     if (body.videoHeldEdit === true && !isOwner) return NextResponse.json({message: '帖子不存在'}, {status: 404})
     if (body.videoHeldEdit === true && !isHeldVideo) {

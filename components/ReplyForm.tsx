@@ -214,7 +214,7 @@ export function ReplyForm({
           canSubmitShortcut={!isSubmitting && !isOverLimit && !imageUploadState.blocked && (content.trim().length >= 2 || imageUrls.length > 0 || Boolean(pendingSticker))}
         />
       </label>
-      {allowImageAttachments ? <div className="mt-3"><ContentImageUploader ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
+      {allowImageAttachments ? <div className="mt-3"><ContentImageUploader gifUploadEndpoint={'/api/posts/'+encodeURIComponent(postId)+'/replies'} ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
       {imageUploadState.blocked ? <p role="status" className="mt-2 text-sm font-bold text-amber-700">{imageUploadState.failedCount > 0 ? '图片上传失败，请重试或删除失败图片后再发布。' : '图片尚未上传完成。'}</p> : null}
       <div className="relative mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">

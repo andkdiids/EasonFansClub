@@ -1,3 +1,4 @@
+import { uploadConcertDiscussionGif } from '@/lib/concert-discussion-gif'
 import { NextResponse } from 'next/server'
 import { checkBannedWords } from '@/lib/content-moderation'
 import { getPublicUserDisplayName } from '@/lib/friend-display'
@@ -190,13 +191,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 
   const { slug } = await params
   const showId = new URL(request.url).searchParams.get('showId')
-  const body = await request.json().catch(() => null)
-  const parsed = parseConcertDiscussionInput(body, auth.user.id)
-  if (!parsed.ok) return NextResponse.json({ message: parsed.message }, { status: 400 })
+
 
   try {
     const scope = await resolveDiscussionScope(slug, showId, true)
     if (!scope) return NextResponse.json({ message: '讨论区不存在或暂不开放发言' }, { status: 404 })
+    if(/^multipart\/form-data\s*(?:;|$)/i.test(request.headers.get('content-type')||'')){
+      return uploadConcertDiscussionGif(request,auth.user,scope)
+    }
+    const body=await request.json().catch(()=>null)
+    const parsed=parseConcertDiscussionInput(body,auth.user.id,scope)
+    if(!parsed.ok)return NextResponse.json({message:parsed.message},{status:400})
     if (parsed.value.content && (await checkBannedWords(parsed.value.content)).blocked) {
       return NextResponse.json({ error: 'CONTENT_CONTAINS_BANNED_WORD', message: '评论内容包含不适宜词语，请修改后再提交' }, { status: 400 })
     }
