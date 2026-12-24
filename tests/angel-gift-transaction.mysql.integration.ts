@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma'
 import { executePharmacyDraws, getPharmacyHistoryPage, savePharmacyPrizeProbabilities, updatePharmacyPrize, validatePharmacyPrizePool, chooseWeightedPharmacyPrize, getPharmacyPageData, readCommittedPharmacyDraw, setPharmacyCdVisual } from '../lib/pharmacy'
 
 test('Isolated MySQL: replay and concurrent requests cannot double charge or award', {
-  skip:process.env.ANGEL_GIFT_MYSQL_QA !== '1', timeout:120000,
+  skip:process.env.ANGEL_GIFT_MYSQL_QA !== '1', timeout:360000,
 },async()=>{
   const url = new URL(process.env.DATABASE_URL || '')
   assert.equal(url.protocol,'mysql:')
@@ -166,5 +166,36 @@ test('Isolated MySQL: replay and concurrent requests cannot double charge or awa
     await prisma.pharmacyPrize.update({where:{id:linkedHiddenPrize.id},data:{badgeId:visible.id,isHidden:false}})
     assert.equal((await readCommittedPharmacyDraw(legacy.req))?.draws[0].isHiddenBadge,undefined,'legacy receipt cannot inherit another badge configuration')
     assert.deepEqual((await readCommittedPharmacyDraw(receipts[1].req))?.draws,receipts[1].draws,'new receipts preserve the committed flag through prize edits')
+  const failures:string[]=[]
+  for(const n of [20,50,100]){
+    const pool=await round({title:'multi'+n})
+    const users=await Promise.all(Array.from({length:n},()=>seed()))
+    const req=users.map(u=>({userId:u.id,campaignId:pool.id,drawCount:1,idempotencyKey:randomUUID(),now}))
+    for(const mode of ['same','mixed']){
+      const responses=await Promise.allSettled(req.map(r=>executePharmacyDraws(mode==='same'?req[0]:r)))
+      const ids=new Set(responses.flatMap(r=>r.status==='fulfilled'?[r.value.draws[0].id]:[]))
+      const count=await prisma.pharmacyDraw.count({where:{campaignId:pool.id}})
+      const userId={in:users.map(u=>u.id)}
+      const costs=await prisma.pointLog.count({where:{userId,action:'PHARMACY_DRAW_COST'}})
+      const rewards=await prisma.pointLog.count({where:{userId,action:'PHARMACY_PRIZE_REWARD'}})
+      console.log({n,mode,count,costs,rewards,distinct:ids.size,rejected:responses.filter(r=>r.status==='rejected').length})
+      console.log("errors",responses.filter(r=>r.status==="rejected").map(r=>r.reason.code||r.reason.name));try{assert.equal(count,mode==='same'?1:n);assert.equal(costs,count);assert.equal(rewards,count);assert.equal(ids.size,count)
+      for(const [i,r] of responses.entries()){
+        if(r.status!=='fulfilled') throw r.reason
+        assert.equal((await readCommittedPharmacyDraw(mode==='same'?req[0]:req[i]))?.draws[0].id,r.value.draws[0].id)
+      }
+      }catch(e){failures.push(String(e))}
+    }
+    try{assert.equal(await prisma.user.count({where:{id:{in:users.map(u=>u.id)},points:106}}),n)}catch(e){failures.push(String(e))}
+  }
+  const limited=await prisma.badge.create({data:{name:'Last',slug:'last-qa',code:'LAST_QA'}})
+  await prisma.badgeSerialEdition.create({data:{badgeId:limited.id,kind:'LIMITED',enabled:true,total:1,digits:3,method:'SEQUENTIAL'}})
+  const last=await prisma.pharmacyCampaign.create({data:{title:'last',status:'ACTIVE',drawCost:7,...window,PharmacyPrize:{create:{type:'BADGE',badgeId:limited.id,weight:10}}}})
+  const contenders=await Promise.all(Array.from({length:100},()=>seed()))
+  const outcomes=await Promise.allSettled(contenders.map(u=>executePharmacyDraws({userId:u.id,campaignId:last.id,drawCount:1,idempotencyKey:randomUUID(),now})))
+  const awarded=await prisma.userBadge.count({where:{badgeId:limited.id}})
+  const charged=await prisma.pointLog.count({where:{userId:{in:contenders.map(u=>u.id)},action:'PHARMACY_DRAW_COST'}})
+  console.log({awarded,charged,success:outcomes.filter(o=>o.status==='fulfilled').length,errors:[...new Set(outcomes.flatMap(o=>o.status==='rejected'?[o.reason.code]:[]))]})
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:last.id}}),1);assert.equal(await prisma.pharmacyDuplicateInventory.count({where:{campaignId:last.id}}),0);assert.equal(await prisma.user.count({where:{id:{in:contenders.map(u=>u.id)},points:100}}),99);assert.equal(awarded,1);assert.equal(charged,1);assert.equal(outcomes.filter(o=>o.status==='fulfilled').length,1);assert.deepEqual(failures,[])
   }finally{await prisma.$disconnect()}
 })

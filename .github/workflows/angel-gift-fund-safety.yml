@@ -1,0 +1,46 @@
+name: Angel Gift fund safety HTTP QA
+on:
+  pull_request:
+    paths:
+      - 'lib/pharmacy.ts'
+      - 'lib/badge-service.ts'
+      - 'lib/badge-serial*.ts'
+      - 'app/api/angel-gift/**'
+      - 'tests/angel-gift-draw-http.mysql.integration.ts'
+      - '.github/workflows/angel-gift-fund-safety.yml'
+permissions:
+  contents: read
+jobs:
+  fund-safety-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-angel-final-ci
+          MYSQL_DATABASE: ecfc_angel_gift_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33437:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:isolated-angel-final-ci@127.0.0.1:33437/ecfc_angel_gift_qa?connection_limit=20&pool_timeout=15
+      ANGEL_GIFT_HTTP_MYSQL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - name: Real HTTP draw, final serial, receipt and identity isolation
+        run: pnpm exec tsx --test tests/angel-gift-draw-http.mysql.integration.ts
