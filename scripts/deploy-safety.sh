@@ -660,6 +660,31 @@ packet_http_stop() {
   echo "PACKET_HTTP_DRAINED=YES"
 }
 
+
+# Failed initial drain is NOT a successful drain. Only restore the unchanged
+# old release if the exact observed controlled exit is fully stopped, with
+# no listener/cgroup, before any migration or live switch. Never replay a claim.
+packet_http_recover_failed_initial_stop() {
+  local sha="$1" previous="$2" port="$3" listeners response
+  [[ "$sha" =~ ^[0-9a-f]{40}$ && "$port" =~ ^[0-9]+$ && -n "$previous" ]] || return 1
+  [ "${packet_http_managed}" = true ] && [ "${packet_http_stopped}" = false ] || return 1
+  [ "$(readlink -f -- "$current_link")" = "$previous" ] || return 1
+  [ "$(cat -- "$current_link/.deployed-sha")" = "$sha" ] || return 1
+  systemctl is-enabled --quiet ecfc-packet-http.service || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p MainPID --value)" = 0 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ActiveState --value)" = failed ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ControlGroup --value)" = "" ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ExecMainCode --value)" = 1 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p ExecMainStatus --value)" = 1 ] || return 1
+  [ "$(systemctl show ecfc-packet-http.service -p Result --value)" = exit-code ] || return 1
+  listeners="$(ss -H -ltn sport = :3012)" || return 1
+  [ -z "$listeners" ] || return 1
+  response="$(curl -fsS --max-time 10 "http://127.0.0.1:$port/api/health/live")" || return 1
+  printf '%s' "$response" | node -e 'try{const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.ok===true&&d.service==="eason-fans-club"&&d.release===process.argv[1]?0:1)}catch{process.exit(1)}' "$sha" || return 1
+  packet_http_start "$sha" || return 1
+  echo "PACKET_HTTP_FAILED_INITIAL_DRAIN_OLD_RELEASE_RESTORED=$sha"
+}
+
 packet_http_start() {
   local sha="$1" attempt response pid
   [ "${packet_http_managed}" = true ] || return 0
