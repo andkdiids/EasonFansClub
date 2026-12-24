@@ -685,6 +685,10 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
       let resultTypeFinal: PharmacyDrawResultType = resultType
       if (selected.type === 'BADGE' && selected.badgeId) {
         const granted = await grantBadgeWithTransaction(tx, { userId: input.userId, badgeId: selected.badgeId, sourceType: ANGEL_GIFT_BADGE_SOURCE, sourceId: drawId, grantKey: `pharmacy-draw:${drawId}`, grantReason: `于「${ANGEL_GIFT_MODULE_NAME}」主题「${campaign.title}」执药获得`, obtainedAt: now, deferPhase3Effects: true })
+        // An unavailable serial is a denied grant, never a duplicate collectible.
+        if (granted.skipped || (!granted.created && !granted.alreadyOwned)) {
+          throw new PharmacyError('INVALID_PRIZE_POOL', '本次勋章暂不能发放，未扣除挂号费。', 409)
+        }
         isNewBadge = granted.created
         const edition = selected.Badge?.serialEdition
         if (granted.created && granted.recordId && edition?.enabled) {
@@ -711,7 +715,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
       await tx.pharmacyUserCampaignState.upsert({ where: { userId_campaignId: { userId: input.userId, campaignId: campaign.id } }, update: { pityCount }, create: { userId: input.userId, campaignId: campaign.id, pityCount } })
     }
     return { rows, duplicateRequest: false, balance: currentBalance, duplicateRequired: campaign.duplicateRecycleRequired, campaignId: campaign.id }
-  }, { timeout: 30000 })
+  }, { maxWait: 12000, timeout: 30000 })
 
   if (!outcome.duplicateRequest && badgeGrantsForEffects.length) {
     try {
