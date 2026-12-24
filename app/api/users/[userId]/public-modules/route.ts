@@ -6,7 +6,7 @@ import { hasEmbeddedTextCoverMedia } from '@/lib/text-post-artistic-cover'
 import { publicModerationText } from '@/lib/content-moderation'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { toPublicMediaUrl } from '@/lib/media-url'
-import { publicImageVariantUrl } from '@/lib/image-variants'
+import { resolvePostMediaCover } from '@/lib/post-media-cover'
 import { getProfileRecordPagination, loadProfileRecentMessagesPage, PROFILE_POST_PAGE_SIZE, PROFILE_RECORD_PAGE_SIZE } from '@/lib/profile-page'
 import { getProfileRecordPreferences } from '@/lib/profile-record-preferences'
 import { prisma } from '@/lib/prisma'
@@ -27,12 +27,9 @@ import { resolveProfilePostScope, PROFILE_POST_PRIVATE_HEADERS } from '@/lib/pro
 
 import { parseProfileVideoIds, profileVideoStatus } from '@/lib/profile-video-status'
 
-function profilePostCardMedia(row: { id: string; type: string; url: string; thumbnail: string | null }) {
-  return {
-    id: row.id,
-    type: row.type,
-    coverUrl: publicImageVariantUrl(row.thumbnail || row.url, 'card') || toPublicMediaUrl(row.url) || row.url,
-  }
+function profilePostCardMedia(row: { id: string; type: string; url: string; thumbnail: string | null; livePhotoId?: string | null }) {
+  const cover = resolvePostMediaCover(row)
+  return { id: row.id, type: cover.mediaType, coverUrl: cover.coverUrl, coverCandidates: cover.coverCandidates }
 }
 
 type RouteContext = { params: Promise<{ userId: string }> }
@@ -82,7 +79,7 @@ export async function GET(request: Request, context: RouteContext) {
         PostMedia: {
           orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
           take: 4,
-          select: { id: true, type: true, url: true, thumbnail: true },
+          select: { id: true, type: true, url: true, thumbnail: true, livePhotoId: true },
         },
         _count: { select: { PostMedia: true } },
       },
@@ -184,7 +181,7 @@ export async function GET(request: Request, context: RouteContext) {
           PostMedia: {
             orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
             take: 4,
-            select: { id: true, type: true, url: true, thumbnail: true },
+            select: { id: true, type: true, url: true, thumbnail: true, livePhotoId: true },
           },
           _count: { select: { PostMedia: true } },
         },
