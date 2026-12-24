@@ -7,8 +7,10 @@ import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, requireUser } from '@/lib/security'
 import { invalidateCurrentUserCache } from '@/lib/auth'
 import { isDefaultAvatarUrl } from '@/lib/default-avatars'
-import { createAnimatedImageVariants, createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
+import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 
 export const runtime = 'nodejs'
 
@@ -104,7 +106,7 @@ export async function POST(request: Request) {
   }
 
 
-  const objectPath =
+  let objectPath =
     kind === 'avatar'
       ? `avatars/${guard.user.id}/${createCompatibleId()}/source.webp`
       : `profiles/${guard.user.id}/background-${createCompatibleId()}/source.webp`
@@ -112,34 +114,43 @@ export async function POST(request: Request) {
 
 
   let url: string
+  let uploadedMimeType = 'image/webp'
 
   try {
 
     const rawBuffer = Buffer.from(await file.arrayBuffer())
     const decoded = await sharp(rawBuffer, { animated: true, failOn: 'none', limitInputPixels: 100_000_000 }).metadata()
     const variants = kind === 'avatar' ? ['avatar-sm', 'avatar-md'] as const : ['large'] as const
-    const generated = isAnimatedImageInput(rawBuffer, decoded)
-      ? await createAnimatedImageVariants(rawBuffer, {
-        sourceMaxWidth: kind === 'avatar' ? 512 : 1920,
-        variants,
+    const moduleScope=kind==='avatar'?'avatar':'profile-background'
+    const auth=await authorizeDynamicImageUpload(guard.user,moduleScope,{format:decoded.format||'',animated:isAnimatedImageInput(rawBuffer,decoded)})
+    const decision=auth.decision
+    if (decision.action === 'deny') return NextResponse.json({ code: decision.code, message: dynamicUploadMessage(decision.code) }, { status: 403 })
+    if (decision.action === 'preserve-original') {
+      url=await withOriginalDynamicGif(guard.user,moduleScope,objectPath.replace(/\/source\.webp$/,''),rawBuffer,auth,async original=>{
+        objectPath=original.key
+        uploadedMimeType=original.contentType
+        return uploadToCos(original)
       })
-      : await createImageVariants(rawBuffer, {
+    } else {
+      const generated = await createImageVariants(rawBuffer, {
         sourceMaxWidth: kind === 'avatar' ? 512 : 1920,
         sourceMaxHeight: kind === 'avatar' ? 512 : undefined,
         sourceQuality: 82,
         variants,
       })
-    const uploadResult = await uploadImageVariantFamily({
-      sourceObjectPath: objectPath,
-      original: rawBuffer,
-      originalContentType: imageContentType(decoded.format),
-      generated,
-      upload: ({ key, body, contentType }) => uploadToCos({ key, body, contentType }),
-    })
-    url = uploadResult.sourceUrl
+      const uploadResult = await uploadImageVariantFamily({
+        sourceObjectPath: objectPath,
+        original: rawBuffer,
+        originalContentType: imageContentType(decoded.format),
+        generated,
+        upload: ({ key, body, contentType }) => uploadToCos({ key, body, contentType }),
+      })
+      url = uploadResult.sourceUrl
+    }
 
   } catch (error) {
 
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
     if (error instanceof ImageNormalizeError) {
       return NextResponse.json({ message: error.message }, { status: 400 })
     }
@@ -318,7 +329,7 @@ export async function POST(request: Request) {
 
 
 
-      if(oldPath && oldPath!==newPath && !oldPath.endsWith('/source.webp')){
+      if(oldPath && oldPath!==newPath && !oldPath.endsWith('/source.webp') && !oldPath.endsWith('/motion-original.gif')){
 
         void deleteFromCos(oldPath)
 
@@ -332,7 +343,7 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     url:browserUrl,
-    mimeType:'image/webp'
+    mimeType:uploadedMimeType
   })
 
 }

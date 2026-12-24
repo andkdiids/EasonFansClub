@@ -1,0 +1,75 @@
+name: Activity original GIF large upload QA
+on:
+  pull_request:
+    paths:
+      - 'app/api/uploads/activity-image/**'
+      - 'app/api/uploads/profile-image/**'
+      - 'app/profile/ProfileSettingsForm.tsx'
+      - 'components/ProfileBackgroundEditor.tsx'
+      - 'app/api/uploads/site-image/chunks/**'
+      - 'app/api/uploads/hero-media/chunks/**'
+      - 'app/api/admin/angel-gift/visual-image/chunks/**'
+      - 'app/admin/appearance/AppearanceForm.tsx'
+      - 'app/admin/home/HomeHeroManager.tsx'
+      - 'app/admin/visuals/VisualManager.tsx'
+      - 'components/AngelGiftImageUploader.tsx'
+      - 'app/api/internal/daily-jobs/badge-gif-upload-maintenance/**'
+      - 'components/activities/ActivityImageUploader.tsx'
+      - 'lib/activity-gif-*.ts'
+      - 'lib/admin-gif-chunk-route.ts'
+      - 'app/api/admin/avatar-frames/upload/chunks/**'
+      - 'app/admin/avatar-frames/AvatarFrameManager.tsx'
+      - 'lib/badge-gif-parts*.ts'
+      - 'lib/badge-gif-source-disk.ts'
+      - 'scripts/instagram-sync-worker.ts'
+      - 'tests/activity-gif-async*.ts'
+      - 'tests/badge-gif-parts-route.test.ts'
+      - '.github/workflows/activity-gif-async.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: activity-gif-qa-only
+          MYSQL_DATABASE: ecfc_activity_gif_test
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -pactivity-gif-qa-only" --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:activity-gif-qa-only@127.0.0.1:3306/ecfc_activity_gif_test
+      ECFC_ACTIVITY_GIF_MYSQL_TEST_URL: mysql://root:activity-gif-qa-only@127.0.0.1:3306/ecfc_activity_gif_test
+      ECFC_ACTIVITY_GIF_MYSQL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Real MySQL capacity and serial worker leases
+        run: pnpm exec tsx --test tests/activity-gif-async.mysql.integration.ts
+      - name: Real GIF source, FFmpeg, actual admin picker and existing badge workflow
+        env:
+          ECFC_ACTIVITY_GIF_BROWSER_QA: '1'
+          BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
+          DYNAMIC_AVATAR_BROWSER: '1'
+        run: pnpm exec tsx --test tests/activity-gif-async-route.test.ts tests/activity-gif-async-browser.test.ts tests/badge-gif-parts-browser.test.ts tests/badge-gif-parts-route.test.ts tests/badge-gif-parts.test.ts tests/badge-gif-source-upload.test.ts tests/dynamic-image-admin-browser.test.ts tests/dynamic-avatar-browser.test.ts tests/dynamic-image-upload-routes.test.ts tests/web-post-video-wake.test.ts tests/instagram-sync-worker-entrypoint.test.ts
+      - name: Cumulative actual post, forum, notifications and scoped concert regressions
+        env:
+          ECFC_SCOPED_CONTENT_GIF_BROWSER_QA: '1'
+          ECFC_CONCERT_GIF_BROWSER_QA: '1'
+        run: pnpm exec tsx --test tests/scoped-post-reply-gif-route.test.ts tests/scoped-post-reply-gif-browser.test.ts tests/concert-discussion-gif-scope.test.ts tests/concert-discussion-gif-boundary.test.ts tests/concert-discussion-gif-browser.test.ts tests/post-draft-sync.test.ts tests/content-image-route-v612.test.ts

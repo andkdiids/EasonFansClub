@@ -26,7 +26,13 @@ export function isConcertDiscussionRequestId(value: unknown): value is string {
  * authenticated account through /api/uploads/content-image. Arbitrary COS or
  * third-party URLs and image variants are not accepted as comment attachments.
  */
-export function normalizeOwnedConcertDiscussionImageUrl(value: unknown, userId: string): string | null {
+export type ConcertDiscussionMediaScope={eventId:string;showId:string|null}
+const mediaId=/^[a-zA-Z0-9_-]{1,191}$/
+export function concertDiscussionGifDirectory(userId:string,scope:ConcertDiscussionMediaScope,id:string){
+  if(!mediaId.test(userId)||!mediaId.test(scope.eventId)||(scope.showId!==null&&!mediaId.test(scope.showId))||!isConcertDiscussionRequestId(id))throw Error('Invalid concert media scope')
+  return ['content',userId,'concert-discussion',scope.eventId,scope.showId===null?'event':'show-'+scope.showId,id].join('/')
+}
+export function normalizeOwnedConcertDiscussionImageUrl(value: unknown, userId: string,scope?:ConcertDiscussionMediaScope): string | null {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048 || !userId) return null
   const stored = toStoredMediaUrl(value.trim())
   if (!stored) return null
@@ -37,16 +43,20 @@ export function normalizeOwnedConcertDiscussionImageUrl(value: unknown, userId: 
       || parsed.username || parsed.password || parsed.search || parsed.hash) return null
 
     const segments = parsed.pathname.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment))
+    if(segments.length===7&&segments[2]==='concert-discussion'){
+      if(!scope||!isConcertDiscussionRequestId(segments[5])||segments.slice(0,6).join('/')!==concertDiscussionGifDirectory(userId,scope,segments[5])||segments[6]!=='motion-original.gif')return null
+      return `${parsed.origin}${parsed.pathname}`
+    }
     if (segments.length !== 4 || segments[0] !== 'content' || segments[1] !== userId
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(segments[2])
-      || segments[3] !== 'source.webp') return null
+      || !['source.webp', 'motion-original.gif'].includes(segments[3])) return null
     return `${parsed.origin}${parsed.pathname}`
   } catch {
     return null
   }
 }
 
-export function parseConcertDiscussionInput(value: unknown, userId: string): ConcertDiscussionInputResult {
+export function parseConcertDiscussionInput(value: unknown, userId: string,scope?:ConcertDiscussionMediaScope): ConcertDiscussionInputResult {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, message: '评论内容格式无效' }
   const input = value as Record<string, unknown>
   if (!isConcertDiscussionRequestId(input.requestId)) return { ok: false, message: '提交编号无效，请重试' }
@@ -66,7 +76,7 @@ export function parseConcertDiscussionInput(value: unknown, userId: string): Con
   if (rawImages.length > CONCERT_DISCUSSION_MAX_IMAGES) return { ok: false, message: `最多上传 ${CONCERT_DISCUSSION_MAX_IMAGES} 张图片` }
   const imageUrls: string[] = []
   for (const raw of rawImages) {
-    const normalized = normalizeOwnedConcertDiscussionImageUrl(raw, userId)
+    const normalized = normalizeOwnedConcertDiscussionImageUrl(raw, userId,scope)
     if (!normalized) return { ok: false, message: '评论图片无效，请重新上传' }
     imageUrls.push(normalized)
   }

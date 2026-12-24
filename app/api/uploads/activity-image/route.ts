@@ -5,8 +5,10 @@ import { activityImageContentType, ACTIVITY_IMAGE_MAX_FILE_SIZE, isActivityImage
 import { publicImageUrl } from '@/lib/images'
 import { enforceApiRateLimit, requireAdmin } from '@/lib/security'
 import { SiteMediaStorageError, uploadSiteImage } from '@/lib/site-media-storage'
-import { createImageVariants, ImageNormalizeError } from '@/lib/image-webp'
+import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
+import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
+import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 
 export const runtime = 'nodejs'
 
@@ -39,10 +41,19 @@ export async function POST(request: Request) {
   let generated: Awaited<ReturnType<typeof createImageVariants>>
   try {
     input = Buffer.from(await file.arrayBuffer())
-    const image = sharp(input, { failOn: 'error', limitInputPixels: 30_000_000 })
+    const image = sharp(input, { animated:true, failOn: 'error', limitInputPixels: 30_000_000 })
     metadata = await image.metadata()
-    if (!metadata.format || !['jpeg', 'png', 'webp'].includes(metadata.format)) {
+    if (!metadata.format || !['jpeg', 'png', 'webp', 'gif'].includes(metadata.format)) {
       return NextResponse.json({ message: '图片内容格式与文件扩展名不一致' }, { status: 400 })
+    }
+    const auth=await authorizeDynamicImageUpload(guard.user,'activity-cover',{format:metadata.format,animated:isAnimatedImageInput(input,metadata)})
+    if(auth.decision.action==='deny')return NextResponse.json({code:auth.decision.code,message:dynamicUploadMessage(auth.decision.code)},{status:403})
+    if(auth.decision.action==='preserve-original'){
+      const url=publicImageUrl(await withOriginalDynamicGif(guard.user,'activity-cover','activities/'+randomUUID(),input,auth,async original=>{
+        try{return await uploadSiteImage(original)}catch{throw new DynamicUploadBoundaryError('UPLOAD_FAILED',502,'图片上传失败，请稍后重试')}
+      }))
+      if(!url)return NextResponse.json({message:'图片上传结果无效，请重试'},{status:502})
+      return NextResponse.json({url,mimeType:'image/gif',format:'gif'})
     }
     generated = await createImageVariants(input, {
       sourceMaxWidth: 1600,
@@ -51,6 +62,7 @@ export async function POST(request: Request) {
       variants: ['thumb-md', 'card', 'large'],
     })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
     if (!(error instanceof ImageNormalizeError)) console.error('[activity-image.normalize]', { errorName: error instanceof Error ? error.name : 'UnknownError' })
     return NextResponse.json({ message: '图片处理失败，请换一张试试' }, { status: 400 })
   }
@@ -67,6 +79,7 @@ export async function POST(request: Request) {
     if (!url) return NextResponse.json({ message: '图片上传结果无效，请重试' }, { status: 502 })
     return NextResponse.json({ url, mimeType: 'image/webp', format: 'webp' })
   } catch (error) {
+    if(error instanceof DynamicUploadBoundaryError)return NextResponse.json({code:error.code,message:error.message},{status:error.status})
     if (!(error instanceof SiteMediaStorageError)) console.error('[activity-image.upload]', { errorName: error instanceof Error ? error.name : 'UnknownError' })
     return NextResponse.json({ message: '图片上传失败，请稍后重试' }, { status: 502 })
   }

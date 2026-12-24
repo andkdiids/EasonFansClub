@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { uploadBadgeGifParts } from '@/lib/badge-gif-parts-client'
 
 type Job = {
   id: string
@@ -27,6 +28,7 @@ const failureLabels: Record<string, string> = {
   BADGE_GIF_ASSET_ALREADY_ATTACHED: '这份动图已用于另一枚勋章。',
   BADGE_GIF_SOURCE_BUDGET: '文件超出上传资源保护范围。',
   BADGE_GIF_SIGNATURE_INVALID: '文件内容不是 GIF。',
+  BADGE_GIF_PART_CONFLICT: '所选文件与之前上传的分片不一致，已取消旧任务，请重新选择。',
   BADGE_GIF_UPLOAD_BUSY: '正在接收另一份动图，请稍后再试。',
 }
 const mb = (value: number) => `${(value / 1_000_000).toFixed(2)} MB`
@@ -38,6 +40,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
   const [revision, setRevision] = useState<string | null>(null)
   const [present, setPresent] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [localPreview, setLocalPreview] = useState<string | null>(null)
   const request = useRef<AbortController | null>(null)
@@ -101,10 +104,16 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
   function upload(file: File) {
     return complete(async signal => {
       setLocalPreview(URL.createObjectURL(file))
-      const reply = await fetch(jobsUrl, {
-        method: 'POST', headers: { 'Content-Type': 'image/gif' }, body: file, signal,
-      })
-      if (!reply.ok) throw new Error((await reply.json().catch(() => null))?.code || 'UPLOAD')
+      if (file.size > 4 * 1024 * 1024 && typeof globalThis.crypto?.subtle !== 'undefined' && typeof globalThis.crypto?.randomUUID === 'function') {
+        setUploadProgress('准备上传…')
+        try { await uploadBadgeGifParts(badgeId,file,signal,sent=>setUploadProgress(mb(sent)+' / '+mb(file.size))) }
+        finally { setUploadProgress(null) }
+      } else {
+        const reply = await fetch(jobsUrl, {
+          method: 'POST', headers: { 'Content-Type': 'image/gif' }, body: file, signal,
+        })
+        if (!reply.ok) throw new Error((await reply.json().catch(() => null))?.code || 'UPLOAD')
+      }
       await refresh(signal)
       if (!signal.aborted) setNotice('原件已暂存在服务器，可选择是否用处理后的成品替换。')
     })
@@ -145,7 +154,8 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       <img src={localPreview} alt="本地 GIF 预览" className="h-20 w-20 object-contain" />
     </div>}
     <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => void complete(refresh)}>刷新任务</button>
-    <p role="status">{busy ? '正在处理请求…' : notice}</p>
+    {uploadProgress && <p className="text-xs">上传中断后重新选择同一原件即可继续。</p>}
+    <p role="status">{busy ? uploadProgress || '正在处理请求…' : notice}</p>
     <ul className="space-y-2">
       {jobs.map(job => <li key={job.id} className="border-t border-slate-200 pt-2 text-xs dark:border-slate-700">
         <p>{states[job.state]} · 原件 {mb(job.sourceBytes)}

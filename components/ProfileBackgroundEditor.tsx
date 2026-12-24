@@ -15,7 +15,7 @@ import {
 
 const maxBackgroundSourceSize = 10 * 1024 * 1024
 const backgroundUploadTimeoutMs = 30000
-const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 
 type TransformDraft = {
   desktop: ProfileBackgroundTransform
@@ -187,7 +187,7 @@ export function ProfileBackgroundEditor({
       event.target.value = ''
       return
     }
-    if (file.size > maxBackgroundSourceSize) {
+    if (file.size > maxBackgroundSourceSize && !await (await import('@/lib/activity-gif-client')).profileLargeGifEligible(file,'background')) {
       setError('原始背景图片不能超过 10MB。')
       event.target.value = ''
       return
@@ -275,7 +275,8 @@ export function ProfileBackgroundEditor({
       // transforms, never as two separately cropped COS objects.
       body.append('file', pendingFile, pendingFile.name)
       body.append('kind', 'background')
-      const response = await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, backgroundUploadTimeoutMs)
+      const original=pendingFile.size>8*1024*1024?await (await import('@/lib/activity-gif-client')).uploadLargeProfileGif(pendingFile,'background'):null
+      const response = original?new Response(JSON.stringify({url:original}),{status:200}):await fetchWithTimeout('/api/uploads/profile-image', { method: 'POST', body }, backgroundUploadTimeoutMs)
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.message || '背景图上传失败，请稍后重试')
       if (typeof data?.url !== 'string' || !data.url) throw new Error('背景图已上传，但服务器没有返回有效地址')
@@ -319,7 +320,7 @@ export function ProfileBackgroundEditor({
         {sourceUrl ? <button type="button" onClick={openEditor} disabled={disabled || uploading} className="rounded-sm border border-[var(--primary)] bg-[var(--surface)] px-4 py-2 text-sm font-black text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60">调整背景显示</button> : null}
       </div>
       <p className="mt-2 text-xs font-bold leading-5 text-slate-500">桌面端和移动端共用同一张原图，可分别调整缩放与位置；缩小后允许自然留黑，最终保存资料后生效。</p>
-      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled || uploading} onChange={handleFileChange} className="sr-only" />
+      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,.gif" disabled={disabled || uploading} onChange={handleFileChange} className="sr-only" />
       {error ? <p className="mt-2 text-xs font-black leading-5 text-rose-600">{error}</p> : null}
 
       {isOpen ? (

@@ -259,6 +259,7 @@ function isWebmContainer(bytes: Uint8Array) {
 }
 
 export type DetectedMedia = ClassifiedSelection & {
+  gifDetected?: boolean
   file: File
   /** MOV/MP4 that belongs to this still (Apple pairing across one selection). */
   pairedVideo?: File
@@ -272,7 +273,7 @@ export type DetectedMedia = ClassifiedSelection & {
  * photos are recognised from their XMP offset, Apple pairs from the shared
  * content identifier.
  */
-export async function detectSelectedMedia(files: readonly File[]): Promise<{ items: DetectedMedia[]; summary: SelectionSummary }> {
+export async function detectSelectedMedia(files: readonly File[], normalizeGif=false): Promise<{ items: DetectedMedia[]; summary: SelectionSummary }> {
   const heads = await Promise.all(files.map(file => withLivePhotoDeadline(() => readHead(file), undefined, LIVE_PHOTO_PROBE_MS)
     .catch(() => new Uint8Array())))
   const inspected = await Promise.all(heads.map((head, index) => withLivePhotoDeadline(async () => {
@@ -286,11 +287,12 @@ export async function detectSelectedMedia(files: readonly File[]): Promise<{ ite
   }, undefined, LIVE_PHOTO_PROBE_MS).catch(() => ({ tail: undefined, identifier: undefined }))))
   const tails = inspected.map(item => item.tail)
   const identifiers = inspected.map(item => item.identifier)
+  const gifSignatures = heads.map(head=>normalizeGif&&head.length>=6?/^GIF8[79]a$/.test(String.fromCharCode(...head.subarray(0,6))):undefined)
   const classified = classifySelection(heads.map((head, index) => ({
     head,
     tail: tails[index],
     size: files[index].size,
-    mime: files[index].type,
+    mime: gifSignatures[index]?'image/gif':files[index].type,
     appleIdentifier: identifiers[index],
   })))
   const items = classified.map((item, index): DetectedMedia => {
@@ -298,7 +300,8 @@ export async function detectSelectedMedia(files: readonly File[]): Promise<{ ite
     return {
       ...item,
       ...(webm ? { kind: 'video', webm } : {}),
-      file: files[index],
+      ...(gifSignatures[index]!==undefined?{gifDetected:gifSignatures[index]}:{}),
+      file: gifSignatures[index]&&(files[index].type!=='image/gif'||!/\.gif$/i.test(files[index].name))?new File([files[index]],files[index].name+'.gif',{type:'image/gif',lastModified:files[index].lastModified}):files[index],
       pairedVideo: item.pairedVideoIndex === undefined ? undefined : files[item.pairedVideoIndex],
     }
   })

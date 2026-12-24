@@ -55,7 +55,14 @@ export function AppearanceForm({ initialConfig }: { initialConfig: SiteAppearanc
 
     const body = new FormData()
     body.append('file', file)
-    const response = await fetch('/api/uploads/site-image', { method: 'POST', body })
+    let response:Response
+    try{
+      const {uploadLargeAdminVisualGif}=await import('@/lib/activity-gif-client')
+      const original=await uploadLargeAdminVisualGif(file,'/api/uploads/site-image/chunks')
+      response=original?new Response(JSON.stringify({url:original}),{status:200}):await fetch('/api/uploads/site-image', { method: 'POST', body })
+    }catch(error){
+      setUploadingKey('');event.target.value='';setError(error instanceof Error?error.message:'UPLOAD_FAILED');return
+    }
     const data = await response.json().catch(() => null)
     setUploadingKey('')
 
