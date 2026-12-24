@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { uploadBadgeGifParts } from '@/lib/badge-gif-parts-client'
 
 type Job = {
@@ -35,7 +35,35 @@ const mb = (value: number) => `${(value / 1_000_000).toFixed(2)} MB`
 const active = (job: Job) => job.state === 'QUEUED' || job.state === 'PROCESSING'
 const jobsPath = '/api/admin/badges/motion'
 
-export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; onApplied: (poster: string | null) => void }) {
+export function NewBadgeGifSelection({ file, disabled, onSelect }: {
+  file: File | null; disabled: boolean; onSelect: (file: File | null) => void
+}) {
+  const [preview, setPreview] = useState<string | null>(null)
+  useEffect(() => {
+    if (!file) { setPreview(null); return }
+    const url = URL.createObjectURL(file)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return <section className="space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700">
+    <h4 className="font-medium">动态 GIF 勋章</h4>
+    <p className="text-xs">先选择原件，保存勋章后自动上传并验证；验证完成后可确认替换。仅选择可公开展示的素材。</p>
+    <label>添加 GIF <input type="file" accept=".gif,image/gif" disabled={disabled} aria-label="添加勋章 GIF"
+      onChange={event => { const selected = event.target.files?.[0]; if (selected) onSelect(selected); event.target.value = '' }} /></label>
+    {file && <div className="space-y-1">
+      <p className="break-all text-xs">{file.name} · {mb(file.size)} · 保存后上传</p>
+      {preview && <>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={preview} alt="本地 GIF 预览" className="h-20 w-20 object-contain" />
+      </>}
+      <button type="button" disabled={disabled} className="admin-badge-list-button" onClick={() => onSelect(null)}>移除已选 GIF</button>
+    </div>}
+  </section>
+}
+
+export function BadgeGifArtworkAdmin({ badgeId, onApplied, initialFile, onBusyChange }: {
+  badgeId: string; onApplied: (poster: string | null) => void; initialFile?: File; onBusyChange?: (busy: boolean) => void
+}) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [revision, setRevision] = useState<string | null>(null)
   const [present, setPresent] = useState<string | null>(null)
@@ -48,13 +76,13 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
   const jobsUrl = jobsPath + '?' + new URLSearchParams({ badgeId })
   const hasActive = jobs.some(active)
 
-  async function refresh(signal?: AbortSignal) {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     const loaded = await fetch(jobsUrl, { cache: 'no-store', signal })
     if (loaded.ok && !signal?.aborted) {
       const data = await loaded.json() as { jobs?: Job[] }
       if (!signal?.aborted && Array.isArray(data.jobs)) setJobs(data.jobs.slice(0, 1))
     }
-  }
+  }, [jobsUrl])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -68,7 +96,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       }
     }).catch(() => {})
     return () => { controller.abort(); request.current?.abort() }
-  }, [badgeUrl])
+  }, [badgeUrl, refresh])
 
   useEffect(() => {
     if (!hasActive) return
@@ -79,14 +107,15 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       if (!document.hidden) void refresh(controller.signal).catch(() => {})
     }, 3000)
     return () => { clearInterval(timer); controller.abort() }
-  }, [hasActive])
+  }, [hasActive, refresh])
   useEffect(() => () => { if (localPreview) URL.revokeObjectURL(localPreview) }, [localPreview])
 
-  async function complete(call: (signal: AbortSignal) => Promise<void>) {
+  const complete = useCallback(async (call: (signal: AbortSignal) => Promise<void>) => {
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
     setBusy(true)
+    onBusyChange?.(true)
     setNotice('')
     try {
       await call(controller.signal)
@@ -97,11 +126,14 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       }
     } finally {
       request.current = null
-      if (!controller.signal.aborted) setBusy(false)
+      if (!controller.signal.aborted) {
+        setBusy(false)
+        onBusyChange?.(false)
+      }
     }
-  }
+  }, [onBusyChange])
 
-  function upload(file: File) {
+  const upload = useCallback((file: File) => {
     return complete(async signal => {
       setLocalPreview(URL.createObjectURL(file))
       if (file.size > 4 * 1024 * 1024 && typeof globalThis.crypto?.subtle !== 'undefined' && typeof globalThis.crypto?.randomUUID === 'function') {
@@ -117,7 +149,15 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       await refresh(signal)
       if (!signal.aborted) setNotice('原件已暂存在服务器，可选择是否用处理后的成品替换。')
     })
-  }
+  }, [badgeId, jobsUrl, complete, refresh])
+
+  useEffect(() => {
+    if (!initialFile) return
+    // Delay until the saved editor is mounted. StrictMode's first cleanup
+    // cancels the timer, so a creation intent does not submit twice.
+    const timer = setTimeout(() => void upload(initialFile), 0)
+    return () => clearTimeout(timer)
+  }, [initialFile, upload])
 
   function command(id: string, action: 'retry' | 'cancel') {
     return complete(async signal => {
@@ -142,7 +182,7 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
     })
   }
 
-  return <details className="space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700">
+  return <details open={initialFile ? true : undefined} className="space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700">
     <summary className="cursor-pointer font-medium">动态 GIF 勋章</summary>
     <p className="text-xs">不缩像素、不减色、不删帧。展示版须小于 7 MB；未通过时原素材不替换。</p>
     <p className="text-sm opacity-75">仅上传可公开展示的素材。验证合格的成品使用公开图片链接，原始文件不会公开。</p>
@@ -154,6 +194,8 @@ export function BadgeGifArtworkAdmin({ badgeId, onApplied }: { badgeId: string; 
       <img src={localPreview} alt="本地 GIF 预览" className="h-20 w-20 object-contain" />
     </div>}
     <button type="button" className="admin-badge-list-button" disabled={busy} onClick={() => void complete(refresh)}>刷新任务</button>
+    {initialFile && notice && !notice.startsWith('原件已') && !busy && !jobs.length &&
+      <button type="button" className="admin-badge-list-button" onClick={() => void upload(initialFile)}>重新上传已选 GIF</button>}
     {uploadProgress && <p className="text-xs">上传中断后重新选择同一原件即可继续。</p>}
     <p role="status">{busy ? uploadProgress || '正在处理请求…' : notice}</p>
     <ul className="space-y-2">
