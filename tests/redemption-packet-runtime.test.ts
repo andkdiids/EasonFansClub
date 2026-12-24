@@ -99,3 +99,11 @@ test('drain timeout is an explicit failure while dispatch is unresolved',async()
     assert.equal(await runtime.drain(20),false)
   }finally{release();runtime.closeAllConnections()}
 })
+
+test('the production systemd template retains the measured bounded runtime and restart envelope',()=>{
+  const unit=readFileSync('deploy/systemd/ecfc-packet-http.service.example','utf8')
+  for(const setting of ['Environment=NODE_OPTIONS=--max-old-space-size=640','MemoryHigh=768M','MemoryMax=1G','CPUQuota=100%','TasksMax=128','Restart=on-failure','RestartSec=10','StartLimitIntervalSec=180','StartLimitBurst=3','LimitCORE=0']){
+    assert.ok(unit.split(/\r?\n/).includes(setting),setting)
+  }
+  assert.equal(new URL(boundedPacketDatabaseUrl('mysql://qa@127.0.0.1:3306/qa')).searchParams.get('connection_limit'),'4')
+})
