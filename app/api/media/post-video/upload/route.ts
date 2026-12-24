@@ -88,7 +88,9 @@ export async function POST(request: Request) {
       const trim = isInteger(data.startMs) && isInteger(data.endMs) ? {startMs: data.startMs, endMs: data.endMs}
         : data.startMs === null && data.endMs === null ? null : undefined
       if (trim === undefined) return fail('请选择有效的裁剪片段', 400)
-      const state = await completeOwnedVideoUpload(data.asset, owner, trim, policy, storage)
+      const coverTimeMs = data.coverTimeMs == null ? null : data.coverTimeMs
+      if (coverTimeMs !== null && !isInteger(coverTimeMs)) return fail('\u8bf7\u9009\u62e9\u6709\u6548\u7684\u89c6\u9891\u5c01\u9762', 400)
+      const state = await completeOwnedVideoUpload(data.asset, owner, trim, policy, storage, new Date(), coverTimeMs)
       if (state === 'QUEUED') void signalWebPostVideoWork()
       return NextResponse.json({state}, {headers})
     }
@@ -99,7 +101,7 @@ export async function POST(request: Request) {
     if (code === 'resource_limit' || code === 'invalid_video_upload_size' || code === 'too_many_video_parts') return fail('视频大小超过限制', 413)
     if (code === 'upload_quota') return fail('还有视频正在上传或处理中，请稍后重试', 429)
     if (['video_not_ready_to_complete', 'video_initializing', 'video_upload_incomplete', 'video_request_conflict', 'expired_video_reservation', 'video_cancel_conflict', 'invalid_video_storage_part'].includes(code)) return fail('视频尚未准备好，请重试', 409)
-    if (['invalid_video_part_number', 'invalid_video_trim', 'invalid_video_upload'].includes(code)) return fail('上传参数不正确', 400)
+    if (['invalid_video_part_number', 'invalid_video_trim', 'invalid_video_cover_selection', 'invalid_video_upload'].includes(code)) return fail('上传参数不正确', 400)
     return fail('视频暂时无法上传，请稍后重试', 503)
   }
 }

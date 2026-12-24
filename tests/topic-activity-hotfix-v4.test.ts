@@ -815,6 +815,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     "partCount Int",
     "trimStartMs Int?",
     "trimEndMs Int?",
+    "coverTimeMs Int?",
     "expiresAt DateTime",
     "nextAttemptAt DateTime",
     "leaseToken String? @db.Char(36)",
@@ -843,6 +844,8 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.match(videoMigration, /CREATE TABLE `WebPostVideoAsset`/)
   assert.equal((videoMigration.match(/;/g) ?? []).length, 1)
   assert.doesNotMatch(videoMigration, /\b(?:ALTER|DROP|UPDATE|TRUNCATE|DELETE|RENAME)\b/i)
+  const selectedCoverSql = read('prisma/migrations/20261225073000_web_post_video_selected_cover/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(selectedCoverSql.trim(), '-- Preserve existing automatic covers and legacy upload clients.\nALTER TABLE `WebPostVideoAsset` ADD COLUMN `coverTimeMs` INTEGER NULL;')
   // V3 permits this exact new intent table and its inverse relation, not changes to existing columns.
   assert.deepEqual(comparableBlocks.get('WebPostVideoSubmission'), [
     'postId String @id', 'assetIds Json', 'topicNames Json', 'requiresReview Boolean',

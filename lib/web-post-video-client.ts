@@ -76,7 +76,7 @@ function verifiedPermit(permit: PartPermit | undefined, part: number, bytes: num
 }
 
 /** Retain this instance and its original File across retries. Resume never accepts replacement bytes. */
-export function createPostVideoUpload(file: File, trim: Trim, onProgress: Progress) {
+export function createPostVideoUpload(file: File, trim: Trim, onProgress: Progress, coverTimeMs: number | null = null) {
   const requestId = crypto.randomUUID()
   const approvedTrim = trim ? {...trim} : null
   let active: {controller: AbortController; task: Promise<{id: string; state: UploadState}>} | null = null
@@ -94,7 +94,7 @@ export function createPostVideoUpload(file: File, trim: Trim, onProgress: Progre
       return {id, state: reservation.state}
     }
     const complete = () => action<{state: UploadState}>({
-      action: 'complete', asset: id, startMs: approvedTrim?.startMs ?? null, endMs: approvedTrim?.endMs ?? null,
+      action: 'complete', asset: id, startMs: approvedTrim?.startMs ?? null, endMs: approvedTrim?.endMs ?? null, coverTimeMs,
     }, signal)
     if (reservation.state === 'FINALIZING') {
       const {state} = await complete()

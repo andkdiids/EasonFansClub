@@ -47,7 +47,11 @@ test('mobile video stage has one preview and retries the real selected file in p
               if (++reserves === 1) { await gate; return route.fulfill({status:503,json:{message:'隔离上传故障'}}) }
               return route.fulfill({json:{id:asset,state:'UPLOADING',partBytes:clip.length,partCount:1}})
             case 'parts': return route.fulfill({json:{parts:[{number:1,method:'PUT',url:cos,bytes:clip.length}]}})
-            case 'complete': return route.fulfill({json:{state:'READY'}})
+            case 'complete': {
+              const request = route.request().postDataJSON()
+              assert.equal(request.coverTimeMs, dark ? 1200 : null)
+              return route.fulfill({json:{state:'READY'}})
+            }
             default: throw Error('Unexpected request')
           }
         })
@@ -63,6 +67,14 @@ test('mobile video stage has one preview and retries the real selected file in p
         const chooser = page.waitForEvent('filechooser')
         await page.getByRole('button',{name:'图片/视频',exact:true}).click()
         await (await chooser).setFiles({name:'real-four-second-video.mp4',mimeType:'video/mp4',buffer:clip})
+        const coverDialog = page.getByRole('dialog',{name:'\u88c1\u526a\u89c6\u9891'})
+        await coverDialog.waitFor()
+        if (dark) {
+          await coverDialog.getByRole('checkbox',{name:'\u81ea\u9009\u89c6\u9891\u5c01\u9762'}).check()
+          await coverDialog.getByRole('slider',{name:'\u5c01\u9762\u65f6\u95f4'}).fill('1200')
+        }
+        await coverDialog.getByRole('button',{name:'\u786e\u5b9a',exact:true}).click()
+        await coverDialog.waitFor({state:'detached'})
         await page.getByText('上传中 0%',{exact:true}).or(page.getByText('正在上传 · 0%',{exact:true})).first().waitFor()
         if (!desktop) {
           await next()
