@@ -72,6 +72,7 @@ on:
       - 'tests/production-attestation-quarantine-integrity.test.mjs'
       - 'tests/deploy-policy.test.ts'
       - 'scripts/deploy-production-git.sh'
+      - 'scripts/deploy-safety.sh' # Release controls require explicit dispatch
       - 'scripts/prewarm-production-git.sh'
       - 'tests/topic-v2-main-integration.test.ts'
       - 'middleware.ts'

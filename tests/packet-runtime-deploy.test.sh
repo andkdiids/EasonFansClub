@@ -86,4 +86,7 @@ packet_http_recover_failed_initial_stop "$expected" /synthetic/release 3000
 [ "$state" = active ] && [ "$start_count" = "$((before+1))" ]
 [ "$packet_http_stopped" = false ] # Never misstate the failed drain as successful.
 if packet_http_recover_failed_initial_stop "$expected" /synthetic/release 3000; then exit 1; fi
+# A release-control-only merge must never auto-trigger a full DB deployment.
+grep -Fq -- "- 'scripts/deploy-production-git.sh'" .github/workflows/deploy.yml || exit 1
+grep -Fq -- "- 'scripts/deploy-safety.sh'" .github/workflows/deploy.yml || exit 1
 echo "packet deployment transition and verified rollback helper PASS"
