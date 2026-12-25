@@ -5,7 +5,7 @@ import { measureBootstrap } from '@/lib/bootstrap-timing'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { readAfterClosedConnection } from '@/lib/db-timeout'
 import { publicImageUrl } from '@/lib/images'
-import { prisma } from '@/lib/prisma'
+import { getAuthReadPrisma } from '@/lib/auth-read-prisma'
 import { isCompleteActiveUser } from '@/lib/users'
 import { authCookieName, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
 import { hasPasswordInvalidation } from '@/lib/auth-password-invalidation'
@@ -64,7 +64,7 @@ async function hasPasswordInvalidationAfterSessionIssue(sessionUser: SessionUser
       : null
   if (issuedAt === null) return false
 
-  return hasPasswordInvalidation(prisma, sessionUser.id, issuedAt)
+  return hasPasswordInvalidation(getAuthReadPrisma(), sessionUser.id, issuedAt)
 }
 
 export function invalidateCurrentUserCache(userId: string) {
@@ -159,7 +159,7 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null, use
       'auth.currentUser',
       readAfterClosedConnection(
         'auth.currentUser',
-        () => prisma.user.findFirst({
+        () => getAuthReadPrisma().user.findFirst({
           where: {
             id: sessionUser.id,
             isDeleted: false,
@@ -189,7 +189,7 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null, use
       ),
     ).then(async (user) => {
       if (!user || !isCompleteActiveUser(user)) return null
-      const equippedBadges = await getEquippedBadgesForUser(user.id, user.id).catch(() => [])
+      const equippedBadges = await getEquippedBadgesForUser(user.id, user.id, getAuthReadPrisma()).catch(() => [])
 
       return {
         id: user.id,

@@ -46,6 +46,19 @@ function finish(response: ServerResponse, status: number, code: string) {
   response.end(JSON.stringify({ ok: false, code }))
 }
 
+/** A temporary authority outage is not an expired account. Do not clear cookies
+ * or admit an unverified actor. Only actual browser document navigations receive
+ * a lightweight retry page; APIs/RSC/media keep their machine-readable 503.
+ */
+function unavailableDocument(response: ServerResponse) {
+  response.writeHead(503, {
+    'cache-control': 'private, no-store', 'retry-after': '3',
+    'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+  })
+  response.end('<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>暂时无法连接</title><style>body{margin:0;background:#f5f5f5;color:#222;font:16px system-ui;display:grid;min-height:100dvh;place-items:center}main{padding:32px;max-width:360px}a{display:inline-block;padding:12px 20px;background:#164e63;color:white;text-decoration:none;border-radius:4px}@media(prefers-color-scheme:dark){body{background:#171717;color:#eee}}</style></head><body><main><h1>暂时无法连接</h1><p>当前登录验证服务繁忙，请稍后重试，无需重新登录。</p><a href="">重新加载</a></main></body></html>')
+}
+
 /** Exact, public build assets only; do not open dynamic image optimisation or any API. */
 export function isAccountPublicBuildAsset(request: IncomingMessage) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false
@@ -144,6 +157,11 @@ export function withWebAccountIngress(
     }
     const handles = webAccountCookieValues(request.headers.cookie)
     const path = request.url?.split('?')[0]
+    const authUnavailable = () => {
+      if (isAccountSettingsDocument(request) || (paths && isAccountPageDocument(request, paths))) return unavailableDocument(response)
+      response.setHeader('retry-after', '3')
+      return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
+    }
     const mediaRead = readWebAccountMediaReadView(request.url ?? '')
     if (mediaRead.present && ((!mediaRead.view && !mediaRead.legacyView) || !['GET','HEAD'].includes(request.method ?? ''))) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     const headerLegacyOwner = request.headers['x-ecfc-account-legacy-owner']
@@ -160,7 +178,7 @@ export function withWebAccountIngress(
       if (hasLegacyView && !(path === '/api/auth/web-accounts' && request.method === 'HEAD' && legacyVersion === undefined)) {
         if (!enabled() || !resolveLegacy || request.headers.authorization !== undefined || typeof legacyOwner !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(legacyOwner) || typeof legacyVersion !== 'string' || !/^[a-f0-9]{64}$/.test(legacyVersion)) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         let pinned: LegacyAccountActor | null
-        try { pinned = await resolveLegacy(legacyAccountCookieValues(request.headers.cookie),request) } catch {return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+        try { pinned = await resolveLegacy(legacyAccountCookieValues(request.headers.cookie),request) } catch {return authUnavailable()}
         if (!pinned || pinned.view.ownerId !== legacyOwner || pinned.view.sessionVersion !== legacyVersion || pinned.user.id !== legacyOwner) return finish(response, 409, 'STALE_ACCOUNT_VIEW')
         response.setHeader('cache-control', 'private, no-store')
         if(mediaRead.legacyView){request.url=stripWebAccountMediaReadView(request.url??'');response.setHeader('referrer-policy','no-referrer')}
@@ -180,7 +198,7 @@ export function withWebAccountIngress(
         if(marked&&!freshPage&&!staticRead&&!probe&&!independentAuth)return finish(response,409,'STALE_ACCOUNT_VIEW')
         if(!staticRead&&!probe&&!independentAuth&&resolveLegacy){
           let pinned:LegacyAccountActor|null
-          try{pinned=await resolveLegacy(legacyAccountCookieValues(request.headers.cookie),request)}catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+          try{pinned=await resolveLegacy(legacyAccountCookieValues(request.headers.cookie),request)}catch{return authUnavailable()}
           if(pinned){response.setHeader('cache-control','private, no-store');return legacyScope.run(Object.freeze({...pinned}),()=>handle(request,response))}
           if(!freshPage)return finish(response,409,'STALE_ACCOUNT_VIEW')
           // A genuine new document with a confirmed invalid/consumed legacy
@@ -203,7 +221,7 @@ export function withWebAccountIngress(
         response.setHeader('Set-Cookie',webAccountCookieName+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0')
         response.setHeader('location','/login')
         return finish(response,303,'WEB_ACCOUNT_REAUTH_REQUIRED')
-      }catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+      }catch{return authUnavailable()}
     }
 
 
@@ -235,7 +253,7 @@ export function withWebAccountIngress(
       } catch { return false }
     }
     if (path && paths?.isStaticAsset(path) && ['GET','HEAD'].includes(request.method ?? '')) {
-      if (!await attachEdgeProof('asset')) return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
+      if (!await attachEdgeProof('asset')) return authUnavailable()
       return handle(request, response)
     }
 
@@ -261,10 +279,10 @@ export function withWebAccountIngress(
         if(result.kind==='active')actor=result.actor
         else recovery=result.view
       }else actor=await resolve(handles[0])
-    }catch{return finish(response,503,'WEB_ACCOUNT_AUTH_UNAVAILABLE')}
+    }catch{return authUnavailable()}
     if (!actor) {
       if (!recovery&&isUnassertedPage && resolveRecovery&&!resolveDocument) {
-        try { recovery = await resolveRecovery(handles[0]) } catch { return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE') }
+        try { recovery = await resolveRecovery(handles[0]) } catch { return authUnavailable() }
       }
       if (!recovery) return finish(response, 401, 'WEB_ACCOUNT_AUTH_REQUIRED')
       if (!isUnassertedSettingsDocument) {
@@ -281,7 +299,7 @@ export function withWebAccountIngress(
       return finish(response, 409, 'STALE_ACCOUNT_VIEW')
     }
 
-    if (!await attachEdgeProof()) return finish(response, 503, 'WEB_ACCOUNT_AUTH_UNAVAILABLE')
+    if (!await attachEdgeProof()) return authUnavailable()
 
     response.setHeader('cache-control', 'private, no-store')
     if (mediaRead.present) {

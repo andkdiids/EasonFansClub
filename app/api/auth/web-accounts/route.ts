@@ -3,7 +3,7 @@ import { authCookieName, getSessionCookieDeletionOptions } from '@/lib/auth-cook
 import { appendLegacyHostCookieDeletion } from '@/lib/auth-session-cookie'
 import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { publicImageUrl } from '@/lib/images'
-import { prisma } from '@/lib/prisma'
+import { getAuthReadPrisma } from '@/lib/auth-read-prisma'
 import { enforceApiRateLimit, rateLimitResponse } from '@/lib/security'
 import { verifyWebAccountCredentials, webAccountProofFromLegacyCookie } from '@/lib/web-account-credentials'
 import { getWebAccountAdminConfig,renewalFromAdminConfig } from '@/lib/web-account-admin-config'
@@ -80,7 +80,7 @@ async function validatedLegacyProof(request: NextRequest,configured?:{memberSeco
     ? sessionCookies.slice(0, 3).find(token => legacyCredentialDigest(token) === pinned.credentialDigest)
     : sessionCookies[0]
   if (!cookie) return null
-  return prisma.$transaction(async (tx) => {
+  return getAuthReadPrisma().$transaction(async (tx) => {
     const proof = await webAccountProofFromLegacyCookie(cookie, tx, configured)
     if (!proof) return null
     if (pinned) {
