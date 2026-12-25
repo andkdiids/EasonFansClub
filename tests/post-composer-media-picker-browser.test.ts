@@ -123,6 +123,10 @@ test('durable upload returns to forum before video processing completes', {
       '-c:v','libvpx-vp9','-pix_fmt','yuv420p','-movflags','+faststart',coverFile], {timeout:10_000})
     const mp4 = await readFile(file)
     const coverMp4 = await readFile(coverFile)
+    const webmFile=join(temp,'cover.webm')
+    await execFile(ffmpeg.path,['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
+      '-c:v','libvpx','-pix_fmt','yuv420p',webmFile],{timeout:10_000})
+    const coverWebm=await readFile(webmFile)
     const bundle = await buildFixtureBundle(fixture)
     // Preserve both original MP4 cases; use a decodable VP9 MP4 fixture for the
     // explicit cover selection, independently of proprietary H264 codecs.
@@ -130,6 +134,7 @@ test('durable upload returns to forum before video processing completes', {
       [chromium,1280,mp4,'video/mp4','sample.mp4',null],
       [webkit,390,mp4,'video/mp4','sample.mp4',null],
       [chromium,1280,coverMp4,'video/mp4','cover.mp4',1200],
+      [chromium,1280,coverWebm,'video/webm','cover.webm',1200],
     ] as const) {
       const browser = await engine.launch()
       try {

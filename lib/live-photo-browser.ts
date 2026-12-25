@@ -232,24 +232,34 @@ function isWebmContainer(bytes: Uint8Array) {
     let width = 1
     let marker = 0x80
     while (!(first & marker)) { width++; marker >>= 1 }
-    if (width > (stripMarker ? 6 : 4) || offset + width > bytes.length) return undefined
+    // EBML sizes permit up to eight encoded bytes, including non-minimal
+    // legal encodings (FFmpeg writes this for a small WebM header). Element
+    // IDs remain capped at four; unknown sizes or unsafe numbers fail closed.
+    if (width > (stripMarker ? 8 : 4) || offset + width > bytes.length) return undefined
     let value = stripMarker ? first & (marker - 1) : first
-    for (let i = 1; i < width; i++) value = value * 256 + bytes[offset + i]
+    let unknownSize = stripMarker && value === marker - 1
+    for (let i = 1; i < width; i++) {
+      const next = bytes[offset + i]
+      unknownSize = unknownSize && next === 0xff
+      value = value * 256 + next
+      if (!Number.isSafeInteger(value)) return undefined
+    }
+    if (unknownSize) return undefined
     return { width, value }
   }
   const size = vint(4, true)
   if (!size) return false
   const start = 4 + size.width
+  if (size.value > bytes.length - start) return false
   const end = start + size.value
-  if (end > bytes.length) return false
   for (let pos = start; pos < end;) {
     const id = vint(pos, false)
     if (!id) return false
     const dataSize = vint(pos + id.width, true)
     if (!dataSize) return false
     const data = pos + id.width + dataSize.width
+    if (dataSize.value > end - data) return false
     pos = data + dataSize.value
-    if (pos > end) return false
     if (id.value === 0x4282) {
       return dataSize.value === 4 && bytes[data] === 0x77 && bytes[data + 1] === 0x65
         && bytes[data + 2] === 0x62 && bytes[data + 3] === 0x6d
