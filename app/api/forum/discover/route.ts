@@ -1,4 +1,5 @@
 import { postVideoSourcesFromCover } from '@/lib/web-post-video-references'
+import { resolvePostMediaCover } from '@/lib/post-media-cover'
 import { withWebVideoCoverDurations } from '@/lib/web-post-video-forum'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { randomUUID } from 'node:crypto'
@@ -201,15 +202,16 @@ function serializePost(row: DiscoveryRow) {
     && (item.url === inlineCover || (publicImageUrl(inlineCover) && publicImageUrl(item.url) === publicImageUrl(inlineCover)))) : undefined
   const webVideoMedia = row.PostMedia.find(item => item.type === 'IMAGE' && postVideoSourcesFromCover(item.url))
   const coverMedia = activityCover ? undefined : webVideoMedia ?? (inlineCover ? inlineMedia : imageMedia || videoWithPoster)
-  const mediaCoverSource = coverMedia && (coverMedia.thumbnail || coverMedia.url)
-  const coverSource = activityCover || (webVideoMedia ? webVideoMedia.url : inlineCover ? coverMedia?.thumbnail || inlineCover : mediaCoverSource)
+  const resolvedCover = coverMedia ? resolvePostMediaCover(coverMedia) : null
+  const coverSource = activityCover || (webVideoMedia ? resolvedCover?.coverUrl : inlineCover ? resolvedCover?.coverUrl || inlineCover : resolvedCover?.coverUrl)
     || historicalStickerUrl(row.sticker) || null
   const liveId = coverMedia?.type === 'LIVE_PHOTO' ? livePhotoIdFromUrl(coverMedia.url) : null
   const cover = coverSource ? {
     url: postVideoSourcesFromCover(coverSource) ? coverSource : publicImageVariantUrl(coverSource, 'card') || coverSource,
     width: coverMedia?.width || null,
     height: coverMedia?.height || null,
-    mediaType: postVideoSourcesFromCover(coverSource) ? 'VIDEO' as const : coverMedia?.type ?? 'IMAGE',
+    candidates: resolvedCover?.coverCandidates?.length ? resolvedCover.coverCandidates : undefined,
+    mediaType: resolvedCover?.mediaType ?? (postVideoSourcesFromCover(coverSource) ? 'VIDEO' as const : 'IMAGE'),
     videoUrl: liveId ? '/api/media/live-photo/' + liveId + '/video' : null,
   } : null
   const media = row.PostMedia.map((item) => ({
@@ -489,19 +491,18 @@ export async function POST(request: Request) {
     const startWindow = recommendationCursor?.page || 0
     const pinOffset = recommendationCursor?.pinOffset || 0
     const activePinWhere: Prisma.PostWhereInput = { AND: [recommendWhere, { OR: [{ isPinned: true }, { activityPinned: true }] }] }
-    const [rawPinRows, activePinCount] = await Promise.all([
-      prisma.post.findMany({
-        where: activePinWhere,
-        orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-        skip: pinOffset,
-        take: limit,
-        select: recommendationCandidateSelect,
-      }),
-      prisma.post.count({ where: activePinWhere }),
-    ])
+    const pinWindow = await prisma.post.findMany({
+      where: activePinWhere,
+      orderBy: [{ isPinned: 'desc' }, { activityPinned: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      skip: pinOffset,
+      take: limit + 1,
+      select: recommendationCandidateSelect,
+    })
+    const hasMoreActivityPins = pinWindow.length > limit
+    // The lookahead row is not consumed. Seen pins still advance the offset.
+    const rawPinRows = pinWindow.slice(0, limit)
     const nextPinOffset = pinOffset + rawPinRows.length
     const pinRows = rawPinRows.filter((row) => !remainingPostIds.has(row.id))
-    const hasMoreActivityPins = rawPinRows.length > 0 && activePinCount > nextPinOffset
     const selectForPage = (candidates: RecommendationCandidate[], allowPreviouslySeenAuthors = false, allowRecentPosts = false) => {
       const ranked = [...new Map(candidates.filter(row => !row.isPinned && !row.activityPinned).map(row => [row.id, row])).values()]
         .map(row => ({ row, score: recommendationScore(row, feedSeed!) }))

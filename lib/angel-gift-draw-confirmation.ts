@@ -28,6 +28,8 @@ export function getAngelGiftShanghaiDateKey(value = new Date()) {
   return `${values.year}-${values.month}-${values.day}`
 }
 
-export function getAngelGiftDrawConfirmationStorageKey(campaignId: string, dateKey: string) {
-  return `${ANGEL_GIFT_DRAW_CONFIRMATION_STORAGE_PREFIX}:${campaignId}:${dateKey}`
+export function getAngelGiftDrawConfirmationStorageKey(ownerId:string,campaignId:string,dateKey:string) {
+  // Consent to suppress a financial confirmation belongs to the verified user,
+  // not the browser. A legacy unowned preference must not be inherited.
+  return ANGEL_GIFT_DRAW_CONFIRMATION_STORAGE_PREFIX+':v2:'+JSON.stringify([ownerId,campaignId,dateKey])
 }

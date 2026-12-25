@@ -1,8 +1,10 @@
+import { activeLifecycleDraftReferencesMedia } from '@/lib/post-draft-lifecycle-v2'
+import { lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { randomUUID } from 'node:crypto'
 import type { LivePhotoAsset, Prisma } from '@prisma/client'
 import type { LivePhotoConfig } from '@/lib/live-photo-config'
 import { getLivePhotoConfig } from '@/lib/live-photo-config-store'
-import { isLivePhotoMarker, livePhotoIdFromMarker } from '@/lib/live-photo-markers'
+import { livePhotoIdFromMarker, toLivePhotoMarker } from '@/lib/live-photo-markers'
 import { probeLivePhotoUpload, type LivePhotoProbeResult } from '@/lib/live-photo-probe'
 import { mayViewLivePhoto } from '@/lib/live-photo-access'
 import { probeVideoWithFfmpeg } from '@/lib/live-photo-ffmpeg'
@@ -237,21 +239,25 @@ export async function isLivePhotoPublic(assetId: string) {
   return count > 0
 }
 
-async function draftReferencesAsset(assetId: string, ownerId: string) {
-  const drafts = await prisma.postDraft.findMany({ where: { userId: ownerId }, select: { imageUrls: true } })
-  return drafts.some((draft) => Array.isArray(draft.imageUrls) && draft.imageUrls.some((entry: unknown) => isLivePhotoMarker(entry) === true && String(entry).includes(assetId)))
+async function draftReferencesAsset(assetId: string, ownerId: string, tx: Prisma.TransactionClient = prisma) {
+  const drafts = await tx.postDraft.findMany({ where: { userId: ownerId }, select: { imageUrls: true } })
+  return drafts.some((draft) => Array.isArray(draft.imageUrls) && draft.imageUrls.some((entry: unknown) => livePhotoIdFromMarker(entry) === assetId))
+    || await activeLifecycleDraftReferencesMedia(tx, ownerId, 'live', toLivePhotoMarker(assetId))
 }
 
 export async function deleteLivePhotoAsset(assetId: string, userId: string, isAdmin = false) {
   const asset = await getOwnedAsset(assetId, userId, isAdmin)
-  const references = await prisma.postMedia.count({
-    where: { url: { contains: `/api/media/live-photo/${assetId}/` }, Post: { isDeleted: false } },
+  await prisma.$transaction(async tx => {
+    await lockComposerOwner(tx, asset.ownerId)
+    const references = await tx.postMedia.count({
+      where: { url: { contains: `/api/media/live-photo/${assetId}/` }, Post: { isDeleted: false } },
+    })
+    if (references || await draftReferencesAsset(assetId, asset.ownerId, tx)) {
+      throw new LivePhotoServiceError('STILL_REFERENCED', '媒体已被帖子或草稿引用，不能删除', 409)
+    }
+    await tx.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'deleted' } })
+    await tx.livePhotoAsset.delete({ where: { id: assetId } })
   })
-  if (references || await draftReferencesAsset(assetId, asset.ownerId)) {
-    throw new LivePhotoServiceError('STILL_REFERENCED', '媒体已被帖子或草稿引用，不能删除', 409)
-  }
-  await prisma.livePhotoAsset.update({ where: { id: assetId }, data: { status: 'CANCELLED', stage: 'deleted' } })
-  await prisma.livePhotoAsset.delete({ where: { id: assetId } })
   const prefix = asset.sourceCoverKey.replace(/\/source-cover$/, '')
   await deleteLivePhotoObjects([
     asset.sourceCoverKey, asset.sourceVideoKey,

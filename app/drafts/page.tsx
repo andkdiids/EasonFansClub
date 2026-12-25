@@ -1,3 +1,6 @@
+import { DraftLifecycleOptIn } from '@/components/DraftLifecycleOptIn'
+import { DraftLifecycleBox } from '@/components/DraftLifecycleBox'
+import { draftLifecycleEnabled, draftLifecycleOwnerEnrolled } from '@/lib/post-draft-lifecycle-v2'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { DraftBox, type DraftBoxItem } from '@/components/DraftBox'
@@ -17,7 +20,8 @@ export default async function DraftsPage() {
   const user = await getCurrentUser()
   if (!user) redirect('/login?redirect=%2Fdrafts')
 
-  const row = await prisma.postDraft.findUnique({
+  const lifecycle = await draftLifecycleOwnerEnrolled(prisma,user.id)
+  const row = lifecycle ? null : await prisma.postDraft.findUnique({
     where: { userId: user.id },
     select: {
       id: true,
@@ -67,7 +71,8 @@ export default async function DraftsPage() {
           </Link>
         </div>
       </section>
-      <DraftBox initialDraft={draft} userId={user.id} key={draft?.id + '-' + draft?.version} />
+      {!lifecycle && draftLifecycleEnabled() && <DraftLifecycleOptIn />}
+      {lifecycle ? <DraftLifecycleBox key={user.id} userId={user.id} /> : <DraftBox initialDraft={draft} userId={user.id} key={draft?.id + '-' + draft?.version} />}
     </main>
   )
 }

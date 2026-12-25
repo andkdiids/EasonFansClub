@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { PostVideoPlayer } from '@/components/posts/PostVideoPlayer'
 import { PostVideoTrimDialog } from '@/components/PostVideoTrimDialog'
@@ -12,7 +13,7 @@ type Policy = { enabled: true; maxBytes: number; maxDurationSeconds: VideoDurati
 type Selection = { file: File; source: string; durationMs: number }
 type Transfer = ReturnType<typeof createPostVideoUpload>
 type Item = { key: string; name: string; durationMs?: number; phase: 'reading' | 'trimming' | 'uploading' | 'processing' | 'paused' | 'waiting' | 'failed'; progress: number; message?: string }
-type Job = { key: string; transfer: Transfer; source: Selection; trim: TrimSelection | null; replaces?: string; controller?: AbortController; assetId?: string; durableRegistered?: boolean }
+type Job = { key: string; transfer: Transfer; source: Selection; trim: TrimSelection | null; coverTimeMs: number | null; replaces?: string; controller?: AbortController; assetId?: string; durableRegistered?: boolean }
 export type WorkflowVideo = Readonly<{key: string; id?: string; source?: string; durationMs?: number; status?: string; retry?: boolean; trim?: boolean}>
 export type WorkflowVideosState = Readonly<{items: WorkflowVideo[]; error: string}>
 export type PostComposerVideosHandle = {addFiles: (files: File[]) => void; hasLocalOnlyVideo: () => boolean; getReadyVideoIds: () => string[]; videoAction: (key: string, action: 'remove' | 'retry' | 'trim') => void}
@@ -106,11 +107,12 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
   const [item, setItem] = useState<Item | null>(null)
   const [candidate, setCandidate] = useState<Selection | null>(null)
   const [confirmedTrim, setConfirmedTrim] = useState<TrimSelection | null>(null)
+  const [confirmedCoverTime, setConfirmedCoverTime] = useState<number | null>(null)
   const [activeVideo, setActiveVideo] = useState<string | null>(null)
   const [readyMeta, setReadyMeta] = useState<Record<string, {durationMs: number}>>({})
   const [restoredState, setRestoredState] = useState<Record<string, 'loading' | 'queued' | 'processing' | 'ready' | 'failed'>>({})
   const [statusRevision, setStatusRevision] = useState(0)
-  const originals = useRef(new Map<string, { source: Selection; trim: TrimSelection | null }>())
+  const originals = useRef(new Map<string, { source: Selection; trim: TrimSelection | null; coverTimeMs: number | null }>())
   const workflowKeys = useRef(new Map<string, string>())
   const workflowKey = useCallback((id: string) => workflowKeys.current.get(id) || originals.current.get(id)?.source.source || 'video:' + id, [])
   const replacing = useRef<string | undefined>(undefined)
@@ -224,6 +226,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     selectedFile.current = null
     setCandidate(null)
     setConfirmedTrim(null)
+    setConfirmedCoverTime(null)
   }
 
   function nextFile(occupied: number) {
@@ -246,7 +249,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       const id = current.assetId
       if (job.current !== current || controller.signal.aborted) return false
       job.current = null
-      originals.current.set(id, {source: current.source, trim: current.trim})
+      originals.current.set(id, {source: current.source, trim: current.trim, coverTimeMs: current.coverTimeMs})
       setRestoredState(meta => ({...meta, [id]: state === 'QUEUED' ? 'queued' : 'processing'}))
       onVideoUploadSettled?.(current.source.file, id)
       onDurable?.(id)
@@ -262,7 +265,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         if (handOff(started.state)) return
         if (started.state === 'READY' && asyncPublication && !current.replaces && job.current === current && !controller.signal.aborted) {
           job.current = null
-          originals.current.set(started.id, {source: current.source, trim: current.trim})
+          originals.current.set(started.id, {source: current.source, trim: current.trim, coverTimeMs: current.coverTimeMs})
           const durationMs = current.trim ? current.trim.endMs - current.trim.startMs : current.source.durationMs
           setReadyMeta(meta => ({...meta, [started.id]: {durationMs}}))
           onVideoUploadSettled?.(current.source.file, started.id)
@@ -289,7 +292,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         if (state.state === 'READY') {
           if (current.replaces) workflowKeys.current.set(current.assetId, workflowKey(current.replaces))
           job.current = null
-          originals.current.set(current.assetId, {source: current.source, trim: current.trim})
+          originals.current.set(current.assetId, {source: current.source, trim: current.trim, coverTimeMs: current.coverTimeMs})
           const durationMs = state.durationMs ?? (current.trim ? current.trim.endMs - current.trim.startMs : current.source.durationMs)
           setReadyMeta(meta => ({...meta, [current.assetId!]: {durationMs}}))
           onVideoUploadSettled?.(current.source.file, current.assetId, current.replaces)
@@ -315,14 +318,14 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     }
   }
 
-  function start(source: Selection, trim: TrimSelection | null) {
+  function start(source: Selection, trim: TrimSelection | null, coverTimeMs: number | null) {
     if (job.current) return
     const key = crypto.randomUUID()
     const transfer = createPostVideoUpload(source.file, trim, (sent, total) => {
       const progress = Math.floor(100 * sent / total)
       setItem(value => value?.key === key && value.progress !== progress ? { ...value, progress } : value)
-    })
-    const next: Job = { key, transfer, source, trim, replaces: replacing.current }
+    }, coverTimeMs)
+    const next: Job = { key, transfer, source, trim, coverTimeMs, replaces: replacing.current }
     replacing.current = undefined
     job.current = next
     const durationMs = trim ? trim.endMs - trim.startMs : source.durationMs
@@ -351,11 +354,8 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
       const durationMs = await readPickerDuration(file, source, controller.signal)
       if (controller.signal.aborted) return
       const next = { file, source, durationMs }
-      const limit = trimLimitMs(policy.maxDurationSeconds)
-      if (limit !== null && durationMs > limit) {
-        setItem({key: source, name: file.name, durationMs, phase: 'trimming', progress: 0})
-        setCandidate(next)
-      } else start(next, null)
+      setItem({key: source, name: file.name, durationMs, phase: 'trimming', progress: 0})
+      setCandidate(next)
     } catch (e) {
       if (controller.signal.aborted) return
       onVideoUploadSettled?.(file, null)
@@ -441,6 +441,7 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
     setActiveVideo(null)
     onBusyChange(true)
     setConfirmedTrim(item.trim)
+    setConfirmedCoverTime(item.coverTimeMs)
     setCandidate(source)
   }
 
@@ -469,16 +470,15 @@ export const PostComposerVideos = forwardRef<PostComposerVideosHandle, {
         onTrim={policy && originals.current.has(id) ? () => retrim(id) : undefined}>
         {activeVideo === id ? <PostVideoPlayer key={id} source={base + '/video'} poster={base + '/cover'} active startMuted />
           : <button type="button" onClick={() => setActiveVideo(id)} aria-label="播放视频" className="relative grid h-full w-full place-items-center bg-black">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={base + '/cover'} alt="" className="absolute inset-0 h-full w-full object-contain" />
+            <AccountMediaImage src={base + '/cover'} alt="" className="absolute inset-0 h-full w-full object-contain" />
             <span aria-hidden="true" className="relative rounded-full bg-black/70 px-3 py-2 text-white">▶</span>
           </button>}
       </VideoCard>
     })}
     {candidate && policy && <PostVideoTrimDialog open preview={candidate} limit={policy.maxDurationSeconds}
-      initialSelection={confirmedTrim ?? undefined}
+      initialSelection={confirmedTrim ?? undefined} initialCoverTimeMs={confirmedCoverTime}
       onCancel={removeItem}
-      onConfirm={trim => start(candidate, trim)} />}
+      onConfirm={(trim, coverTimeMs) => start(candidate, trim.startMs === 0 && trim.endMs === candidate.durationMs ? null : trim, coverTimeMs)} />}
   </div>
 })
 

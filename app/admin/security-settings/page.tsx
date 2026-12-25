@@ -5,12 +5,15 @@ import { getRegistrationPolicy, serializeRegistrationAvailability, serializeRegi
 import { RegistrationSettingsForm } from '../settings/RegistrationSettingsForm'
 import { RegistrationControlForm } from './RegistrationControlForm'
 import { SecuritySettingsForm } from './SecuritySettingsForm'
+import { WebAccountSettingsForm } from './WebAccountSettingsForm'
+import { getWebAccountAdminConfig } from '@/lib/web-account-admin-config'
+import { isWebAccountRuntimeEnabled,isWebAccountSessionSupported } from '@/lib/web-account-runtime'
 
 export const dynamic = 'force-dynamic'
 
 export default async function AdminSecuritySettingsPage() {
   await requireAdminPage('/admin/security-settings', 'account_security_manage')
-  const [settings, policy] = await Promise.all([getAccountSecuritySettings(), getRegistrationPolicy()])
+  const [settings, policy,webAccounts] = await Promise.all([getAccountSecuritySettings(), getRegistrationPolicy(),getWebAccountAdminConfig().catch(()=>null)])
   return (
     <main className="mx-auto max-w-4xl space-y-6 px-5 py-8">
       <header>
@@ -28,6 +31,7 @@ export default async function AdminSecuritySettingsPage() {
       <section id="security-settings" className="scroll-mt-24">
         <SecuritySettingsForm initial={settings} />
       </section>
+      {webAccounts&&<section id="web-account-settings" className="scroll-mt-24"><WebAccountSettingsForm initial={webAccounts.config} revision={webAccounts.revision} runtimeReady={isWebAccountSessionSupported()} enrollmentAvailable={isWebAccountRuntimeEnabled()} /></section>}
       <section id="registration-open-control" className="scroll-mt-24">
         <RegistrationControlForm
           initialControl={serializeRegistrationControlSettings(policy.registrationControl)}

@@ -1,18 +1,34 @@
 'use client'
 
 import Image from 'next/image'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { AngelGiftStage, type GiftPhase } from '@/components/AngelGiftStage'
-import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
-import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
+import { AngelGiftCdCabinet, AngelGiftCdStage, CdDeckDisc, CdPrizeArt, CdPrizeDetails, CdResultCaseFace, CdResultJewel, type CdDeckInteraction, type CdInspectSelection } from '@/components/AngelGiftCdStage'
+import { createCdAudio } from '@/components/angel-gift-cd-audio'
+import { DEFAULT_CD_THEME, isVisibleCdPrize, isHiddenCdBadge, cdPrizeTierLabel, type CdPrize, type CdShelfTheme } from '@/lib/angel-gift-cd'
+import cdStyles from './angelGiftCd.module.css'
+import AngelGiftCdDeck, { useCdDeckTray } from './AngelGiftCdDeck'
+import { useAngelGiftCdDrag } from './useAngelGiftCdDrag'
+import { useCdMusicHost } from './CdMusicRoot'
+
+type GiftPhase = 'waiting' | 'revealing'
+const CD_SOUND_KEY = 'angel-gift:cd-sound:v1'
+
+function toCdDraw(draw: PharmacyDrawView): CdPrize {
+  return {
+    id: draw.id, playbackPrizeId:draw.playbackPrizeId, title: draw.prizeName, type: draw.prizeType, rewardAmount: draw.rewardAmount,
+    image: draw.badge?.imageUrl, badgeId: draw.badge?.id, motion: draw.badge?.motion, serial: draw.badge?.serial,
+    rarity: draw.animationRarity ?? 'white', isHiddenBadge: ('isHiddenBadge' in draw && draw.isHiddenBadge === true) || undefined,
+  }
+}
 import styles from './angelGiftV3.module.css'
 import type { PharmacyDrawView, PharmacyHistoryItem, PharmacyPageData } from '@/lib/pharmacy'
 import { ALLOWED_PHARMACY_DRAW_COUNTS, calculateAvailablePharmacyDraws, type PharmacyDrawCount } from '@/lib/pharmacy-draw-options'
 import { getAngelGiftDrawConfirmationStorageKey, getAngelGiftShanghaiDateKey, shouldConfirmAngelGiftDraw } from '@/lib/angel-gift-draw-confirmation'
 import { createUUID } from '@/lib/utils/uuid'
 
-type Props = { initialData: PharmacyPageData }
+type Props = { initialData: PharmacyPageData; isolatedDeckPreview?: boolean }
 
 const statusLabels: Record<string, string> = {
   DRAFT: '准备中',
@@ -28,14 +44,6 @@ const availabilityLabels: Record<string, string> = {
   DAILY_LIMIT_REACHED: '今日次数已用完',
   TOTAL_LIMIT_REACHED: '本期次数已用完',
   INSUFFICIENT_POINTS: '挂号费不足',
-}
-
-const rarityLabels: Record<string, string> = {
-  LIMITED: '限定处方',
-  LEGENDARY: '传说处方',
-  EPIC: '稀有处方',
-  RARE: '特别处方',
-  COMMON: '常规处方',
 }
 
 function formatFee(value: number) {
@@ -54,9 +62,7 @@ function makeIdempotencyKey(prefix: string) {
 }
 
 const phaseLabels: Record<GiftPhase, string> = {
-  preparing: '正在核对处方…',
   waiting: '等待药房确认…',
-  opening: '正在打开礼盒…',
   revealing: '正在揭晓礼物…',
 }
 
@@ -102,88 +108,138 @@ function clearPendingDrawRequest(userId: string, campaignId: string) {
   try { window.localStorage.removeItem(key) } catch { /* Storage is optional. */ }
 }
 
+function DrawControl({ count, disabled, waiting, recovery, onClick }: { count: PharmacyDrawCount; disabled: boolean; waiting?: boolean; recovery: boolean; onClick: () => void }) {
+  const label = waiting ? '配药中…' : recovery ? (count === 1 ? '恢复上次结果' : `恢复上次 ${count} 连抽`) : `执药 ${count} 次`
+  return <button type="button" className={`angel-gift-draw-option ${cdStyles.drawControl}`} data-count={count} disabled={disabled} aria-label={label} onClick={onClick}>
+    {waiting || recovery ? <span className={cdStyles.drawMessage}>{label}</span> : <><span className={cdStyles.drawKicker}>执药</span><span className={cdStyles.drawCount}><span className={cdStyles.drawDigits}>{count}</span><small>次</small></span></>}
+  </button>
+}
+
 function errorMessage(payload: unknown, fallback: string) {
   if (payload && typeof payload === 'object' && 'message' in payload && typeof payload.message === 'string') return payload.message
   if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string') return payload.error
   return fallback
 }
 
-function ResultModal({ draws, duplicateTotal, duplicateRequired, cost, onClose, onContinue }: { draws: PharmacyDrawView[]; duplicateTotal: number; duplicateRequired: number | null; cost: number; onClose: () => void; onContinue: () => void }) {
+function ResultModal({ draws, cdDraws, duplicateTotal, duplicateRequired, theme, themeTitle, reduced, fromStage, attachAward, deck, deckExpanded, deckSurface, onClose, onContinue }: {
+  draws: PharmacyDrawView[]; cdDraws: CdPrize[]; duplicateTotal: number; duplicateRequired: number | null
+  theme: CdShelfTheme; themeTitle: string; reduced: boolean; fromStage: boolean
+  attachAward?: (node: HTMLDivElement | null) => void; deck?: CdDeckInteraction; deckExpanded?: boolean; deckSurface?: ReactNode; onClose: () => void; onContinue: () => void
+}) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const [selected, setSelected] = useState(0)
+  const [sealing, setSealing] = useState(false)
+  const leaving = useRef(false)
+  const handlers = useRef({ onClose, onContinue })
+  handlers.current = { onClose, onContinue }
+
+  function finish(continueBrowsing = false, collect = false) {
+    if (leaving.current) return
+    leaving.current = true
+    if (!collect || reduced) {
+      if (continueBrowsing) handlers.current.onContinue()
+      else handlers.current.onClose()
+      return
+    }
+    const expanded = !!dialogRef.current?.querySelector('[data-result-disc][data-expanded], [data-result-disc] [data-returning-disc]')
+    setSealing(true)
+    closeTimer.current = window.setTimeout(() => handlers.current.onClose(), expanded ? 1200 : 300)
+  }
+  const finishRef = useRef(finish)
+  finishRef.current = finish
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    closeRef.current?.focus()
+    closeRef.current?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        finishRef.current()
+      }
       if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>('button, a, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((element) => !element.hasAttribute('disabled'))
+        const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), [tabindex]:not([tabindex="-1"])')]
         const first = focusable[0]
-        const last = focusable[focusable.length - 1]
+        const last = focusable.at(-1)
         if (first && last && ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last))) {
           event.preventDefault()
-          const target = event.shiftKey ? last : first
-          target.focus()
+          ;(event.shiftKey ? last : first).focus({ preventScroll: true })
         }
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
+      window.clearTimeout(closeTimer.current)
       document.removeEventListener('keydown', onKeyDown)
-      previous?.focus()
+      // The initiating draw control is disabled until the receipt is cleared.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        if (previous?.isConnected && !previous.matches(':disabled')) previous.focus({ preventScroll: true })
+        else document.querySelector<HTMLButtonElement>('.angel-gift-draw-option:not(:disabled)')?.focus({ preventScroll: true })
+      })
     }
-  }, [onClose])
+  }, [])
 
-  const firstDraw = draws[0]
-  const lastDraw = draws[draws.length - 1]
+  const first = draws[0]
+  const last = draws[draws.length - 1]
+  const active = draws[selected]
+  const prize = cdDraws[selected]
   const isBatch = draws.length > 1
-  const title = isBatch ? `本次执药结果 · ${draws.length} 次` : firstDraw.isNewBadge ? '新药入柜' : firstDraw.isDuplicate ? '这味药，你已经有了。' : firstDraw.prizeType === 'POINTS' ? '药房找零' : '请接收你的药'
-  const renderDraw = (draw: PharmacyDrawView) => {
-    const isNew = draw.isNewBadge
-    const isDuplicate = draw.isDuplicate
-    const isPoints = draw.prizeType === 'POINTS'
-    return <div className="angel-gift-result-entry" key={draw.id}>
-      {draw.badge ? <div className={`angel-gift-result-badge ${draw.badge.imageUrl ? '' : 'is-empty'}`}>
-        {draw.badge.imageUrl ? <Image src={draw.badge.imageUrl} alt={`${draw.badge.name}勋章`} width={76} height={76} unoptimized /> : <span aria-hidden="true">?</span>}
-        <div><strong>{draw.badge.name}</strong><span>{rarityLabels[draw.badge.rarity || 'COMMON'] || draw.badge.rarity || '常规处方'}</span></div>
-      </div> : <div className="angel-gift-result-text"><strong>{draw.prizeName}</strong>{isPoints ? <span>+{formatFee(draw.rewardAmount || 0)} 挂号费</span> : null}</div>}
-      {isNew ? <p className="angel-gift-result-copy">「{draw.prizeName}」已收入你的勋章药柜。</p> : null}
-      {isDuplicate ? <div className="angel-gift-result-copy"><strong>余药 +1</strong><span>当前余药 {duplicateTotal} / {duplicateRequired || '—'}</span><small>{duplicateRequired ? `集齐 ${duplicateRequired} 份余药，可前往药房回收。` : '本期未开启余药回收。'}</small></div> : null}
-      {isPoints ? <div className="angel-gift-points-result"><strong>+{formatFee(draw.rewardAmount || 0)} 挂号费</strong>{(draw.rewardAmount || 0) >= cost ? <span>这次的药，算药房请你的。</span> : null}</div> : null}
-    </div>
-  }
+  const hidden = isHiddenCdBadge(prize)
+  const activeTier = hidden ? 'hidden' : prize.rarity ?? 'white'
+  const newHidden = draws.some((draw, i) => draw.isNewBadge && isHiddenCdBadge(cdDraws[i]))
+  const containsNew = draws.some(draw => draw.isNewBadge)
+  const title = newHidden ? '隐藏唱片入柜' : isBatch ? `本次执药结果 · ${draws.length} 次` : first.isNewBadge ? '新药入柜' : first.isDuplicate ? '这味药，你已经有了。' : first.prizeType === 'POINTS' ? '药房找零' : '请接收你的药'
+  const subtitle = newHidden ? '你发现了一张隐藏唱片' : !isBatch && containsNew ? '你的唱片收藏又多了一张' : ''
+  const spend = draws.reduce((sum, draw) => sum + draw.drawCost, 0)
+  const tierTint = hidden ? '#ebbe78' : theme.tiers[prize.rarity ?? 'white'].color
+
   return (
-    <div className="angel-gift-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div ref={dialogRef} className="angel-gift-result-modal" role="dialog" aria-modal="true" aria-labelledby="angel-gift-result-title">
-        <button ref={closeRef} type="button" className="angel-gift-modal-close" onClick={onClose} aria-label="关闭结果">×</button>
-        <p className="angel-gift-modal-kicker">执药记录 · {formatDate(firstDraw.drawAt)}</p>
-        <h2 id="angel-gift-result-title">{title}</h2>
-        {isBatch ? <div className="angel-gift-batch-results">{draws.map(renderDraw)}</div> : renderDraw(firstDraw)}
-        <div className="angel-gift-result-balance"><span>本次执药</span><strong>−{formatFee(lastDraw.drawCost * draws.length)} 挂号费</strong><span>当前挂号费</span><strong>{formatFee(lastDraw.balanceAfter)}</strong></div>
-        <div className="angel-gift-modal-actions"><button type="button" className="angel-gift-button secondary" onClick={onClose}>{firstDraw.isNewBadge ? '收下' : '知道了'}</button><button type="button" className="angel-gift-button primary" onClick={onContinue}>返回药房</button></div>
+    <div className={`angel-gift-modal-backdrop ${cdStyles.collectionBackdrop}`} role="presentation" data-from-stage={fromStage || undefined} data-sealing={sealing || undefined} data-deck-expanded={deckExpanded || undefined}
+      onMouseDown={(event) => { if (event.target === event.currentTarget) finish() }}>
+      <div ref={dialogRef} className={`angel-gift-result-modal ${cdStyles.collectionReceipt}`} data-collection-receipt="" data-batch={isBatch || undefined}
+        data-rarity={activeTier} role="dialog" aria-modal="true" aria-labelledby="angel-gift-result-title" style={{ '--receipt-tier': tierTint } as CSSProperties}>
+        <button ref={closeRef} type="button" className={cdStyles.collectionClose} onClick={() => finish()} aria-label="关闭结果">×</button>
+        <header className={cdStyles.collectionHeader}>
+          <p>执药记录 <span aria-hidden="true">/</span> <time dateTime={first.drawAt}>{formatDate(first.drawAt)}</time></p>
+          <h2 id="angel-gift-result-title">{title}</h2>
+          {subtitle ? <p>{subtitle}</p> : null}
+        </header>
+        <div className={isBatch ? cdStyles.collectionShowcase : `angel-gift-result-entry ${cdStyles.collectionShowcase}`}>
+          <CdResultJewel key={active.id} prize={prize} index={selected} theme={theme} title={themeTitle} reduced={reduced}
+            fromStage={!isBatch && fromStage} sealing={sealing} artHost={isBatch ? undefined : attachAward} deck={deck} />
+        </div>
+        <div className={cdStyles.collectionMeta} aria-live="polite">
+          <strong>{active.prizeName}</strong>
+          <span className={cdStyles.collectionTier}>{cdPrizeTierLabel(prize)}</span>
+          {active.badge?.serial ? <span className={cdStyles.collectionSerial}>{active.badge.serial}</span> : null}
+          {active.isNewBadge ? <p>已收入你的唱片收藏柜</p> : null}
+          {active.isDuplicate ? <p>余药 +1 · 当前余药 {duplicateTotal}{duplicateRequired ? ` / ${duplicateRequired}，集齐后可前往药房回收。` : ' · 本期未开启余药回收。'}</p> : null}
+          {active.prizeType === 'POINTS' ? <p>+{formatFee(active.rewardAmount || 0)} 挂号费</p> : null}
+        </div>
+        {isBatch ? <div className={cdStyles.collectionGrid} aria-label="本次执药唱片">
+          {draws.map((draw, i) => {
+            const disc = cdDraws[i]
+            return <button className={`angel-gift-result-entry ${cdStyles.collectionEntry}`} type="button" key={draw.id} aria-label={draw.prizeName}
+              aria-pressed={selected === i} disabled={sealing} data-rarity={isHiddenCdBadge(disc) ? 'hidden' : disc.rarity ?? 'white'}
+              style={{ '--receipt-tier': isHiddenCdBadge(disc) ? '#ebbe78' : theme.tiers[disc.rarity ?? 'white'].color } as CSSProperties} onClick={() => setSelected(i)}>
+              <CdResultCaseFace prize={disc} index={i} title={themeTitle} />
+              <strong>{draw.prizeName}</strong><span>{cdPrizeTierLabel(disc)}</span>
+            </button>
+          })}
+        </div> : null}
+        <dl className={`angel-gift-result-balance ${cdStyles.collectionLedger}`}>
+          <dt>本次执药</dt><dd>−{formatFee(spend)} 挂号费</dd>
+          <dt>当前挂号费</dt><dd>{formatFee(last.balanceAfter)}</dd>
+        </dl>
+        <footer className={cdStyles.collectionActions}>
+          <button type="button" disabled={sealing} onClick={() => finish(false, true)}>{isBatch ? '全部收下' : '收下唱片'}</button>
+          <button type="button" disabled={sealing} onClick={() => finish(true)}>返回唱片柜</button>
+        </footer>
+        {deckSurface}
       </div>
     </div>
   )
-}
-
-function CabinetBadgeDialog({ badge, onClose }: { badge: { name: string; imageUrl: string }; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog.showModal()
-    return () => { if (dialog.open) dialog.close(); previous?.focus() }
-  }, [])
-  return <dialog ref={dialogRef} className={styles.cabinetDialog} aria-label={badge.name + "勋章收藏卡"} onCancel={(event) => { event.preventDefault(); onClose() }}
-    onClick={(event) => {
-      if (event.target !== event.currentTarget) return
-      const bounds = event.currentTarget.getBoundingClientRect()
-      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
-    }}>
-    <button type="button" onClick={onClose} aria-label="关闭勋章卡">×</button>
-    <BadgeMuseumPreview name={badge.name} imageUrl={badge.imageUrl} maskUrl={getMuseumFoilMask(badge.imageUrl)} />
-  </dialog>
 }
 
 function DrawConfirmationModal({ drawCount, campaignComplete, cost, onCancel, onConfirm }: { drawCount: PharmacyDrawCount; campaignComplete: boolean; cost: number; onCancel: () => void; onConfirm: (suppressToday: boolean) => void }) {
@@ -278,17 +334,78 @@ function RecycleAllConfirmationModal({ recyclableCount, recyclableTypeCount, rew
   )
 }
 
-export function AngelGiftClient({ initialData }: Props) {
+export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Props) {
   const [data, setData] = useState(initialData)
   const [selectedCampaignId, setSelectedCampaignId] = useState(initialData.campaign?.id || '')
   const [campaignLoading, setCampaignLoading] = useState(false)
   const [drawPhases, setDrawPhases] = useState<Record<string, GiftPhase | undefined>>({})
-  const [badgePreview, setBadgePreview] = useState<{ name: string; imageUrl: string } | null>(null)
+  const [cdPreview, setCdPreview] = useState<CdInspectSelection | null>(null)
+  const [cdSound, setCdSound] = useState(false)
+  const [cdAudio] = useState(createCdAudio)
+  useEffect(() => {
+    try { setCdSound(localStorage.getItem(CD_SOUND_KEY) === '1') } catch { /* Sound stays off. */ }
+    return cdAudio.close
+  }, [cdAudio])
   const [pendingDrawCounts, setPendingDrawCounts] = useState<Record<string, PharmacyDrawCount>>({})
   const [resultsByCampaign, setResultsByCampaign] = useState<Record<string, PharmacyDrawView[]>>({})
   const [error, setError] = useState('')
   const [skipAnimation, setSkipAnimation] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(false)
+  // This opt-in belongs only to the isolated browser fixture; no route, setting, or query enables it.
+  const cdHost=useCdMusicHost()
+  const deckEnabled = Boolean(cdHost || isolatedDeckPreview) && data.isAuthenticated && !!data.user
+  const deckTarget = useRef<HTMLDivElement>(null)
+  const [localDeckOpen,setLocalDeckOpen]=useState(false)
+  const deckOpen=cdHost?.expanded??localDeckOpen;const setDeckOpen=cdHost?.setExpanded??setLocalDeckOpen
+  const openBeforeDrag = useRef(false)
+  const localTransport=useCdDeckTray<CdPrize>(deckEnabled&&!cdHost,reducedMotion)
+  const transport=cdHost?.transport??localTransport
+  const canLoad = (prize: CdPrize) => prize.type === 'BADGE' && Boolean(prize.image)
+  function loadDisc(prize: CdPrize, trusted: boolean, from?: {x:number;y:number}) {
+    if (!canLoad(prize)) return
+    if(cdHost){
+      const campaignId=data.campaign?.id
+      if(campaignId)void cdHost.requestLoad(campaignId,prize,trusted,from).then(ok=>{if(ok===false)setError('这张唱片暂未收录可用歌曲')})
+      return
+    }
+    const serial = transport.load(prize, from)
+    if (serial !== undefined) cdAudio.acceptedLoad(serial, trusted && audible)
+  }
+  const gestures = useAngelGiftCdDrag<CdPrize>({
+    target: deckTarget,
+    enabled: deckEnabled,
+    onArm: () => { openBeforeDrag.current = deckOpen; setDeckOpen(true) },
+    onCancel: () => setDeckOpen(openBeforeDrag.current),
+    onDrop: (prize, point, trusted) => loadDisc(prize, trusted, point),
+  })
+  const deck: CdDeckInteraction | undefined = deckEnabled ? {
+    dragging: !!gestures.drag, canLoad, canQuickPlay:prize=>cdHost?canLoad(prize)&&prize.audioAvailable===true:canLoad(prize), begin:gestures.begin, preventDragClick:gestures.preventDragClick,
+    load:(prize, trusted) => { if(canLoad(prize)){setDeckOpen(true);loadDisc(prize, trusted)} },
+  } : undefined
+  const deckOwner = useRef(data.user?.id)
+  const cancelDeckDrag=gestures.cancel
+  const resetDeck=transport.reset
+  useEffect(() => {
+    if (deckOwner.current === data.user?.id && deckEnabled) return
+    const changed = deckOwner.current !== data.user?.id
+    deckOwner.current = data.user?.id
+    if (changed || transport.tray || deckOpen) {
+      cdAudio.stopTransport()
+      cancelDeckDrag()
+      resetDeck()
+      setDeckOpen(false)
+    }
+  }, [cancelDeckDrag, cdAudio, data.user?.id, deckEnabled, deckOpen, resetDeck, transport.tray,setDeckOpen])
+  const loaded = transport.tray
+  const deckSurface = deck ? <>
+    <AngelGiftCdDeck expanded={deckOpen} onExpandedChange={open=>{gestures.cancel();setDeckOpen(open)}}
+      dropTargetRef={deckTarget} dropState={gestures.drag ? gestures.drag.over ? 'over' : 'armed' : 'idle'} reduced={reducedMotion}
+      tray={loaded ? { serial:loaded.serial, title:loaded.disc.title, phase:loaded.phase, from:loaded.from, face:<CdDeckDisc prize={loaded.disc} /> } : undefined}
+      playback={cdHost?.playback} loadingAudio={cdHost?.loadingAudio}
+      onPlaybackStarted={cdHost?.cue.stopTransport??cdAudio.stopTransport}
+      onEject={cdHost?.eject??(()=>{cdAudio.stopTransport(loaded?.serial);transport.eject()})} />
+    {gestures.drag ? <div ref={gestures.ghost} className={cdStyles.deckGhost} data-deck-ghost="" aria-hidden="true"><CdDeckDisc prize={gestures.drag.disc} /></div> : null}
+  </> : null
   const [recycleBusyByCampaign, setRecycleBusyByCampaign] = useState<Record<string, boolean>>({})
   const [recycleAllConfirm, setRecycleAllConfirm] = useState(false)
   const [recycleSuccess, setRecycleSuccess] = useState('')
@@ -309,10 +426,78 @@ export function AngelGiftClient({ initialData }: Props) {
   const recycleAllKeysByCampaignRef = useRef(new Map<string, string>())
 
   const campaign = data.campaign?.id === selectedCampaignId ? data.campaign : null
-  const result = campaign ? resultsByCampaign[campaign.id] || null : null
+  const result = campaign && campaign.status !== 'SCHEDULED' ? resultsByCampaign[campaign.id] || null : null
+  const cdDraw = useMemo(() => result?.map(draw=>{
+    const disc=toCdDraw(draw)
+    const match=data.campaign?.cdCabinet?.find(prize=>prize.badgeId===disc.badgeId)
+    return {...disc,audioAvailable:match?.audioAvailable}
+  }) || null, [result,data.campaign?.cdCabinet])
+
+  // Move the host, not the React artwork: a playing GIF survives the flight into its receipt.
+  const awardId = cdDraw?.length === 1 ? cdDraw[0].id : null
+  const awardHost = useMemo(() => {
+    if (!awardId || typeof document === 'undefined') return null
+    const host = document.createElement('div')
+    host.dataset.sharedAward = awardId
+    return host
+  }, [awardId])
+  const previousAward = useRef<{ id: string; rect: DOMRect } | null>(null)
+  const awardTransition = useRef<Animation | null>(null)
+  useEffect(() => () => { awardTransition.current?.cancel(); awardHost?.remove() }, [awardHost])
+  const attachStageAward = useCallback((node: HTMLDivElement | null) => {
+    if (!node || !awardHost) return
+    awardTransition.current?.cancel()
+    node.append(awardHost)
+  }, [awardHost])
+  const reducedRef = useRef(reducedMotion)
+  reducedRef.current = reducedMotion
+  const attachReceiptAward = useCallback((node: HTMLDivElement | null) => {
+    if (!node || !awardHost) return
+    node.append(awardHost)
+    const prior = previousAward.current
+    if (!prior || prior.id !== awardId || reducedRef.current || typeof awardHost.animate !== 'function') return
+    const first = prior.rect
+    const last = awardHost.getBoundingClientRect()
+    if (!last.width || !last.height) return
+    awardTransition.current?.cancel()
+    awardTransition.current = awardHost.animate([
+      { transform: `translate(${first.left + first.width / 2 - last.left - last.width / 2}px,${first.top + first.height / 2 - last.top - last.height / 2}px) scale(${first.width / last.width})` },
+      { transform: 'none' },
+    ], { duration: 380, easing: 'cubic-bezier(.22,.7,.28,1)' })
+  }, [awardHost, awardId])
+  const cdTheme = campaign?.cdShelf?.theme ?? DEFAULT_CD_THEME
+  const audible = cdSound && cdTheme.sound
+  useEffect(() => {
+    if (!audible) cdAudio.stopTransport()
+    const hidden = () => { if (document.hidden) cdAudio.stopTransport() }
+    document.addEventListener('visibilitychange', hidden)
+    return () => document.removeEventListener('visibilitychange', hidden)
+  }, [audible, cdAudio])
+  const cdPrizes = useMemo(() => campaign?.cdShelf?.prizes ?? (campaign?.prizes || []).filter((prize) =>
+    isVisibleCdPrize({ ...prize, type: prize.type || (prize.badge ? 'BADGE' : 'POINTS') }),
+  ).map((prize) => ({
+    id: prize.id, type: prize.type || (prize.badge ? 'BADGE' : 'POINTS'), title: prize.name,
+    image: prize.badge?.imageUrl, badgeId: prize.badge?.id, probability: prize.probability, rewardAmount: prize.rewardAmount,
+    owned: prize.badge && data.user ? campaign?.cabinet.some((entry) => entry.id === prize.badge?.id && Boolean(entry.obtainedAt)) : null,
+  })), [campaign, data.user])
+  const cdCabinet = useMemo(() => {
+    if (campaign?.cdCabinet) return campaign.cdCabinet
+    const byBadge = new Map(cdPrizes.filter((prize) => prize.badgeId).map((prize) => [prize.badgeId!, prize]))
+    const discs: CdPrize[] = (campaign?.cabinet ?? []).filter((badge) => !badge.locked).map((badge) => ({
+      ...byBadge.get(badge.id), id: 'cabinet-' + badge.id, badgeId: badge.id, title: badge.name,
+      type: 'BADGE', image: badge.imageUrl, owned: data.user ? Boolean(badge.obtainedAt) : null,
+    }))
+    return [...discs, ...cdPrizes.filter((prize) => prize.type !== 'BADGE')]
+  }, [campaign, cdPrizes, data.user])
+  function changeCdSound(enabled: boolean) {
+    setCdSound(enabled)
+    try { localStorage.setItem(CD_SOUND_KEY, enabled ? '1' : '0') } catch { /* Nonessential setting. */ }
+    if (enabled) cdAudio.prepare()
+    else cdAudio.close()
+  }
   const upcomingCampaign = data.upcomingCampaign
   const user = data.user
-  const pendingCampaignId = campaign?.id
+  const pendingCampaignId = campaign?.status === 'SCHEDULED' ? undefined : campaign?.id
   const pendingUserId = user?.id
   const required = data.duplicate.required
   const recycleBusy = Boolean(campaign && recycleBusyByCampaign[campaign.id])
@@ -322,21 +507,21 @@ export function AngelGiftClient({ initialData }: Props) {
   const campaignComplete = Boolean(campaign?.collection.collectionComplete)
   const isLimitReached = Boolean(user && campaign && ((campaign.dailyDrawLimit !== null && user.todayCount >= campaign.dailyDrawLimit) || (campaign.totalDrawLimit !== null && user.totalCount >= campaign.totalDrawLimit)))
   const insufficient = Boolean(user && campaign && user.balance < campaign.drawCost)
-  const availableDraws = campaign && user
+  const availableDraws = campaign && user && status !== 'SCHEDULED'
     ? calculateAvailablePharmacyDraws({ balance: user.balance, cost: campaign.drawCost, todayCount: user.todayCount, dailyLimit: campaign.dailyDrawLimit, totalCount: user.totalCount, totalLimit: campaign.totalDrawLimit })
     : 0
   const activeCampaignId = campaign?.id
-  const phase = activeCampaignId ? drawPhases[activeCampaignId] : undefined
+  const phase = activeCampaignId && status !== 'SCHEDULED' ? drawPhases[activeCampaignId] : undefined
   const campaignIsDrawing = Boolean(phase)
-  const advanceGift = useCallback((expected: GiftPhase) => {
+  const revealResults = useCallback(() => {
     if (!activeCampaignId) return
-    setDrawPhases((current) => current[activeCampaignId] === expected
-      ? { ...current, [activeCampaignId]: expected === 'opening' ? 'revealing' : undefined }
-      : current)
-  }, [activeCampaignId])
+    const rect = awardHost?.getBoundingClientRect()
+    previousAward.current = awardId && rect && rect.width > 0 ? { id: awardId, rect } : null
+    setDrawPhases((current) => current[activeCampaignId] === 'revealing' ? { ...current, [activeCampaignId]: undefined } : current)
+  }, [activeCampaignId, awardHost, awardId])
 
   useEffect(() => {
-    if (phase !== 'opening' && phase !== 'revealing') return
+    if (phase !== 'revealing') return
     if (!skipAnimation && !reducedMotion) return
     setDrawPhases((current) => activeCampaignId ? { ...current, [activeCampaignId]: undefined } : current)
   }, [activeCampaignId, phase, skipAnimation, reducedMotion])
@@ -358,7 +543,7 @@ export function AngelGiftClient({ initialData }: Props) {
     window.addEventListener('storage', synchronize)
     return () => window.removeEventListener('storage', synchronize)
   }, [pendingCampaignId, pendingUserId])
-  const pendingDrawCount = campaign ? pendingDrawCounts[campaign.id] : undefined
+  const pendingDrawCount = campaign && status !== 'SCHEDULED' ? pendingDrawCounts[campaign.id] : undefined
 
   function cacheAndApplyCampaignPage(campaignId: string, page: PharmacyPageData) {
     const balance = page.user?.balance
@@ -388,11 +573,6 @@ export function AngelGiftClient({ initialData }: Props) {
     setPendingDrawCounts((current) => ({ ...current, [pendingCampaignId]: stored.drawCount }))
   }, [pendingCampaignId, pendingUserId])
 
-  const collectionProgress = useMemo(() => {
-    if (!campaign) return { collected: 0, total: 0 }
-    return { collected: campaign.cabinet.filter((badge) => !badge.locked && badge.obtainedAt).length, total: campaign.cabinet.length }
-  }, [campaign])
-
   async function reloadPage(campaignId: string) {
     const query = `?campaignId=${encodeURIComponent(campaignId)}`
     const response = await fetch(`/api/angel-gift${query}`, { cache: 'no-store' })
@@ -413,7 +593,7 @@ export function AngelGiftClient({ initialData }: Props) {
     historyRequestRef.current += 1
     setDrawConfirmation(null)
     setDrawConfirmationSubmitting(false)
-    setBadgePreview(null)
+    setCdPreview(null)
     setRecycleAllConfirm(false)
     setRecycleSuccess('')
     const requestId = ++selectionRequestRef.current
@@ -424,7 +604,8 @@ export function AngelGiftClient({ initialData }: Props) {
       const payload = await response.json().catch(() => null) as { ok?: boolean; code?: string; data?: PharmacyPageData; message?: string }
       const selectedOption = payload?.data?.campaignOptions.find((option) => option.id === campaignId)
       const selectedCampaign = payload?.data?.campaign
-      if ((response.status === 404 && payload?.code === 'CAMPAIGN_NOT_FOUND') || (response.ok && payload?.ok && payload.data && (!selectedOption || selectedOption.status !== 'ACTIVE' || selectedCampaign?.id !== campaignId || selectedCampaign.status !== 'ACTIVE' || !selectedCampaign.prizePoolValid))) {
+      const isAnnouncedPreview = selectedCampaign?.status === 'SCHEDULED' && selectedCampaign.id === campaignId && payload?.data?.upcomingCampaign?.id === campaignId
+      if ((response.status === 404 && payload?.code === 'CAMPAIGN_NOT_FOUND') || (response.ok && payload?.ok && payload.data && (!isAnnouncedPreview && (!selectedOption || selectedOption.status !== 'ACTIVE' || selectedCampaign?.id !== campaignId || selectedCampaign.status !== 'ACTIVE' || !selectedCampaign.prizePoolValid)))) {
         selectedRoundExpired = true
         const latestResponse = await fetch('/api/angel-gift', { cache: 'no-store' })
         const latestPayload = await latestResponse.json().catch(() => null) as { ok?: boolean; data?: PharmacyPageData }
@@ -446,7 +627,7 @@ export function AngelGiftClient({ initialData }: Props) {
         }
         return
       }
-      if (!response.ok || !payload?.ok || !payload.data || !selectedOption || selectedCampaign?.id !== campaignId) throw new Error(errorMessage(payload, '所选主题暂时无法加载'))
+      if (!response.ok || !payload?.ok || !payload.data || (!selectedOption && !isAnnouncedPreview) || selectedCampaign?.id !== campaignId) throw new Error(errorMessage(payload, '所选主题暂时无法加载'))
       campaignDataCacheRef.current.set(campaignId, payload.data)
       if (requestId === selectionRequestRef.current && selectedCampaignIdRef.current === campaignId) setData(payload.data)
     } catch (caught) {
@@ -468,7 +649,7 @@ export function AngelGiftClient({ initialData }: Props) {
   }
 
   async function draw(requestedCount: PharmacyDrawCount = 1) {
-    if (!campaign || !user || acquiringDrawLockRef.current) return
+    if (!campaign || status === 'SCHEDULED' || !user || acquiringDrawLockRef.current) return
     acquiringDrawLockRef.current = true
     try {
       if (navigator.locks) {
@@ -490,7 +671,7 @@ export function AngelGiftClient({ initialData }: Props) {
   }
 
   async function sendDraw(requestedCount: PharmacyDrawCount) {
-    if (!campaign || !user || campaignLoading || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
     const campaignId = campaign.id
     const pending = readPendingDrawRequest(user.id, campaignId) || drawKeysByCampaignRef.current.get(campaignId)
     if (pending && pending.drawCount !== requestedCount) {
@@ -512,26 +693,37 @@ export function AngelGiftClient({ initialData }: Props) {
     }
     drawKeysByCampaignRef.current.set(campaignId, request)
     setPendingDrawCounts((current) => ({ ...current, [campaignId]: request.drawCount }))
-    setDrawPhases((current) => ({ ...current, [campaignId]: skipAnimation || reducedMotion ? 'waiting' : 'preparing' }))
+    setDrawPhases((current) => ({ ...current, [campaignId]: 'waiting' }))
     drawInFlightByCampaignRef.current.add(campaignId)
-    const waiting = window.setTimeout(() => setDrawPhases((current) => current[campaignId] === 'preparing' ? { ...current, [campaignId]: 'waiting' } : current), 640)
     let uncertainOutcome = true
     let reveal = false
     const controller = new AbortController()
     drawControllerRef.current = controller
-    const beganAt = performance.now()
     const timeout = window.setTimeout(() => controller.abort(), 24000)
     try {
-      const response = await fetch('/api/angel-gift', {
+      const init: RequestInit = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ campaignId, idempotencyKey: request.key, drawCount: requestedCount }),
         signal: controller.signal,
-      })
+      }
+
+      // A reconnect queries the *original* committed result before even considering a retry.
+      // A missing receipt can still be in flight; only the same business key can be retried.
+      let response: Response
+      if (pending) {
+        response = await fetch('/api/angel-gift/draw-result', init)
+        if (response.status === 404) {
+          const reason = await response.clone().json().catch(() => null)
+          if (reason?.code === 'DRAW_RESULT_PENDING') response = await fetch('/api/angel-gift', init)
+        }
+      } else {
+        response = await fetch('/api/angel-gift', init)
+      }
       const payload = await response.json().catch(() => null) as { ok?: boolean; code?: string; data?: { draw: PharmacyDrawView; draws?: PharmacyDrawView[]; page?: PharmacyPageData | null; duplicateTotal?: number; duplicateRequired?: number | null }; message?: string }
       const nextDraws = payload?.data?.draws?.length ? payload.data.draws : payload?.data?.draw ? [payload.data.draw] : []
       if (!response.ok || !payload?.ok || !payload.data || nextDraws.length !== requestedCount || nextDraws.some((entry) => entry.campaignId !== campaignId)) {
-        if (!response.ok && response.status < 500 && payload?.ok === false && payload.code !== 'IDEMPOTENCY_KEY_INVALID' && response.status !== 401 && response.status !== 403 && response.status !== 429) {
+        if (!response.ok && response.status < 500 && payload?.ok === false && payload.code !== 'IDEMPOTENCY_KEY_INVALID' && payload.code !== 'DRAW_RESULT_PENDING' && response.status !== 401 && response.status !== 403 && response.status !== 429) {
           uncertainOutcome = false
           drawKeysByCampaignRef.current.delete(campaignId)
           setPendingDrawCounts((current) => { const next = { ...current }; delete next[campaignId]; return next })
@@ -547,11 +739,8 @@ export function AngelGiftClient({ initialData }: Props) {
         if (!refreshed && selectedCampaignIdRef.current === campaignId) setData((current) => ({ ...current, user: current.user ? { ...current.user, balance: payload.data!.draw.balanceAfter } : current.user, duplicate: { ...current.duplicate, total: payload.data!.duplicateTotal ?? current.duplicate.total, required: payload.data!.duplicateRequired !== undefined ? payload.data!.duplicateRequired : current.duplicate.required } }))
       }
       uncertainOutcome = false
-      const remaining = 380 - (performance.now() - beganAt)
-      if (!skipAnimation && !reducedMotion && !document.hidden && remaining > 0) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, remaining))
-      }
-      if (controller.signal.aborted) return
+      // A committed server receipt remains valid if only the refresh or reveal is interrupted.
+      // Keep the previous balance in cache until we receive authoritative updated data.
       if (selectedCampaignIdRef.current === campaignId) {
         historyRequestRef.current += 1
         setHistoryBusy(false)
@@ -561,14 +750,13 @@ export function AngelGiftClient({ initialData }: Props) {
       // during the reveal can replay the same server transaction, not draw again.
       setResultsByCampaign((current) => ({ ...current, [campaignId]: nextDraws }))
       reveal = !skipAnimation && !reducedMotion && !document.hidden
-      if (reveal) setDrawPhases((current) => ({ ...current, [campaignId]: 'opening' }))
+      if (reveal) setDrawPhases((current) => ({ ...current, [campaignId]: 'revealing' }))
     } catch (caught) {
       const message = controller.signal.aborted ? '网络响应超时或连接已中断。' : caught instanceof Error ? caught.message : '药房暂时无法完成执药，请稍后重试'
       if (selectedCampaignIdRef.current === campaignId) {
         setError(uncertainOutcome ? `${message} 抽奖结果尚未确认；再次选择相同抽取次数会复用原请求编号并恢复原结果，不会重复扣费。` : message)
       }
     } finally {
-      window.clearTimeout(waiting)
       window.clearTimeout(timeout)
       if (drawControllerRef.current === controller) drawControllerRef.current = null
       drawInFlightByCampaignRef.current.delete(campaignId)
@@ -577,29 +765,30 @@ export function AngelGiftClient({ initialData }: Props) {
   }
 
   function isDrawConfirmationSuppressedToday(campaignId: string) {
-    if (typeof window === 'undefined') return false
+    if (typeof window === 'undefined'||!user?.id) return false
     try {
       const dateKey = getAngelGiftShanghaiDateKey()
-      return window.localStorage.getItem(getAngelGiftDrawConfirmationStorageKey(campaignId, dateKey)) === '1'
+      return window.localStorage.getItem(getAngelGiftDrawConfirmationStorageKey(user.id,campaignId,dateKey)) === '1'
     } catch {
       return false
     }
   }
 
   function suppressDrawConfirmationToday(campaignId: string) {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined'||!user?.id) return
     try {
       const dateKey = getAngelGiftShanghaiDateKey()
-      window.localStorage.setItem(getAngelGiftDrawConfirmationStorageKey(campaignId, dateKey), '1')
+      window.localStorage.setItem(getAngelGiftDrawConfirmationStorageKey(user.id,campaignId,dateKey), '1')
     } catch {
       // Private browsing and blocked storage should not prevent drawing.
     }
   }
 
   function requestDraw(requestedCount: PharmacyDrawCount = 1) {
+    if (audible && !reducedMotion) cdAudio.prepare()
     const storedPending = campaign && user ? readPendingDrawRequest(user.id, campaign.id) : null
     const pending = campaign ? pendingDrawCounts[campaign.id] || storedPending?.drawCount : undefined
-    if (!campaign || !user || campaignLoading || result || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || drawConfirmationSubmitting || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || result || drawPhases[campaign.id] || drawInFlightByCampaignRef.current.has(campaign.id) || drawConfirmationSubmitting || !ALLOWED_PHARMACY_DRAW_COUNTS.includes(requestedCount)) return
     if (pending && pending !== requestedCount) {
       setError(`上次 ${pending} 次抽奖的结果尚未确认，请先使用相同次数恢复结果。`)
       return
@@ -723,13 +912,14 @@ export function AngelGiftClient({ initialData }: Props) {
   }
 
   function canRequestDraw(drawCount: PharmacyDrawCount) {
-    if (!campaign || !user || campaignLoading || campaignIsDrawing || drawInFlightByCampaignRef.current.has(campaign.id)) return false
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || campaignIsDrawing || drawInFlightByCampaignRef.current.has(campaign.id)) return false
     if (pendingDrawCount !== undefined) return pendingDrawCount === drawCount
     return status === 'ACTIVE' && campaign.prizePoolValid && !isLimitReached && availableDraws >= drawCount
   }
 
   function dismissResult(continueDrawing = false) {
     if (!campaign || !user) return
+    gestures.cancel()
     const campaignId = campaign.id
     drawKeysByCampaignRef.current.delete(campaignId)
     clearPendingDrawRequest(user.id, campaignId)
@@ -739,21 +929,84 @@ export function AngelGiftClient({ initialData }: Props) {
     if (continueDrawing) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.angel-gift-draw-option:not(:disabled)')?.focus())
   }
 
-  const upcomingPreview = upcomingCampaign && upcomingCampaign.id !== campaign?.id ? <section className="angel-gift-theme-card angel-gift-upcoming-card" aria-labelledby="angel-gift-upcoming-title">
-    {upcomingCampaign.visualUrl ? <Image className="angel-gift-theme-visual" src={upcomingCampaign.visualUrl} alt={`${upcomingCampaign.title}主题视觉`} width={112} height={76} unoptimized /> : null}
-    <div><h2 id="angel-gift-upcoming-title">{upcomingCampaign.title}</h2>{upcomingCampaign.description ? <p className="angel-gift-theme-description">{upcomingCampaign.description}</p> : null}</div>
-    <div className="angel-gift-status"><span>待开始</span><small>开始于 {formatDate(upcomingCampaign.startsAt, true)}</small></div>
-  </section> : null
+  // The server, not the countdown, decides when preview becomes an active draw.
+  const previewCampaignId = status === 'SCHEDULED' ? campaign?.id : undefined
+  const previewStartsAt = status === 'SCHEDULED' ? campaign?.startsAt : undefined
+  useEffect(() => {
+    if (!previewCampaignId) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let running = false
+    const requestId = selectionRequestRef.current
+    const schedule = () => {
+      if (controller.signal.aborted) return
+      const remaining = previewStartsAt ? Date.parse(previewStartsAt) - Date.now() : 60_000
+      timer = setTimeout(() => void check(), Number.isFinite(remaining) && remaining <= 0 ? 15_000 : Math.min(60_000, Math.max(1000, Number.isFinite(remaining) ? remaining : 60_000)))
+    }
+    async function check() {
+      if (controller.signal.aborted || running) return
+      if (document.hidden) { schedule(); return }
+      running = true
+      try {
+        const response = await fetch('/api/angel-gift?campaignId=' + encodeURIComponent(previewCampaignId!), { cache: 'no-store', signal: controller.signal })
+        const payload = await response.json().catch(() => null) as { ok?: boolean; data?: PharmacyPageData }
+        if (controller.signal.aborted || selectedCampaignIdRef.current !== previewCampaignId || requestId !== selectionRequestRef.current) return
+        if (response.ok && payload?.ok && payload.data?.campaign?.id === previewCampaignId) {
+          const next = payload.data
+          if (next.campaign?.status === 'ACTIVE' && next.campaign.prizePoolValid) {
+            campaignDataCacheRef.current.set(previewCampaignId!, next)
+            setData(next)
+            return
+          }
+          if (next.campaign?.status === 'SCHEDULED' && next.upcomingCampaign?.id === previewCampaignId) {
+            campaignDataCacheRef.current.set(previewCampaignId!, next)
+            setCdPreview(current => current && !next.campaign?.cdShelf?.prizes.some(prize=>prize.id===current.prize.id) ? null : current)
+            setData(next)
+          }
+        } else if(response.status===404){
+          // An administrator may withdraw this announcement while it is open.
+          // Clear the stale preview immediately rather than displaying old art.
+          setCdPreview(null)
+          const latest=await fetch('/api/angel-gift',{cache:'no-store',signal:controller.signal})
+          const refreshed=await latest.json().catch(()=>null) as {ok?:boolean;data?:PharmacyPageData}
+          if(controller.signal.aborted||selectedCampaignIdRef.current!==previewCampaignId||requestId!==selectionRequestRef.current)return
+          if(latest.ok&&refreshed?.ok&&refreshed.data){
+            const fallbackId=refreshed.data.campaign?.id||''
+            selectedCampaignIdRef.current=fallbackId
+            setSelectedCampaignId(fallbackId)
+            setData(refreshed.data)
+            return
+          }
+          selectedCampaignIdRef.current=''
+          setSelectedCampaignId('')
+          setData(current=>({...current,campaign:null,upcomingCampaign:null}))
+          return
+        }
+      } catch { /* Network or clock failure must never unlock drawing. */ }
+      finally { running = false }
+      schedule()
+    }
+    const wake = () => { if (!document.hidden) { clearTimeout(timer); void check() } }
+    document.addEventListener('visibilitychange', wake)
+    schedule()
+    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', wake) }
+  }, [previewCampaignId, previewStartsAt])
+
+  const upcomingPreview = upcomingCampaign ? <button type="button" className="angel-gift-upcoming-card"
+    style={{width:'100%', textAlign:'left', cursor:'pointer'}} disabled={campaignIsDrawing} aria-pressed={selectedCampaignId===upcomingCampaign.id}
+    onClick={() => void selectCampaign(upcomingCampaign.id)}>
+    <strong className="angel-gift-campaign-title">{upcomingCampaign.title}</strong>
+    <time dateTime={upcomingCampaign.startsAt ?? undefined}>{formatDate(upcomingCampaign.startsAt, true)} 开启</time>
+  </button> : null
 
   return (
     <section className={`angel-gift-page ${styles.editorial}`} aria-labelledby="angel-gift-title">
-      <header className="angel-gift-heading">
-        <h1 id="angel-gift-title">天使的礼物</h1>
-      </header>
+      <h1 id="angel-gift-title" className={styles.visuallyHidden}>天使的礼物</h1>
 
-      {!data.isAuthenticated ? <div className="angel-gift-login-note"><span>登录后才能执药、收藏勋章并保留余药。</span><Link href="/login?redirect=%2Fangel-gift">登录后进入药房 →</Link></div> : null}
+      {!data.isAuthenticated && status !== 'SCHEDULED' ? <div className="angel-gift-login-note"><span>登录后才能执药、收藏勋章并保留余药。</span><Link href="/login?redirect=%2Fangel-gift">登录后进入药房 →</Link></div> : null}
       <section className="angel-gift-campaign-selector" aria-labelledby="angel-gift-campaign-selector-title" aria-busy={campaignLoading}>
-        <div className="angel-gift-campaign-selector-heading"><div><h2 id="angel-gift-campaign-selector-title">正在进行的主题</h2></div>{campaignLoading ? <span className="angel-gift-campaign-loading" role="status" aria-live="polite">正在读取所选主题…</span> : null}</div>
+        <h2 id="angel-gift-campaign-selector-title" className={styles.visuallyHidden}>正在进行的主题</h2>
+        {campaignLoading ? <div className="angel-gift-campaign-selector-heading"><span className="angel-gift-campaign-loading" role="status" aria-live="polite">正在读取所选主题…</span></div> : null}
         {data.campaignOptions.length ? <div className={`angel-gift-campaign-grid ${data.campaignOptions.length > 1 ? styles.multiRound : ''}`}>
           {data.campaignOptions.map((option) => {
             const selected = selectedCampaignId === option.id
@@ -767,12 +1020,11 @@ export function AngelGiftClient({ initialData }: Props) {
               aria-label={`${option.title}，${statusLabels[option.status] || option.status}，${availabilityLabels[option.availability] || '参与状态未知'}${selected ? '，当前主题' : '，切换主题'}`}
             >
               <span className="angel-gift-campaign-card-content">
-                <span className="angel-gift-campaign-card-topline"><span className="angel-gift-campaign-status"><span aria-hidden="true" />{statusLabels[option.status] || option.status}</span>{selected ? null : <span className="angel-gift-campaign-enter">切换主题</span>}</span>
+                <span className="angel-gift-campaign-card-topline"><span className="angel-gift-campaign-status"><span aria-hidden="true" />{statusLabels[option.status] || option.status}</span><span className="angel-gift-campaign-card-meta">{selected ? null : <span className="angel-gift-campaign-enter">切换主题</span>}{option.endsAt ? <time className={styles.campaignDate} dateTime={option.endsAt}>至 {formatDate(option.endsAt, true)}</time> : null}</span></span>
                 <span className="angel-gift-campaign-card-main">
                   <span className="angel-gift-campaign-card-copy">
                     <strong className="angel-gift-campaign-title">{option.title}</strong>
                     {option.description ? <span className="angel-gift-campaign-description">{option.description}</span> : null}
-                    {option.endsAt ? <time className={styles.campaignDate} dateTime={option.endsAt}>至 {formatDate(option.endsAt, true)}</time> : null}
                   </span>
                   {option.visualUrl ? <Image src={option.visualUrl} alt="" aria-hidden="true" width={68} height={68} className="angel-gift-campaign-card-image" unoptimized /> : null}
                 </span>
@@ -783,59 +1035,60 @@ export function AngelGiftClient({ initialData }: Props) {
       </section>
       {error ? <div className="angel-gift-alert" role="alert">{error}</div> : null}
 
-      {campaign ? <>
+      {campaign && status === 'SCHEDULED' ? <>
+        {upcomingPreview}
+        <section className={'angel-gift-pharmacy-box ' + cdStyles.cdPharmacy} aria-label="本期唱片池">
+          <AngelGiftCdStage key={campaign.id} title={campaign.title} theme={cdTheme} prizes={cdPrizes}
+            paused={Boolean(cdPreview)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={()=>{}} deck={deck}
+            onDetails={setCdPreview} borrowedId={cdPreview && !cdPreview.cabinet ? cdPreview.prize.id : undefined} />
+        </section>
+      </> : campaign ? <>
         {upcomingPreview}
 
         <div className={styles.layout}><div className={styles.main}>
-        <section className="angel-gift-pharmacy-box" aria-label="E院药房">
-          <AngelGiftStage phase={phase} prize={result?.[0]} onAdvance={advanceGift} />
+        <section className={`angel-gift-pharmacy-box ${cdStyles.cdPharmacy}`} aria-label="E院药房">
+          <AngelGiftCdStage key={campaign.id} title={campaign.title} theme={cdTheme} prizes={cdPrizes} draw={phase === 'revealing' ? cdDraw : null}
+            waiting={phase === 'waiting'} paused={Boolean(cdPreview || result && !phase || drawConfirmation || recycleAllConfirm)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={revealResults} deck={deck} attachAward={awardHost && awardId ? attachStageAward : undefined} onDetails={setCdPreview} borrowedId={cdPreview && !cdPreview.cabinet ? cdPreview.prize.id : undefined} />
           <div className="angel-gift-box-phase" aria-live="polite">{phase ? phaseLabels[phase] : ''}</div>
           <div className="angel-gift-draw-actions" aria-label="执药次数">
-            <button type="button" className="angel-gift-draw-button angel-gift-draw-option" onClick={() => requestDraw(1)} disabled={!canRequestDraw(1)} aria-disabled={!canRequestDraw(1)}>{campaignIsDrawing ? '配药中…' : pendingDrawCount === 1 ? '恢复上次结果' : '执药 1 次'}</button>
-            {availableDraws >= 5 || pendingDrawCount === 5 ? <button type="button" className="angel-gift-draw-button angel-gift-draw-option" onClick={() => requestDraw(5)} disabled={!canRequestDraw(5)} aria-disabled={!canRequestDraw(5)}>{pendingDrawCount === 5 ? '恢复上次 5 连抽' : '执药 5 次'}</button> : null}
-            {availableDraws >= 10 || pendingDrawCount === 10 ? <button type="button" className="angel-gift-draw-button angel-gift-draw-option" onClick={() => requestDraw(10)} disabled={!canRequestDraw(10)} aria-disabled={!canRequestDraw(10)}>{pendingDrawCount === 10 ? '恢复上次 10 连抽' : '执药 10 次'}</button> : null}
+            <DrawControl count={1} disabled={!canRequestDraw(1)} waiting={campaignIsDrawing} recovery={pendingDrawCount === 1} onClick={() => requestDraw(1)} />
+            {availableDraws >= 5 || pendingDrawCount === 5 ? <DrawControl count={5} disabled={!canRequestDraw(5)} recovery={pendingDrawCount === 5} onClick={() => requestDraw(5)} /> : null}
+            {availableDraws >= 10 || pendingDrawCount === 10 ? <DrawControl count={10} disabled={!canRequestDraw(10)} recovery={pendingDrawCount === 10} onClick={() => requestDraw(10)} /> : null}
           </div>
           <div className={styles.fees}>
-            {phase === 'opening' || phase === 'revealing' ? <button type="button" className={styles.skip} onClick={() => setDrawPhases((current) => ({ ...current, [campaign.id]: undefined }))} aria-label="直接查看结果">跳过揭晓</button> : <label className={styles.skip}><input type="checkbox" checked={skipAnimation || reducedMotion} disabled={reducedMotion} onChange={(event) => setSkipAnimation(event.target.checked)} />跳过动画</label>}
+            {phase === 'revealing' ? <button type="button" className={styles.skip} onClick={() => setDrawPhases((current) => ({ ...current, [campaign.id]: undefined }))} aria-label="直接查看结果">跳过揭晓</button> : <label className={styles.skip}><input type="checkbox" checked={skipAnimation || reducedMotion} disabled={reducedMotion} onChange={(event) => setSkipAnimation(event.target.checked)} />跳过动画</label>}
+            {cdTheme.sound ? <label className={styles.skip}><input type="checkbox" checked={cdSound} onChange={(event) => changeCdSound(event.target.checked)} />音效</label> : null}
             <span>每次消耗 <strong>{formatFee(campaign.drawCost)}</strong> 挂号费</span>
             <span>当前挂号费 <strong>{user ? formatFee(user.balance) : '—'}</strong></span>
           </div>
         </section>
 
         {statusHint() ? <p className="angel-gift-controls">{statusHint()}</p> : null}
-        <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}{campaign.probabilityPublic ? <span>本期概率公开</span> : null}</div>
+        <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}</div>
 
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
-          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div><strong>{collectionProgress.collected} <em>/ {collectionProgress.total}</em></strong></div>
-          <div className="angel-gift-cabinet-grid">{campaign.cabinet.length ? campaign.cabinet.map((badge) => {
-            const imageUrl = badge.locked ? null : badge.imageUrl
-            const className = `angel-gift-cabinet-item ${badge.locked ? 'is-locked' : ''} ${badge.obtainedAt ? '' : 'is-uncollected'}`
-            const contents = <>
-              {imageUrl ? <Image src={imageUrl} alt="" width={78} height={78} unoptimized /> : <span className="angel-gift-locked-mark" aria-hidden="true">?</span>}
-              <strong>{badge.locked ? '尚未收录' : badge.name}</strong>
-              <small>{badge.locked ? '隐藏处方' : badge.obtainedAt ? rarityLabels[badge.rarity || 'COMMON'] || badge.rarity || '常规处方' : '尚未收录'}</small>
-              {!badge.locked && badge.obtainedAt ? <time dateTime={badge.obtainedAt}>{formatDate(badge.obtainedAt, true)}</time> : null}
-            </>
-            return imageUrl ? <button type="button" data-preview key={badge.id} className={className} onClick={() => setBadgePreview({ name: badge.name, imageUrl })} aria-label={`查看${badge.name}勋章卡`}>{contents}</button> : <div key={badge.id} className={className}>{contents}</div>
-          }) : <p className="angel-gift-empty">本期药柜还没有勋章奖品。</p>}</div>
+          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
+          <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} loadedBadgeId={loaded?.disc.badgeId} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
         </section>
 
-        {campaign.probabilityPublic ? <section className="angel-gift-panel angel-gift-prize-panel" aria-labelledby="angel-gift-prizes-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-prizes-title">本期处方索引</h2></div></div><ul className={styles.prizeRows} aria-label="公开概率">{campaign.prizes.map((prize) => <li key={prize.id}>
-            <span>{prize.badge?.locked ? '???' : prize.name}</span>
-            <strong>{prize.probability === null ? '—' : `${prize.probability.toFixed(2)}%`}</strong>
-          </li>)}</ul></section> : null}
-
         </div></div><div className={styles.details}>
-        <section className="angel-gift-panel angel-gift-duplicate-panel" aria-labelledby="angel-gift-duplicate-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-duplicate-title">余药</h2></div><strong>{data.duplicate.total} <em>/ {required || '—'}</em></strong></div><p>{campaign.duplicateRecycleEnabled && required ? data.duplicate.total < required ? `还差 ${required - data.duplicate.total} 份` : `已集齐 ${required} 份，可以回收。` : '本期未开启余药回收。'}</p>{data.duplicate.byBadge.length ? <div className="angel-gift-duplicate-items">{data.duplicate.byBadge.map((entry) => <span key={entry.badgeId}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}{entry.badgeName} ×{entry.quantity}</span>)}</div> : null}<div className="angel-gift-recycle-all"><p>{data.duplicate.recyclableCount > 0 ? `共 ${data.duplicate.recyclableCount} 枚可回收 · 可获得 ${formatFee(data.duplicate.recyclableReward)} 挂号费` : '暂无可回收余药'}</p><button type="button" className="angel-gift-button primary" disabled={!canRecycleAll} onClick={() => setRecycleAllConfirm(true)}>{recycleBusy ? '回收中…' : '一键回收'}</button></div>{recycleSuccess ? <p className="angel-gift-recycle-success" role="status">{recycleSuccess}</p> : null}<button type="button" className="angel-gift-button secondary" disabled={!canRecycle} onClick={() => void recycle()}>{recycleBusy ? '回收中…' : required ? '回收余药' : '暂不回收'}</button></section>
+        <section className="angel-gift-panel angel-gift-duplicate-panel" aria-labelledby="angel-gift-duplicate-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-duplicate-title">余药</h2></div><strong>{data.duplicate.total} <em>/ {required || '—'}</em></strong></div><p>{campaign.duplicateRecycleEnabled && required ? data.duplicate.total < required ? `还差 ${required - data.duplicate.total} 份` : `已集齐 ${required} 份，可以回收。` : '本期未开启余药回收。'}</p>{data.duplicate.byBadge.length ? <div className="angel-gift-duplicate-items">{data.duplicate.byBadge.map((entry) => <span key={entry.badgeId} aria-label={entry.badgeName}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}×{entry.quantity}</span>)}</div> : null}<div className="angel-gift-recycle-all"><p>{data.duplicate.recyclableCount > 0 ? `共 ${data.duplicate.recyclableCount} 枚可回收 · 可获得 ${formatFee(data.duplicate.recyclableReward)} 挂号费` : '暂无可回收余药'}</p><button type="button" className="angel-gift-button primary" disabled={!canRecycleAll} onClick={() => setRecycleAllConfirm(true)}>{recycleBusy ? '回收中…' : '一键回收'}</button></div>{recycleSuccess ? <p className="angel-gift-recycle-success" role="status">{recycleSuccess}</p> : null}<button type="button" className="angel-gift-button secondary" disabled={!canRecycle} onClick={() => void recycle()}>{recycleBusy ? '回收中…' : required ? '回收余药' : '暂不回收'}</button></section>
 
-        {data.isAuthenticated ? <section className="angel-gift-panel angel-gift-history-panel" aria-labelledby="angel-gift-history-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-history-title">执药记录</h2></div></div>{data.history.length ? <div className="angel-gift-history-list">{data.history.map((item) => <div className="angel-gift-history-row" key={`${item.kind}-${item.id}`}><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time><span>{item.kind === 'DRAW' ? `−${item.drawCost || 0} 挂号费` : `余药 ×${item.quantity || 0}`}</span><strong>{item.result || '—'}</strong>{item.kind === 'RECYCLE' ? <em>+{item.rewardAmount || 0} 挂号费</em> : null}</div>)}</div> : <p className="angel-gift-empty">还没有本期执药记录。</p>}{data.historyHasMore ? <button type="button" className="angel-gift-more-button" disabled={historyBusy} onClick={() => void loadMoreHistory()}>{historyBusy ? '加载中…' : '加载更多记录'}</button> : null}</section> : null}
+        {data.isAuthenticated ? <section className="angel-gift-panel angel-gift-history-panel" aria-labelledby="angel-gift-history-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-history-title">执药记录</h2></div></div>{data.history.length ? <div className="angel-gift-history-list">{data.history.map((item) => <div className="angel-gift-history-row" key={`${item.kind}-${item.id}`}><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time><span>{item.kind === 'DRAW' ? `−${item.drawCost || 0} 挂号费` : `余药 ×${item.quantity || 0}`}</span><strong aria-label={item.badgeName || undefined}>{item.badgeName ? (('isHiddenBadge' in item && item.isHiddenBadge === true) ? (item.isDuplicate ? '隐藏款 · 余药' : '隐藏款已收藏') : item.isDuplicate ? '余药' : '勋章已收录') : item.result || '—'}</strong>{item.kind === 'RECYCLE' ? <em>+{item.rewardAmount || 0} 挂号费</em> : null}</div>)}</div> : <p className="angel-gift-empty">还没有本期执药记录。</p>}{data.historyHasMore ? <button type="button" className="angel-gift-more-button" disabled={historyBusy} onClick={() => void loadMoreHistory()}>{historyBusy ? '加载中…' : '加载更多记录'}</button> : null}</section> : null}
       </div></> : campaignLoading ? <p className="angel-gift-campaign-loading" role="status" aria-live="polite">正在加载所选主题的奖池与参与记录…</p> : <>{upcomingPreview}<section className="angel-gift-empty-state"><h2>药房尚未开出本期处方</h2><p>当前暂无正在进行的主题，待开始主题仅作为下期预告展示。</p></section></>}
 
-      {badgePreview ? <CabinetBadgeDialog badge={badgePreview} onClose={() => setBadgePreview(null)} /> : null}
+      {cdPreview ? <CdPrizeDetails selection={cdPreview} reduced={reducedMotion}
+        onClose={() => { gestures.cancel(); setCdPreview(null) }} deck={deck} overlay={deckSurface} loadedBadgeId={loaded?.disc.badgeId} /> : result && !phase ? null : deckSurface}
       {drawConfirmation ? <DrawConfirmationModal drawCount={drawConfirmation} campaignComplete={campaignComplete} cost={campaign?.drawCost || 0} onCancel={cancelDrawConfirmation} onConfirm={confirmDraw} /> : null}
       {recycleAllConfirm ? <RecycleAllConfirmationModal recyclableCount={data.duplicate.recyclableCount} recyclableTypeCount={data.duplicate.recyclableTypeCount} rewardAmount={data.duplicate.recyclableReward} onCancel={() => setRecycleAllConfirm(false)} onConfirm={() => { setRecycleAllConfirm(false); void recycleAll() }} /> : null}
-      {result && campaign && !phase ? <ResultModal draws={result} duplicateTotal={data.duplicate.total} duplicateRequired={data.duplicate.required} cost={campaign.drawCost || result[0].drawCost} onClose={() => dismissResult()} onContinue={() => dismissResult(true)} /> : null}
+
+      {awardHost && awardId && cdDraw?.[0] ? createPortal(<CdPrizeArt prize={cdDraw[0]} play />, awardHost, awardId) : null}
+      {result && campaign && cdDraw && !phase ? <ResultModal key={result[0].id} draws={result} cdDraws={cdDraw} duplicateTotal={data.duplicate.total}
+        duplicateRequired={data.duplicate.required} theme={cdTheme} themeTitle={campaign.title} reduced={reducedMotion}
+        fromStage={awardId !== null && previousAward.current?.id === awardId} attachAward={awardHost && awardId ? attachReceiptAward : undefined}
+        deck={cdPreview ? undefined : deck} deckExpanded={!cdPreview && deckOpen} deckSurface={cdPreview ? null : deckSurface}
+        onClose={() => dismissResult()} onContinue={() => dismissResult(true)} /> : null}
     </section>
   )
 }

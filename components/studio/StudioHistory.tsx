@@ -25,13 +25,13 @@ const eventLabels: Record<StudioRecentTool['event'], string> = {
   project_publish: '提交公开审核',
 }
 
-export function StudioHistory() {
+export function StudioHistory({viewerId}:{viewerId:string|null}) {
   const [events, setEvents] = useState<StudioRecentTool[]>([])
   const [projects, setProjects] = useState<StudioProjectSummary[]>([])
   useEffect(() => {
-    setEvents(listRecentStudioEvents())
-    setProjects(listLocalStudioProjects())
-  }, [])
+    setEvents(listRecentStudioEvents(viewerId))
+    setProjects(listLocalStudioProjects(viewerId))
+  }, [viewerId])
   const projectEvents = projects.slice(0, 5).map((project) => ({ toolSlug: project.toolSlug, event: 'project_open' as const, occurredAt: project.lastOpenedAt || project.updatedAt, project }))
   const timeline = [...events.slice(0, 8).map((event) => ({ ...event, project: undefined })), ...projectEvents]
     .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))

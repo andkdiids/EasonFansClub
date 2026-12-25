@@ -1,3 +1,4 @@
+import { isDynamicAvatarFrameReference, verifyAvatarFrameGifReceipt } from '@/lib/avatar-frame-gif-receipt'
 import { parseTemplateEffects } from '@/lib/avatar-frame-effects-server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -75,6 +76,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: '请先通过后台上传透明 PNG 头像框' }, { status: 400 })
   }
 
+  if(isDynamicAvatarFrameReference(storageKey,imageUrl)&&!verifyAvatarFrameGifReceipt(input.motionReceipt,{owner:guard.user.id,key:storageKey,url:imageUrl}))return NextResponse.json({message:'GIF 头像框上传凭证无效，请重新上传'},{status:400})
+
   let validity
   try {
     validity = parseValidity(input)
@@ -82,7 +85,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: error instanceof Error ? error.message : '有效期配置无效' }, { status: 400 })
   }
 
-  const effects = parseTemplateEffects(input.effects)
+  const effects = parseTemplateEffects(input.effects, { owner: guard.user.id })
   if (effects === null) return NextResponse.json({ message: '动态特效配置或粒子素材无效' }, { status: 400 })
   const placement = normalizeAvatarFramePlacement({
     avatarScale: parseNumber(input.avatarScale, AVATAR_FRAME_LIMITS.avatarScale.min, AVATAR_FRAME_LIMITS.avatarScale.max, 1),

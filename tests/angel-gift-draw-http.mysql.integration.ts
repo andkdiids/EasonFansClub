@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { Readable } from 'node:stream'
+import test from 'node:test'
+
+test('isolated real HTTP, authenticated draw and receipt: concurrent last serial, rollback, replay and account isolation', {
+  skip: process.env.ANGEL_GIFT_HTTP_MYSQL_QA !== '1', timeout: 360_000,
+}, async (t) => {
+  // Fail before importing Prisma or auth if the explicitly isolated database is not present.
+  const db = new URL(process.env.DATABASE_URL || '')
+  assert.equal(db.protocol, 'mysql:')
+  assert.equal(db.hostname, '127.0.0.1')
+  assert.equal(db.port, '33437')
+  assert.equal(db.pathname, '/ecfc_angel_gift_qa')
+  process.env.MOBILE_ACCESS_TOKEN_SECRET = randomBytes(48).toString('hex')
+  process.env.JWT_SECRET = randomBytes(48).toString('hex')
+  const { prisma } = await import('../lib/prisma')
+  const { createMobileAccessToken } = await import('../lib/mobile-auth')
+  const drawRoute = await import('../app/api/angel-gift/route')
+  const receiptRoute = await import('../app/api/angel-gift/draw-result/route')
+  t.after(async () => { await prisma.$disconnect() })
+  assert.equal(await prisma.user.count(), 0, 'requires isolated empty fixture')
+  assert.equal(await prisma.pharmacyCampaign.count(), 0, 'requires isolated empty fixture')
+  // Real socket with actual route handlers and actual Prisma/auth modules.
+  // No production middleware proxy is involved. A test-only transport can drop
+  // the response after the route commits, faithfully modeling a lost receipt.
+  let origin = ''
+  let dropped = 0
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(incoming.headers)) if (typeof value === 'string') headers.set(name, value)
+      const request = new Request(origin + incoming.url, {
+        method: incoming.method, headers, body: Readable.toWeb(incoming) as ReadableStream,
+        duplex: 'half',
+      } as RequestInit)
+      const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
+      if (!route || incoming.method !== 'POST') { outgoing.writeHead(404).end(); return }
+      const response = await route.POST(request)
+      if (headers.get('x-qa-drop-after-commit') === '1') {
+        assert.equal(response.status, 200)
+        dropped++
+        outgoing.destroy()
+        return
+      }
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers))
+      outgoing.end(Buffer.from(await response.arrayBuffer()))
+    } catch (error) {
+      console.error('fixture HTTP handler', error)
+      outgoing.destroy()
+    }
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  origin = 'http://127.0.0.1:' + address.port
+  const seed = async () => {
+    const name = 'gift-http-' + randomUUID()
+    const user = await prisma.user.create({ data: { username: name, usernameNormalized: name, nickname: name,
+      passwordHash: 'fixture-only', email: name + '@example.invalid', points: 200, status: 'ACTIVE',
+      Profile: { create: { displayName: name } } } })
+    const session = await prisma.mobileAuthSession.create({ data: { userId: user.id,
+      refreshTokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 900_000) } })
+    const token = await createMobileAccessToken(user.id, session.id)
+    return { id: user.id, sessionId: session.id, token }
+  }
+  const window = { startsAt: new Date(Date.now() - 3600_000), endsAt: new Date(Date.now() + 3600_000) }
+  const pointsRound = await prisma.pharmacyCampaign.create({ data: { title: 'HTTP points fixture', status: 'ACTIVE',
+    drawCost: 7, ...window, PharmacyPrize: { create: { type: 'POINTS', name: 'Fixture', weight: 100, rewardAmount: 13 } } } })
+  const lastBadge = await prisma.badge.create({ data: { name: 'Last HTTP serial', code: 'HTTP_LAST', slug: 'http-last' } })
+  await prisma.badgeSerialEdition.create({ data: { badgeId: lastBadge.id, kind: 'LIMITED', enabled: true, total: 1, digits: 3, method: 'SEQUENTIAL' } })
+  const limitedRound = await prisma.pharmacyCampaign.create({ data: { title: 'HTTP limited fixture', status: 'ACTIVE', drawCost: 7, ...window,
+    PharmacyPrize: { create: { type: 'BADGE', badgeId: lastBadge.id, weight: 100 } } } })
+  const post = async (token: string, body: object, receipt = false, extra: Record<string, string> = {}) => {
+    const r = await fetch(origin + '/api/angel-gift' + (receipt ? '/draw-result' : ''), {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', ...extra },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(60_000),
+    })
+    return { status: r.status, body: await r.json(), cache: r.headers.get('cache-control') }
+  }
+  const [a, b] = await Promise.all([seed(), seed()])
+  const lost = { campaignId: pointsRound.id, drawCount: 5, idempotencyKey: randomUUID(), userId: b.id }
+  const pending = await post(a.token, lost, true)
+  assert.equal(pending.status, 404)
+  assert.equal(pending.body.code, 'DRAW_RESULT_PENDING')
+  assert.equal(await prisma.pharmacyDraw.count(), 0)
+  await assert.rejects(post(a.token, lost, false, { 'x-qa-drop-after-commit': '1' }))
+  assert.equal(dropped, 1)
+  const recovered = await post(a.token, lost, true)
+  assert.equal(recovered.status, 200)
+  assert.match(recovered.cache || '', /no-store/)
+  assert.equal(recovered.body.data.draws.length, 5)
+  assert.ok(recovered.body.data.draws.every((d: { balanceAfter: number }) => d.balanceAfter >= 200))
+  assert.equal((await post(b.token, lost, true)).status, 404)
+  const replay = await post(a.token, lost)
+  assert.equal(replay.status, 200)
+  assert.equal(replay.body.data.duplicateRequest, true)
+  assert.deepEqual(replay.body.data.draws.map((d: { id: string }) => d.id), recovered.body.data.draws.map((d: { id: string }) => d.id))
+  assert.equal((await post(a.token, { ...lost, drawCount: 1 }, true)).status, 409)
+  assert.equal(await prisma.pharmacyDraw.count({ where: { userId: b.id } }), 0)
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: b.id } })).points, 200)
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: a.id } })).points, 230)
+  const ten = { campaignId: pointsRound.id, drawCount: 10, idempotencyKey: randomUUID() }
+  const parallel = await Promise.all(Array.from({ length: 10 }, () => post(a.token, ten)))
+  assert.ok(parallel.every(r => r.status === 200))
+  const batchIds = parallel.map(r => r.body.data.draws.map((d: { id: string }) => d.id))
+  assert.ok(batchIds.every(ids => JSON.stringify(ids) === JSON.stringify(batchIds[0])))
+  assert.equal(batchIds[0].length, 10)
+  assert.equal(await prisma.pharmacyDraw.count({ where: { userId: a.id } }), 15)
+  assert.equal(await prisma.pointLog.count({ where: { userId: a.id, action: 'PHARMACY_DRAW_COST' } }), 15)
+  assert.equal(await prisma.pointLog.count({ where: { userId: a.id, action: 'PHARMACY_PRIZE_REWARD' } }), 15)
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: a.id } })).points, 290)
+  assert.equal((await post(b.token, { ...lost, drawCount: 1 }, false, { origin: 'https://other.invalid', 'sec-fetch-site': 'cross-site' })).status, 403)
+  // 100 real separate authenticated sessions contend for the same one serial.
+  const contenders = []
+  for (let n = 0; n < 100; n += 10) contenders.push(...await Promise.all(Array.from({ length: 10 }, seed)))
+  const key = randomUUID()
+  const body = { campaignId: limitedRound.id, drawCount: 1, idempotencyKey: key, userId: b.id }
+  const results = await Promise.all(contenders.map(u => post(u.token, body)))
+  const winners = results.flatMap((r, i) => r.status === 200 ? [i] : [])
+  console.log('HTTP limited serial', { participants: contenders.length, successes: winners.length,
+    statusCounts: results.reduce<Record<number, number>>((acc, r) => { acc[r.status] = (acc[r.status] || 0) + 1; return acc }, {}) })
+  assert.equal(winners.length, 1)
+  const winner = contenders[winners[0]]
+  assert.equal(results[winners[0]].body.data.draw.badge.serial, '001 / 1')
+  assert.ok(results.every((r, i) => i === winners[0] || (r.status === 409 && r.body.code === 'INVALID_PRIZE_POOL')))
+  const ids = contenders.map(u => u.id)
+  assert.equal(await prisma.pharmacyDraw.count({ where: { campaignId: limitedRound.id } }), 1)
+  assert.equal(await prisma.userBadge.count({ where: { badgeId: lastBadge.id } }), 1)
+  assert.equal(await prisma.pointLog.count({ where: { userId: { in: ids }, action: 'PHARMACY_DRAW_COST' } }), 1)
+  assert.equal(await prisma.pharmacyDuplicateInventory.count({ where: { campaignId: limitedRound.id } }), 0)
+  assert.equal(await prisma.user.count({ where: { id: { in: ids }, points: 200 } }), 99)
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: winner.id } })).points, 193)
+  const winnerReceipt = await post(winner.token, body, true)
+  assert.equal(winnerReceipt.status, 200)
+  assert.equal(winnerReceipt.body.data.draw.id, results[winners[0]].body.data.draw.id)
+  const loser = contenders.find(u => u.id !== winner.id)!
+  assert.equal((await post(loser.token, body, true)).status, 404)
+  // Same account may legitimately draw a duplicate when the final serial is already owned.
+  const duplicate = await post(winner.token, { ...body, idempotencyKey: randomUUID() })
+  assert.equal(duplicate.status, 200)
+  assert.equal(duplicate.body.data.draw.isDuplicate, true)
+  assert.equal(await prisma.userBadge.count({ where: { badgeId: lastBadge.id } }), 1)
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: winner.id } })).points, 186)
+  await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
+  assert.equal((await post(loser.token, body, true)).status, 401)
+  assert.equal((await post('invalid-token', body)).status, 401)
+  console.log('HTTP verified: lost-response recovery, 10 parallel original-key retries, 100 last-serial contenders, identity isolation, revoked-token denial')
+})

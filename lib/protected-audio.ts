@@ -13,6 +13,7 @@ type RangeParseResult = ByteRange | { invalid: true } | null
 
 type ProtectedAudioOptions = {
   cacheControl?: string
+  reportListenTiming?: boolean
 }
 
 function jsonError(message: string, code: string, status: number, headers?: HeadersInit) {
@@ -69,6 +70,7 @@ export async function streamProtectedGuessSongAudio(
   key: string,
   options: ProtectedAudioOptions = {},
 ) {
+  const metadataStarted = options.reportListenTiming ? performance.now() : null
   let metadata: Awaited<ReturnType<typeof getGuessSongObjectMetadata>>
   try {
     metadata = await getGuessSongObjectMetadata(key)
@@ -97,6 +99,9 @@ export async function streamProtectedGuessSongAudio(
   const end = range?.end ?? Math.max(0, size - 1)
   const contentLength = range ? end - start + 1 : size
   const headers = baseAudioHeaders(metadata, contentLength, options.cacheControl)
+  if (metadataStarted !== null) {
+    headers.set('Server-Timing', 'listen_store_head;dur=' + Math.round(performance.now() - metadataStarted))
+  }
   const status = range ? 206 : 200
   if (range) headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
 

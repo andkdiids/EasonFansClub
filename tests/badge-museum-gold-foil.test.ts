@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 import sharp from 'sharp'
-import { fitMuseumBadgeRelief } from '../lib/badge-museum-foil'
+import { fitMuseumBadgeRelief, museumFrameDamping } from '../lib/badge-museum-foil'
 import { getMuseumFoilMask } from '../lib/badge-museum-foil-registry'
 
 test('thin relief keeps every artwork corner above the card in both axes and still allows independent motion', () => {
@@ -90,15 +90,32 @@ test('the raised artwork and plate each render their own foil and the preview ne
   assert.match(source, /<canvas ref=\{artCanvas\}/)
   assert.match(source, /className=\{styles\.cardTitle\} aria-hidden="true">私家E院/)
   assert.match(source, /className=\{styles\.cardCaption\} aria-hidden="true"><strong>\{name\}/)
-  assert.match(source, /<img src=\{imageUrl\} alt=\{name\}/)
+  assert.match(source, /const stillUrl = detailPoster \?\? imageUrl/)
+  assert.match(source, /<img src=\{stillUrl\} alt=\{name\}/)
   assert.match(styles, /museum-signature-brand\.woff2/)
   assert.match(styles, /museum-signature-name\.woff2/)
   assert.doesNotMatch(source, /<button|恢复正面|查看原图|>勋章展览馆<|展览馆藏品|<figcaption/)
   assert.match(styles, /\.artArea\{transform:translateZ\(/)
   assert.match(styles, /\.scene\{[^}]*transform-style:preserve-3d/)
-  assert.match(source, /onClick=\{\(\)=>void requestSensorOnce\(\)\}/)
+  assert.ok(source.includes("void requestSensorOnce()"), "a tap can request the same sensor permission")
+  assert.ok(source.includes("if(!movedSinceDown.current)onBareTap?.()"), "manual rotation never invokes the CD tap action")
   assert.match(source, /const badgePose = useRef<FoilPose>/)
   assert.match(source, /badge\.current\?\.render\(lightPose,/)
   assert.match(styles, /rotateY\(var\(--badge-yaw,0deg\)\)/)
   assert.match(source, /document\.hidden \|\| drag\.current \|\| performance\.now\(\)<inputUntil\.current/)
+})
+
+test('museum damping preserves the same time constant at 60, 90 and 120 Hz without throttling', () => {
+  for (const reference of [.29, .17, .37]) {
+    const at = (hz: number) => {
+      let remaining = 1
+      for (let frame = 0; frame < hz; frame++) remaining *= 1 - museumFrameDamping(reference, 1000 / hz)
+      return remaining
+    }
+    assert.ok(Math.abs(museumFrameDamping(reference, 1000 / 60) - reference) < 1e-12)
+    assert.ok(Math.abs(at(60) - at(90)) < 1e-12)
+    assert.ok(Math.abs(at(60) - at(120)) < 1e-12)
+    assert.equal(museumFrameDamping(reference, 0), 0)
+    assert.ok(museumFrameDamping(reference, 1000 / 120) > 0)
+  }
 })

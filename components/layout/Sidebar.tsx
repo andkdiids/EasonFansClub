@@ -1,7 +1,9 @@
 'use client'
 import { DecorationSlot } from '@/components/decorations/DecorationSlot'
+import { navigateToWebAccountSettings } from '@/lib/web-account-settings-navigation'
 
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -27,7 +29,7 @@ function NavLeaf({ item, pathname, unreadCount, suppressActive }: Readonly<NavLe
   </Link>
 }
 
-export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ecenterFeatures }: Readonly<{ user: SessionShellUser; growth: AppShellGrowth; logoUrl: string | null; unreadCount: number | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[] }>) {
+export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ecenterFeatures, webAccountSettingsEnabled = false }: Readonly<{ user: SessionShellUser; growth: AppShellGrowth; logoUrl: string | null; unreadCount: number | null; canAccessAdmin: boolean; ecenterFeatures: readonly EcenterFeatureItem[]; webAccountSettingsEnabled?: boolean }>) {
   const pathname = usePathname()
   const [menuOpen, setMenuOpen] = useState(false)
   const [ecenterEditing, setEcenterEditing] = useState(false)
@@ -54,6 +56,7 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
   }, [menuOpen])
 
   async function logout() {
+    if (openWebAccountLogoutSelection()) return
     if ((await fetch('/api/auth/logout', { method: 'POST' })).ok) {
       await clearNavigationCache()
       if ('BroadcastChannel' in window) {
@@ -104,6 +107,7 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
         <Link href="/settings/security" role="menuitem">账号安全</Link>
         <Link href="/settings/privacy" role="menuitem">隐私设置</Link>
         {canAccessAdmin ? <Link href="/admin" role="menuitem" className="sidebar-user-admin">后台管理</Link> : null}
+        {webAccountSettingsEnabled ? <a href="/settings/accounts" role="menuitem" onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return; event.preventDefault(); void navigateToWebAccountSettings(user.id, () => window.location.assign('/settings/accounts')) }}>切换账号</a> : null}
         <button type="button" role="menuitem" onClick={logout}>退出登录</button>
       </div> : null}
       <UserProfileSummary user={user} growth={growth} onActivate={() => setMenuOpen((value) => !value)} />
@@ -113,6 +117,7 @@ export function Sidebar({ user, growth, logoUrl, unreadCount, canAccessAdmin, ec
           {unreadCount !== null && unreadCount > 0 ? <b>{unreadCount}</b> : null}
         </Link>
         <ThemeToggle />
+        {webAccountSettingsEnabled ? <a href="/settings/accounts" aria-label="切换账号" title="切换账号" onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return; event.preventDefault(); void navigateToWebAccountSettings(user.id, () => window.location.assign('/settings/accounts')) }}><UiIcon name="replace" /></a> : null}
         <button type="button" onClick={logout} aria-label="退出登录"><UiIcon name="logout" /></button>
       </div>
       </div>

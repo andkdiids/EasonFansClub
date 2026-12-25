@@ -1,10 +1,11 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
+import { annualMemoirPlatforms } from '@/lib/annual-memoir-platforms'
 import { hasValidActivityParticipation } from '@/lib/activity-participation'
 import { bestFrameCheckinStreak, evaluateOfficialFrameOffer, frameDayKey, type OfficialFrameOffer } from '@/lib/official-frame-offer'
 
 type FrameEvidenceDb = Pick<Prisma.TransactionClient,
   'checkIn' | 'entertainmentDailyDraw' | 'growthTaskCompletion' | 'pointLog' |
-  'userBadge' | 'activityRegistration' | 'annualMemoirSnapshot'>
+  'userBadge' | 'activityRegistration' | 'annualMemoirSnapshot' | '$queryRaw'>
 
 export async function readOfficialFrameProgress(db: FrameEvidenceDb, userId: string, offer: OfficialFrameOffer, now: Date) {
   const from = offer.eligibility.from ? new Date(offer.eligibility.from) : undefined
@@ -47,6 +48,25 @@ export async function readOfficialFrameProgress(db: FrameEvidenceDb, userId: str
         const activity = row.Activity
         const completedAt = activity.verificationMode === 'NONE' ? activity.endsAt : row.checkedInAt || row.verifiedAt
         return inWindow(completedAt) && hasValidActivityParticipation(row, activity.endsAt, now, activity.verificationMode, activity.status) ? 1 : 0
+      }
+      case 'ANNUAL_MEMOIR_SHARE_APPROVED': {
+        const rows = await db.$queryRaw<Array<{ eligible: number | bigint }>>`
+          SELECT 1 AS eligible FROM TopicActivitySubmission s
+          JOIN Activity a ON a.id=s.activityId
+          JOIN AnnualMemoirConfig m ON m.activityId=a.id AND m.enabled=TRUE AND m.publishedYear=m.year
+          JOIN TopicActivityRewardEntry e ON e.id=s.rewardEntryId AND e.activityId=a.id
+          JOIN Reply c ON c.id=s.commentId AND c.postId=a.activityPostId AND c.authorId=s.userId
+          JOIN User u ON u.id=s.userId AND u.status='ACTIVE' AND u.isDeleted=FALSE
+          WHERE a.id=${rule.id} AND a.type='TOPIC_ACTIVITY' AND a.status='PUBLISHED' AND s.userId=${userId}
+            AND s.status='APPROVED' AND s.commentDeletedAt IS NULL AND c.isDeleted=FALSE AND c.parentId IS NULL
+            AND (a.startsAt IS NULL OR s.submittedAt>=a.startsAt) AND (a.endsAt IS NULL OR s.submittedAt<=a.endsAt)
+            AND e.platformKey IN (${Prisma.join(annualMemoirPlatforms.map(([key]) => key))})
+            AND s.reviewedAt<=${now}
+            ${from ? Prisma.sql`AND s.reviewedAt>=${from}` : Prisma.empty}
+            ${until ? Prisma.sql`AND s.reviewedAt<${until}` : Prisma.empty}
+          LIMIT 1
+        `
+        return rows.length ? 1 : 0
       }
       case 'MEMOIR':
         // Snapshot creation is the existing completed annual-report generation event.

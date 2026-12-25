@@ -74,6 +74,8 @@ export type EquippedBadgeView = {
 }
 
 export type BadgeView = Omit<EquippedBadgeView, 'rarity' | 'obtainedAt'> & {
+  /** Details may request signed motion independently; gallery artwork is always the poster for these assets. */
+  hasMotion?: boolean
   serialEdition?: { kind: 'LIMITED' | 'TIMED'; total: number | null; text: string }
   rarity: BadgeRarity
   description: string | null

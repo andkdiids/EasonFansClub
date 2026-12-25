@@ -8776,6 +8776,7 @@ body:has(.duel-page) .app-page-content {
 }
 @media (prefers-reduced-motion:reduce) {
   .avatar-frame-effects { display:none }
+  .avatar-frame-png-overlay-motion { animation:none !important }
 }
 html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overflow: hidden; }
 .activity-benefit-dialog[open],.activity-registration-overlay { overscroll-behavior: contain; }
@@ -9053,7 +9054,10 @@ html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overfl
 .angel-gift-campaign-card.is-selected .angel-gift-campaign-availability.is-daily-limit-reached,.angel-gift-campaign-card.is-selected .angel-gift-campaign-availability.is-total-limit-reached,.angel-gift-campaign-card.is-selected .angel-gift-campaign-availability.is-insufficient-points { color:#f0cf9f; }
 .angel-gift-campaign-empty { margin:0; border:1px dashed var(--border-strong); padding:16px; color:var(--foreground-muted); background:var(--surface-subtle); font-size:12px; font-weight:800; }
 .angel-gift-theme-card { display:flex; min-width:0; align-items:flex-start; justify-content:space-between; gap:20px; margin-top:20px; border:1px solid var(--border); padding:19px 20px; background:var(--surface); }
-.angel-gift-upcoming-card { margin-top:14px; border-style:dashed; background:var(--surface-subtle); }
+.angel-gift-upcoming-card { display:flex; min-width:0; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:3px 12px; margin-top:10px; border:1px solid var(--border); border-radius:8px; padding:9px 12px; background:var(--surface-subtle); }
+.angel-gift-upcoming-card h2 { min-width:0; margin:0; color:var(--foreground); font-size:clamp(14px,2.2vw,16px); font-weight:800; line-height:1.35; overflow-wrap:anywhere; }
+.angel-gift-upcoming-card time { margin-inline-start:auto; color:var(--foreground-muted); font-size:11px; font-weight:650; line-height:1.4; font-variant-numeric:tabular-nums; }
+.angel-gift-campaign-card-meta { display:flex; min-width:0; flex-wrap:wrap; justify-content:flex-end; align-items:center; column-gap:8px; row-gap:3px; text-align:end; }
 .angel-gift-theme-visual { width:112px; height:76px; flex:none; object-fit:cover; border:1px solid var(--border); filter:saturate(.72); }
 .angel-gift-theme-card .angel-gift-label { display:inline-block; border:1px solid var(--angel-red); padding:5px 9px; color:var(--angel-red); font-size:13px; font-weight:900; letter-spacing:.08em; line-height:1.25; white-space:nowrap; }
 .angel-gift-theme-card h2 { margin:6px 0 0; color:var(--foreground); font-size:clamp(23px,3.4vw,32px); font-weight:950; letter-spacing:-.04em; }
@@ -11427,4 +11431,83 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   .post-composer[data-composer-workflow="compose"] .workflow-compose-content > label:first-child > input { border: 0; padding-inline: 0; font-size: 1.25rem; }
   .post-composer[data-composer-workflow="compose"] .post-composer-writing .rich-text-editor-surface { min-height: 5rem; }
   .post-composer[data-composer-workflow="compose"] [data-format-tools-open="false"] .rich-text-toolbar { display: none; }
+}
+
+/* Listen single-player active game only — compact listening desk. */
+.guess-play-page {
+  --listen-ink:#edf3f0; --listen-muted:#a9bbb9; --listen-line:#a8c0b82d; --listen-panel:#152526d9; --listen-accent:#a9d3b9;
+  display:grid; grid-template-columns:minmax(14px,1fr) minmax(0,340px) minmax(0,340px) minmax(14px,1fr);
+  align-content:start;align-items:start;justify-items:stretch;row-gap:12px;
+  padding:max(22px,calc(env(safe-area-inset-top,0px) + 12px)) 0 max(24px,calc(env(safe-area-inset-bottom,0px) + 12px));
+  color:var(--listen-ink);
+  background:radial-gradient(ellipse at 50% 10%,#263c3a 0,transparent 32rem),linear-gradient(160deg,#0b171c,#0d181d 60%,#101c20);
+}
+html[data-theme="day"] .guess-play-page {
+  --listen-ink:#263834;--listen-muted:#52685f;--listen-line:#52685f35;--listen-panel:#f8f7f1e6;--listen-accent:#246b4e;
+  background:radial-gradient(ellipse at 50% 12%,#e4e9dd,transparent 34rem),linear-gradient(155deg,#f6f3e9,#e9eee5);
+}
+.guess-play-page > .game-exit-button,.guess-play-page > .game-pause-button {
+  position:static;z-index:1;min-height:44px;min-width:92px;padding:0 14px;border:1px solid var(--listen-line);border-radius:9px;
+  color:var(--listen-muted);background:var(--listen-panel);backdrop-filter:none;font-size:13px;font-weight:600;letter-spacing:0;
+}
+.guess-play-page > .game-exit-button { grid-column:2;grid-row:1;justify-self:start; }
+.guess-play-page > .game-pause-button { grid-column:3;grid-row:1;justify-self:end;color:var(--listen-accent); }
+.guess-play-page > .guess-play-shell { grid-column:2 / 4;grid-row:2;width:100%;min-height:0;margin:0; }
+.guess-play-page .guess-play-header {
+  display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,3fr);align-items:center;gap:14px;width:100%;min-height:0;
+  padding:16px 18px;border:1px solid var(--listen-line);border-radius:14px;background:var(--listen-panel);
+}
+.guess-play-page .guess-play-level { gap:5px;min-width:0; }
+.guess-play-page .guess-play-level span { color:var(--listen-accent);font-size:12px;font-weight:650;letter-spacing:0; }
+.guess-play-page .guess-play-level strong { font-size:21px;font-weight:750;line-height:1.25; }
+.guess-play-page .guess-play-header dl { display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;min-width:0; }
+.guess-play-page .guess-play-header dl div { display:block;min-width:0;padding:2px 9px;border-left:1px solid var(--listen-line);text-align:center; }
+.guess-play-page .guess-play-header dt { color:var(--listen-muted);font-size:12px;font-weight:550;letter-spacing:0;white-space:nowrap; }
+.guess-play-page .guess-play-header dd { margin-top:4px;font-size:22px;font-weight:750;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap; }
+.guess-play-page .guess-play-header dl div:first-child dd,.guess-play-page .guess-play-header dl div:last-child dd:not([class]) { color:var(--listen-accent); }
+.guess-play-page .guess-play-message { margin:8px 0 0; }
+.guess-play-page .guess-play-shell > [data-testid="cassette-player"] { width:min(100%,420px);gap:11px;padding:20px 0 17px; }
+.guess-play-page .guess-play-shell > [data-testid="cassette-player"] > div:last-child { width:94%; }
+html[data-theme="day"] .guess-play-page [data-testid="cassette-player"] > div:last-child :where(span,b) { color:var(--listen-muted); }
+.guess-play-page .guess-answer-zone { width:min(100%,600px);margin:0 auto;border:1px solid var(--listen-line);border-radius:14px;padding:14px;background:var(--listen-panel);backdrop-filter:none; }
+.guess-play-page .guess-answer-input { gap:9px;margin:0; }
+.guess-play-page .guess-answer-input label>span { color:var(--listen-muted);font-size:12px;letter-spacing:0;font-weight:600; }
+.guess-play-page .guess-answer-input input { min-height:48px;border-radius:8px;border-color:var(--listen-line);color:var(--listen-ink);background:transparent;font-size:16px; }
+.guess-play-page .guess-answer-input input:focus { border-color:var(--listen-accent); }
+.guess-play-page .guess-answer-suggestions { border-radius:8px; }
+.guess-play-page .guess-answer-suggestions button { display:grid;gap:3px;align-content:center;padding:8px 12px; }
+.guess-play-page .guess-answer-suggestions button strong { font-size:14px;font-weight:650; }
+.guess-play-page .guess-answer-suggestions button small { color:var(--listen-muted);font-size:11px; }
+html[data-theme="day"] .guess-play-page .guess-answer-suggestions { background:#fbfaf4; }
+html[data-theme="day"] .guess-play-page .guess-answer-suggestions button { color:var(--listen-ink); }
+.guess-play-page .guess-song-options { grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0;padding:0;max-height:none;overflow:visible; }
+.guess-play-page .guess-song-options button { min-width:0;min-height:50px;max-height:none;border-radius:8px;padding:9px 12px;font-size:15px;font-weight:650;gap:6px; }
+.guess-play-page .guess-song-options .guess-option-text { overflow-wrap:anywhere;white-space:normal;line-height:1.25; }
+html[data-theme="day"] .guess-play-page .guess-song-options button:not(.selected) { color:var(--listen-ink);background:#fffdf7;border-color:var(--listen-line); }
+html[data-theme="day"] .guess-play-page .guess-song-options button.selected { background:#315e50;color:#fff; }
+.guess-play-page .guess-answer-actions { margin-top:2px;display:grid;grid-template-columns:1fr;gap:8px; }
+.guess-play-page .guess-answer-actions.has-give-up { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); }
+.guess-play-page .guess-answer-actions button { min-height:48px;border-radius:8px;font-size:15px; }
+.guess-play-page .guess-answer-actions .guess-confirm-button { width:100%;color:#122f23;background:#a9d3b9;border-color:#a9d3b9; }
+html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-button { color:white;background:#306b50;border-color:#306b50; }
+.guess-play-page .guess-answer-actions .guess-give-up-button { width:100%;border-color:var(--listen-line);color:var(--listen-muted);background:transparent; }
+.guess-play-page .guess-play-footer { gap:6px 10px;flex-wrap:wrap;margin-top:10px;color:var(--listen-muted);font-size:12px;line-height:1.35; }
+.guess-play-page .guess-play-footer b { color:var(--listen-muted);font-weight:600; }
+.guess-play-page .guess-expert-status { display:flex;gap:6px 12px;flex-wrap:wrap;margin-bottom:10px;color:var(--listen-muted);font-size:12px; }
+.guess-play-page .guess-expert-status > span { white-space:nowrap; }
+.guess-play-page .guess-result-overlay { inset:90px 0 0;border-radius:14px; }
+.guess-play-page :where(button,input):focus-visible { outline:2px solid var(--listen-accent);outline-offset:3px; }
+@media (max-width:767px) {
+  .guess-play-page { grid-template-columns:minmax(14px,1fr) minmax(0,240px) minmax(0,240px) minmax(14px,1fr);row-gap:10px;padding-top:max(12px,env(safe-area-inset-top,0px)); }
+  .guess-play-page .guess-play-header { grid-template-columns:1fr;padding:11px 12px;gap:10px; }
+  .guess-play-page .guess-play-level { display:flex;align-items:center;justify-content:space-between;gap:8px; }
+  .guess-play-page .guess-play-level strong { font-size:18px; }
+  .guess-play-page .guess-play-header dl div { padding:2px 4px; }
+  .guess-play-page .guess-play-header dl div:first-child { border-left:0; }
+  .guess-play-page .guess-play-header dd { font-size:21px; }
+  .guess-play-page .guess-play-shell > [data-testid="cassette-player"] { width:min(100%,326px);padding:16px 0 13px;gap:10px; }
+  .guess-play-page .guess-answer-zone { padding:11px; }
+  .guess-play-page .guess-song-options button { min-height:49px;padding:8px;font-size:14px; }
+  .guess-play-page .guess-result-overlay { inset:115px 0 0; }
+  .guess-play-page .guess-play-footer { font-size:11px; }
 }

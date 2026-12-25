@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
-import { FEEDBACK_DESCRIPTION_MAX_LENGTH, FEEDBACK_DESCRIPTION_MIN_LENGTH, FEEDBACK_DESCRIPTION_TOO_LONG_ERROR, FEEDBACK_MAX_ATTACHMENTS, feedbackInclude, feedbackListSelect, isFeedbackSubmissionContentValid, parseFeedbackAttachments, parseFeedbackStatusFilter, parseFeedbackType, serializeFeedback, serializeFeedbackListItem } from '@/lib/feedback'
+import { FEEDBACK_DESCRIPTION_MAX_LENGTH, FEEDBACK_DESCRIPTION_MIN_LENGTH, FEEDBACK_DESCRIPTION_TOO_LONG_ERROR, FEEDBACK_MAX_ATTACHMENTS, feedbackInclude, feedbackListSelect, isFeedbackSubmissionContentValid, asyncFeedbackReferencesOwned,parseFeedbackAttachments, parseFeedbackStatusFilter, parseFeedbackType, serializeFeedback, serializeFeedbackListItem } from '@/lib/feedback'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeToAdmins } from '@/lib/realtime'
 import { safeDb } from '@/lib/db-timeout'
@@ -66,6 +66,7 @@ export async function POST(request: Request) {
   const type = parseFeedbackType(body?.type ?? body?.category)
   const rawAttachmentCount = Array.isArray(body?.attachments) ? body.attachments.length : 0
   if (rawAttachmentCount > FEEDBACK_MAX_ATTACHMENTS) return NextResponse.json({ message: `最多只能上传 ${FEEDBACK_MAX_ATTACHMENTS} 张图片` }, { status: 400 })
+  if(!asyncFeedbackReferencesOwned(body?.attachments,guard.user.id))return NextResponse.json({message:'图片附件不属于当前账号'},{status:400})
   const attachments = parseFeedbackAttachments(body?.attachments)
   if (attachments.length !== rawAttachmentCount) return NextResponse.json({ message: '部分图片附件无效，请重新上传后再提交' }, { status: 400 })
   if ((await checkBannedWords(`${title}\n${content}`)).blocked) return NextResponse.json({ error: CONTENT_CONTAINS_BANNED_WORD, message: BANNED_WORD_MESSAGE }, { status: 400 })

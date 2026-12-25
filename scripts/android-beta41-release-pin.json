@@ -1,0 +1,22 @@
+{
+  "versionName": "1.0.0-beta.41",
+  "versionCode": 54,
+  "mobileCommit": "4428e68a5a31343818de93cd8b6bf1858f80c4bb",
+  "sha256": "FC8BDC88A94A05D19ADC1E485A3DA01E29268744A7BD24AF54C351E862DBF38B",
+  "size": 185604860,
+  "sourceFile": "ECFC-1.0.0-beta.41-production-shun-message-4428e68-run48415174670.apk",
+  "releaseNotes": [
+    "修复顺大师留言寄出动画中的 Worklets 调用错误。",
+    "保留留言草稿，返回后重新打开可继续编辑。",
+    "保留匿名留言、发送失败重试及重复提交保护。",
+    "不改变顺取次数、挂号费结算、道具及抓捕规则。",
+    "保留门诊部、随意门及其他已上线功能。",
+    "Beta.41 内测版本"
+  ],
+  "rollback": {
+    "sha256": "C0F6F4FD0ABBD8571364161D5CE8D4123319E5D32962320F0758F5EB2FC3D4D8",
+    "size": 185604860,
+    "versionCode": 53,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.40-internal-code53-6bf5b6da745352d5903a6e35a24137466df63b18-run48005356700-attempt1.apk"
+  }
+}

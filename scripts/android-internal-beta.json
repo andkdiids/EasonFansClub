@@ -1,22 +1,23 @@
 {
-  "versionName": "1.0.0-beta.41",
-  "versionCode": 54,
-  "mobileCommit": "4428e68a5a31343818de93cd8b6bf1858f80c4bb",
-  "sha256": "FC8BDC88A94A05D19ADC1E485A3DA01E29268744A7BD24AF54C351E862DBF38B",
-  "size": 185604860,
-  "sourceFile": "ECFC-1.0.0-beta.41-production-shun-message-4428e68-run48415174670.apk",
+  "versionName": "1.0.0-beta.45",
+  "versionCode": 58,
+  "mobileCommit": "fd4d77be50c2491757926499b0380194a20f136c",
+  "builtSource": "fd4d77be50c2491757926499b0380194a20f136c",
+  "sha256": "8873C5A0552687206EC94A74E90B292E40CA17F8D5EFB381594D5C343E01B945",
+  "size": 185723644,
+  "sourceFile": "ECFC-1.0.0-beta.45-angel-gift-fd4d77b.apk",
   "releaseNotes": [
-    "修复顺大师留言寄出动画中的 Worklets 调用错误。",
-    "保留留言草稿，返回后重新打开可继续编辑。",
-    "保留匿名留言、发送失败重试及重复提交保护。",
-    "不改变顺取次数、挂号费结算、道具及抓捕规则。",
-    "保留门诊部、随意门及其他已上线功能。",
-    "Beta.41 内测版本"
+    "接入天使的禮物唱片收藏室及抽獎。",
+    "優化木櫃、透明唱片盒、托盤陰影及烫金材質。",
+    "支援唱片欣賞、藥櫃與播放器互動。",
+    "與 Web 抽獎回執及限量編號安全機制相容。",
+    "保留帳號隔離、斷網恢復與音頻存取控制。",
+    "Beta.45 内测版本"
   ],
   "rollback": {
-    "sha256": "C0F6F4FD0ABBD8571364161D5CE8D4123319E5D32962320F0758F5EB2FC3D4D8",
-    "size": 185604860,
-    "versionCode": 53,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.40-internal-code53-6bf5b6da745352d5903a6e35a24137466df63b18-run48005356700-attempt1.apk"
+    "sha256": "4B332C3D49F23F74356EB6771E2ACBF0BB19D69E81CF3F0F84F2136FA4A70F1D",
+    "size": 185525181,
+    "versionCode": 57,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.44-internal-code57-057cbe76ed0d68d921cdaa5683e7c1a16e84c6a6-run51192364497-attempt1.apk"
   }
 }

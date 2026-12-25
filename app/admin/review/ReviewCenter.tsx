@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage, AccountMediaVideo, AccountMediaLink } from '@/components/WebAccountMedia'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -230,6 +231,9 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
   }
 
   async function decide(item: ReviewItem, decision: ReviewDecision, reason = '') {
+    const published = decision === 'APPROVE' ? item.frameReview?.published : null
+    if (published && !window.confirm('该项目已有公开作品「' + published.name + '」。确认这是同一件作品的新版本并替换？如果是另一件作品，请取消，并请作者用新建头像框重新投稿。替换默认不沿用旧特效。')) return
+    const replacement = published ? { expectedActiveSubmissionId: published.id, preserveEffects: window.confirm('是否明确沿用这件作品的旧特效？取消将只发布新稿，不沿用旧特效。') } : undefined
     setBusyId(`${item.sourceType}:${item.sourceId}`)
     setError('')
     setMessage('')
@@ -242,7 +246,7 @@ export function ReviewCenter({ initialType, initialStatus = 'PENDING', initialTa
         body: JSON.stringify({
           sourceType: item.sourceType,
           sourceId: item.sourceId,
-          ...(item.frameReview ? { frameReview: true } : {}),
+          ...(item.frameReview ? { frameReview: true, ...(replacement ? { replacement } : {}) } : {}),
           decision,
           rejectReason: reason,
           ...(boardChanged && selectedPostBoardId ? { boardId: selectedPostBoardId } : {}),
@@ -379,11 +383,10 @@ function FrameReviewImage({ src, alt }: Readonly<{ src: string; alt: string }>) 
     <div className="flex size-24 items-center justify-center border border-sky-100 bg-slate-100">
       {failed ? <span role="status" className="p-1 text-center text-xs text-red-800">素材加载失败</span> : (
         // Private, same-origin preview. The browser must send the reviewer session.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} loading="lazy" className="size-full object-contain" onError={() => setFailed(true)} />
+        <AccountMediaImage src={src} alt={alt} loading="lazy" className="size-full object-contain" onError={() => setFailed(true)} />
       )}
     </div>
-    <a href={src} target="_blank" rel="noopener noreferrer" aria-label={alt + '：查看原图'} className="text-xs font-bold text-brand-700 underline">查看原图</a>
+    <AccountMediaLink href={src} target="_blank" rel="noopener noreferrer" aria-label={alt + '：查看原图'} className="text-xs font-bold text-brand-700 underline">查看原图</AccountMediaLink>
   </div>
 }
 
@@ -457,7 +460,7 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
         ))}
       </div> : null}
       {playingVideo?.video ? <div className="mt-3">
-        <video key={playingVideo.id} className="max-h-[50vh] max-w-full rounded bg-black" controls playsInline preload="none"
+        <AccountMediaVideo key={playingVideo.id} className="max-h-[50vh] max-w-full rounded bg-black" controls playsInline preload="none"
           poster={playingVideo.previewSrc || playingVideo.src} src={playingVideo.video.videoUrl} aria-label="审核视频" />
         {item.body && item.body !== item.summary ? <details className="mt-2 whitespace-pre-wrap break-words text-sm">
           <summary>查看完整正文</summary>{item.body}
@@ -482,7 +485,7 @@ function ReviewCard({ item, busy, focused, selectedBoardId, onBoardChange, onApp
         {item.actions.approve ? <button type="button" onClick={onApprove} disabled={busy} className="min-h-10 min-w-0 flex-1 bg-emerald-700 px-3 py-2 text-center text-xs font-black text-white disabled:opacity-50">通过</button> : null}
         {item.actions.reject ? <button type="button" onClick={onReject} disabled={busy} className="min-h-10 min-w-0 flex-1 border border-red-200 px-3 py-2 text-center text-xs font-black text-red-700 disabled:opacity-50">拒绝</button> : null}
       </div> : <div className="flex w-full flex-wrap gap-2">
-        {item.actions.edit && item.actions.editUrl ? <Link href={item.actions.editUrl} className="min-h-9 border border-slate-200 px-3 py-2 text-center text-xs font-black text-slate-600">修改资料</Link> : null}
+        {item.actions.edit && item.actions.editUrl ? <Link href={item.actions.editUrl} className="min-h-9 border border-slate-200 px-3 py-2 text-center text-xs font-black text-slate-600">{item.frameReview ? '管理头像框' : '修改资料'}</Link> : null}
         {item.actions.reject ? <button type="button" onClick={onReject} disabled={busy} className="min-h-9 border border-red-200 px-3 py-2 text-xs font-black text-red-700 disabled:opacity-50">拒绝</button> : null}
         {item.actions.approve ? <button type="button" onClick={onApprove} disabled={busy} className="min-h-9 bg-emerald-700 px-3 py-2 text-xs font-black text-white disabled:opacity-50">通过</button> : null}
         {item.actions.delete ? <button type="button" onClick={onDelete} disabled={busy} className="min-h-9 border border-red-300 px-3 py-2 text-xs font-black text-red-800 disabled:opacity-50">删除</button> : null}

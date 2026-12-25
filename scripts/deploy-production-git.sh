@@ -121,6 +121,10 @@ legacy_instagram_worker_was_running=false
 legacy_web_stopped=false
 legacy_web_was_running=false
 PNPM_CMD=()
+packet_http_managed=false
+packet_http_stopped=false
+packet_http_initial_drain_in_progress=false
+
 
 prune_worktrees() {
   [ "${deploy_lock_acquired}" = true ] || return 0
@@ -605,6 +609,19 @@ on_exit() {
     fi
   fi
 
+  if [ "${deployment_succeeded}" != true ] && [ "${packet_http_managed}" = true ] &&
+     [ "${packet_http_stopped}" = true ] && [ "${safe_previous_release_verified}" = true ] &&
+     [ "$active_target" = "$previous_normalized" ] && [ ! -e "$db_maintenance_hold_file" ]; then
+    packet_http_start "$previous_sha" || echo "PACKET_HTTP_ROLLBACK_REQUIRES_RECOVERY=YES" >&2
+  elif [ "${deployment_succeeded}" != true ] && [ "${packet_http_initial_drain_in_progress}" = true ] &&
+       [ "${database_migration_started}" != true ] && [ "${release_switched}" != true ] &&
+       [ "${safe_previous_release_verified}" = true ] && [ "$active_target" = "$previous_normalized" ] &&
+       [ ! -e "$db_maintenance_hold_file" ]; then
+    # Keep the deployment aborted even if the unchanged old service can be recovered.
+    packet_http_recover_failed_initial_stop "$previous_sha" "$previous_normalized" "$APP_PORT" ||
+      echo "PACKET_HTTP_FAILED_DRAIN_REQUIRES_OPERATOR_RECOVERY=YES" >&2
+  fi
+
   if [ -d "${release_dir}" ] && [ "${deployment_succeeded}" != true ]; then
     printf '%s\n' "${DEPLOY_SHA}" > "${release_dir}/.deploy-failed" || true
   fi
@@ -824,6 +841,35 @@ for required_path in package.json pnpm-lock.yaml server.ts ecosystem.config.js p
   test -e "${release_dir}/${required_path}" || die "Release is missing required path: ${required_path}"
 done
 
+deploy_prescription_title_floor_allows "$shared_dir" "$release_dir" ||
+  die "Candidate cannot read previously enabled lyric title schedules."
+title_writes_previous="$(deploy_prescription_title_writes_flag "$previous_target")" || die "Previous title write flag is indeterminate."
+title_writes_candidate="$(deploy_prescription_title_writes_flag "$release_dir")" || die "Candidate title write flag is indeterminate."
+if [ "$title_writes_candidate" = 1 ]; then
+  deploy_prescription_title_reader_present "$release_dir" || die "Title writer lacks reader capability."
+fi
+if [ "$title_writes_previous" = 0 ] && [ "$title_writes_candidate" = 1 ]; then
+  deploy_prescription_title_writes_first_enable_allowed "$db_mode" "${FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES:-0}" "$previous_sha" "$EXPECTED_PRODUCTION_SHA" "$previous_target" "$release_dir" ||
+    die "First lyric title write requires protected skip-db approval and a compatible exact live reader."
+fi
+
+# Any first prescription activation must be explicit, pinned, and app-only.
+prescription_previous="$(deploy_special_prescription_web_flag "$previous_target")" || die "Previous prescription runtime flag is indeterminate."
+prescription_candidate="$(deploy_special_prescription_web_flag "$release_dir")" || die "Candidate prescription runtime flag is indeterminate."
+if [ "$prescription_previous" = 0 ] && [ "$prescription_candidate" = 1 ]; then
+  [ "$db_mode" = skip-db ] && [ "${FIRST_SPECIAL_PRESCRIPTION_ENABLE:-0}" = 1 ] &&
+    [ "$previous_sha" = 8ab5d9fd8d7f1395d4ccbc800d60656b301a59c9 ] ||
+    die "First prescription activation requires protected skip-db approval and the reviewed live base."
+fi
+
+# Reject an unreviewed first activation before any database phase or live switch.
+salary_previous_flag="$(deploy_frame_salary_web_flag "$previous_target")" || die "Previous Web creator salary flag is indeterminate."
+salary_candidate_flag="$(deploy_frame_salary_web_flag "$release_dir")" || die "Candidate Web creator salary flag is indeterminate."
+salary_enable_floor='fedddab1c078be545a9414eddd09bf70c46fd0e6'
+salary_explicit_approval="${FIRST_CREATOR_SALARY_ENABLE:-0}"
+deploy_frame_salary_first_enable_allowed "$salary_previous_flag" "$salary_candidate_flag" "$db_mode" "$salary_explicit_approval" "$previous_sha" "$salary_enable_floor" \
+  || die "First creator salary activation requires explicit protected skip-db approval and exact reviewed live floor."
+
 log_step "4/8" "Install exact dependencies from the shared pnpm store and generate Prisma"
 pnpm_store_dir="${shared_dir}/pnpm-store"
 test -w "${shared_dir}" || die "Shared directory is not writable for the pnpm store."
@@ -937,6 +983,13 @@ if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APP
     deploy_verify_reviewed_shun_b2_drift "$?" || die "Installed schema drifted before the code-only switch."
   fi
   db_mode=skip-db
+fi
+
+# Only manage an intentionally enabled worker; first rollout leaves gateway unchanged.
+if systemctl is-enabled --quiet ecfc-packet-http.service 2>/dev/null; then
+  packet_http_initial_drain_in_progress=true
+  packet_http_stop || die "Unable to drain the isolated packet service; no migration or release switch attempted."
+  packet_http_initial_drain_in_progress=false
 fi
 
 if [ "${db_mode}" = skip-db ]; then
@@ -1191,7 +1244,13 @@ try {
     env: {
       ...app.env,
       NODE_ENV: 'production',
-      ...(appName === 'easonfansclub' ? { PORT: port } : {}),
+      ...(appName === 'easonfansclub' ? {
+        PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
+      } : {}),
+      ...(appName === 'easonfansclub' ? {
+        DAILY_PRESCRIPTION_SPECIAL_V2: app.env?.DAILY_PRESCRIPTION_SPECIAL_V2 === "1" ? "1" : "0",
+        DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: app.env?.DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES === "1" ? "1" : "0",
+      } : {}),
       DEPLOY_SHA: releaseSha,
       DATABASE_URL: databaseUrl,
       DEPLOY_DB_MAINTENANCE_HOLD_FILE: dbMode === 'skip-db' ? maintenanceHoldFile : '',
@@ -1217,6 +1276,20 @@ NODE
   [ "${pm2_exit}" -eq 0 ] || return "${pm2_exit}"
   for attempt in $(seq 1 30); do
     if read_pm2_snapshot "${app_name}" && pm2_is_current_release "${app_name}" "${release_sha}"; then
+      if [ "$app_name" = "$PM2_APP_NAME" ]; then
+        local salary_target_flag
+        salary_target_flag="$(deploy_frame_salary_web_flag "$(deploy_current_target "$current_link")")" || return 1
+        if ! deploy_frame_salary_web_proc_matches "$pm2_pid" "$salary_target_flag"; then sleep 1; continue; fi
+        echo "CREATOR_SALARY_WEB_FLAG=$salary_target_flag"
+        local prescription_target_flag
+        prescription_target_flag="$(deploy_special_prescription_web_flag "$(deploy_current_target "$current_link")")" || return 1
+        if ! deploy_special_prescription_web_proc_matches "$pm2_pid" "$prescription_target_flag"; then sleep 1; continue; fi
+        echo "SPECIAL_PRESCRIPTION_WEB_FLAG=$prescription_target_flag"
+        local title_writes_target_flag
+        title_writes_target_flag="$(deploy_prescription_title_writes_flag "$(deploy_current_target "$current_link")")" || return 1
+        if ! deploy_prescription_title_writes_proc_matches "$pm2_pid" "$title_writes_target_flag"; then sleep 1; continue; fi
+        echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_WEB_FLAG=$title_writes_target_flag"
+      fi
       echo "PM2_RELEASE_SHA_MATCH app=${app_name} sha=${release_sha}"
       # systemd starts PM2 with `pm2 resurrect`, which only restores the dump
       # written by `pm2 save`. Persist here, at the single choke point every
@@ -1227,8 +1300,13 @@ NODE
       # deploy (root cause of the 2026-11-28 SHUN_ITEMS_ENABLED incident).
       if pm2 save >/dev/null 2>&1; then
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
+        if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then
+          deploy_prescription_title_writes_dump_matches "$title_writes_target_flag" || return 1
+          echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PM2_DUMP_FLAG=$title_writes_target_flag"
+        fi
       else
         echo "WARN_PM2_SAVE_FAILED resurrect snapshot may be stale" >&2
+        if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" || "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then return 1; fi
       fi
       return 0
     fi
@@ -1339,6 +1417,19 @@ verify_restored_release() {
 }
 
 rollback_release() {
+  if [ "${packet_http_managed}" = true ]; then
+    packet_http_stop || return 1
+  fi
+  deploy_prescription_title_floor_allows "$shared_dir" "$previous_target" || {
+    echo "Automatic rollback target cannot read lyric title schedules." >&2
+    return 1
+  }
+  if [ "${prescription_previous:-0}" != "${prescription_candidate:-0}" ]; then
+    (cd "$release_dir" && NODE_ENV=production timeout 30s node scripts/special-prescription-production-preflight.mjs) || {
+      echo "Prescription flag changed and the empty schedule could not be reconfirmed; automatic rollback blocked." >&2
+      return 1
+    }
+  fi
   local previous_sha
   assert_release_valid "${previous_target}" || {
     echo "Previous release is no longer a valid rollback target: ${previous_target}" >&2
@@ -1414,6 +1505,7 @@ if [ "${db_mode}" = shun-column-only ]; then
   cd "${APP_DIR}"
   remove_release "${release_dir}" || die "Unable to clean schema-only temporary worktree."
   release_dir=""
+  packet_http_start "$previous_sha" || die "Schema-only deployment succeeded; packet runtime requires recovery."
   deployment_succeeded=true
   exit 0
 fi
@@ -1439,6 +1531,39 @@ elif [ "${shun_pack_normal}" = true ]; then
   deploy_publish_shun_release_pair "${APP_DIR}" "${previous_target}" "${release_dir}" "${previous_sha}" "${DEPLOY_SHA}" \
     || die "The compatible Shun release pair could not be published."
   echo "SHUN_PACK_LISTING=PRESERVED"
+fi
+if [ "$salary_explicit_approval" = 1 ]; then
+  check_health "$previous_target" "$previous_sha" || die "Previous Web/Worker eligibility writers are not verified."
+  read_pm2_snapshot "$PM2_APP_NAME" && deploy_frame_salary_web_proc_matches "$pm2_pid" 0 allow-absent \
+    || die "Previous Web creator salary flag is not verified OFF."
+  [ "$(readlink -f "$previous_target/.env")" = "$shared_env_real" ] &&
+    [[ ! -e "$previous_target/.env.local" && ! -e "$previous_target/.env.production" && ! -e "$previous_target/.env.production.local" ]] \
+    || die "Previous Web env is not the verified shared configuration."
+  # Revalidate actual admin v1, the covered week and recent managed cron just before the switch.
+  # Use the exact still-live OFF release; the preflight only reads.
+  ( cd "$previous_target" && NODE_ENV=production timeout 35s node --import tsx scripts/frame-salary-baseline.ts scheduler-preview 2026-12-21 "$previous_sha" 1 ) \
+    || die "Fresh first creator salary policy/cron proof failed; no runtime switch attempted."
+  echo "FIRST_CREATOR_SALARY_PREFLIGHT=PASS"
+fi
+if [ "$prescription_previous" != "$prescription_candidate" ]; then
+  (cd "$release_dir" && NODE_ENV=production timeout 30s node scripts/special-prescription-production-preflight.mjs) ||
+    die "Special prescription migration/empty-schedule proof failed; no runtime switch attempted."
+  echo "SPECIAL_PRESCRIPTION_FLAG_PREFLIGHT=PASS"
+fi
+if [ "$title_writes_previous" = 0 ] && [ "$title_writes_candidate" = 1 ]; then
+  read_pm2_snapshot "$PM2_APP_NAME" && deploy_prescription_title_writes_proc_matches "$pm2_pid" 0 ||
+    die "Live title writes are not verified OFF."
+  echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PREVIOUS_WEB_FLAG=0"
+  deploy_prescription_title_writes_dump_matches 0 ||
+    die "The previous Web reboot snapshot does not verify title writes OFF."
+  echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PREVIOUS_PM2_DUMP_FLAG=0"
+  # Existing health verification here checks SHA and both live PM2 processes.
+  # The Web process was started by the previous reader build, with explicit OFF.
+  check_health "$previous_target" "$previous_sha" ||
+    die "Compatible live reader is not healthy; no lyric title writes enabled."
+  deploy_prescription_title_floor_install "$shared_dir" "$previous_target" ||
+    die "Unable to establish a persistent compatible rollback floor."
+  echo "SPECIAL_PRESCRIPTION_TITLE_READER_FLOOR=LYRIC_TITLE_READER_V1"
 fi
 atomic_switch "${release_dir}"
 release_switched=true
@@ -1538,6 +1663,13 @@ if [ "${db_mode}" = full ]; then
     print_health_diagnostics
     rollback_release || die "Worker health failed and automatic rollback also failed."
     die "Worker health failed; previous release was restored."
+  fi
+fi
+
+if [ "${packet_http_managed}" = true ]; then
+  if ! packet_http_start "${DEPLOY_SHA}"; then
+    rollback_release || die "Packet listener failed and automatic rollback also failed."
+    die "Packet listener failed its release verification; previous release restored."
   fi
 fi
 

@@ -1,0 +1,52 @@
+name: Angel Gift announced preview QA
+
+on:
+  pull_request:
+    paths:
+      - 'lib/pharmacy.ts'
+      - 'lib/angel-gift-cd-live-delivery.ts'
+      - 'components/AngelGiftClient.tsx'
+      - 'app/api/angel-gift/**'
+      - 'tests/angel-gift-cd-binding.mysql.integration.ts'
+      - 'tests/angel-gift-cd-browser.test.ts'
+      - '.github/workflows/angel-gift-upcoming-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-preview-ci
+          MYSQL_DATABASE: ecfc_cd_binding_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Current schema, isolated authentication and preview policy
+        env:
+          DATABASE_URL: mysql://root:isolated-preview-ci@127.0.0.1:3306/ecfc_cd_binding_qa
+          CD_BINDING_MYSQL_QA: '1'
+        run: |
+          pnpm exec prisma db push --skip-generate
+          pnpm exec prisma generate
+          pnpm exec tsx --test tests/angel-gift-cd-binding.mysql.integration.ts
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Current and announced round integrated PC and mobile UI
+        env:
+          ANGEL_GIFT_CD_BROWSER: '1'
+          ANGEL_GIFT_CD_UPCOMING_ONLY: '1'
+        run: pnpm exec tsx --test tests/angel-gift-cd-browser.test.ts

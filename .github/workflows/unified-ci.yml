@@ -70,7 +70,7 @@ jobs:
   typecheck:
     name: TypeScript (tsc --noEmit)
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Checkout reviewed source
         uses: actions/checkout@v4
@@ -101,7 +101,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
-          pnpm exec tsc --noEmit
+          node scripts/typecheck-sharded.mjs
 
   eslint:
     name: ESLint (full repository)
@@ -379,7 +379,7 @@ jobs:
           set -euo pipefail
           pnpm exec prisma generate
           # Only this fresh CI service is initialized. No existing DB is reset.
-          pnpm exec prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/door-schema.sql"
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/door-schema.sql"
           pnpm exec prisma db execute --file "$RUNNER_TEMP/door-schema.sql" --schema prisma/schema.prisma
           node <<'NODE'
           const fs = require('node:fs'), crypto = require('node:crypto'), path = require('node:path')

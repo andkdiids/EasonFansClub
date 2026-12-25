@@ -19,7 +19,8 @@ const campaign = {
   cabinet:[publicBadge,{...publicBadge,id:'hidden',name:'未公开的勋章',imageUrl:'/must-not-load.svg',locked:true}],
   prizes:[{id:'prize',name:'测试勋章',probability:50,badge:publicBadge},{id:'points',name:'挂号费',probability:50}],
 }
-const baseline = {campaign,upcomingCampaign:null,campaignOptions:[{...campaign,availability:'AVAILABLE',remainingDraws:12}],isAuthenticated:true,
+const upcomingCampaign={...campaign,id:'scheduled-round',title:'Recording Sessions II',startsAt:'2027-01-01T04:00:00.000Z',description:'不应显示的预告简介',visualUrl:'/upcoming-must-not-load.svg',status:'SCHEDULED'}
+const baseline = {campaign,upcomingCampaign,campaignOptions:[{...campaign,availability:'AVAILABLE',remainingDraws:12}],isAuthenticated:true,
   user:{id:'test-account',balance:100,todayCount:0,totalCount:0},history:[],historyHasMore:true,
   duplicate:{total:0,required:null,byBadge:[],recyclableCount:0,recyclableTypeCount:0,recyclableReward:0}}
 const secondRound={...campaign,id:'round-two',title:'隔离环境 · 第二主题'}
@@ -29,6 +30,7 @@ const when = '2026-12-05T04:00:00.000Z'
 type Bundle = { js:string; css:string }
 async function loadBundle(base?:string):Promise<Bundle>{
   const old = base ? execFileSync('git',['show',base+':components/AngelGiftClient.tsx'],{encoding:'utf8'}) : null
+  const oldStage = old?.includes("@/components/AngelGiftStage'") && base ? execFileSync('git',['show',base+':components/AngelGiftStage.tsx'],{encoding:'utf8'}) : null
   const esbuild = createRequire(requireLocal.resolve('tsx/package.json'))('esbuild') as {
     build(options:Record<string,unknown>):Promise<{outputFiles:{path:string;text:string}[]}>
   }
@@ -40,8 +42,15 @@ async function loadBundle(base?:string):Promise<Bundle>{
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
     banner:{js:'var process = { env: {} };'},
-    plugins:old?[{name:'before',setup(b:{onLoad(options:{filter:RegExp},handler:(args:{path:string})=>unknown):void}){
+    plugins:old?[{name:'before',setup(b:{
+      onLoad(options:{filter:RegExp;namespace?:string},handler:(args:{path:string})=>unknown):void
+      onResolve(options:{filter:RegExp},handler:(args:{path:string})=>unknown):void
+    }){
       b.onLoad({filter:/AngelGiftClient\.tsx$/},args=>args.path===target?{contents:old,loader:'tsx',resolveDir:join(process.cwd(),'components')}:null)
+      if (oldStage) {
+        b.onResolve({filter:/^@\/components\/AngelGiftStage$/},()=>({path:'AngelGiftStage.tsx',namespace:'old-stage'}))
+        b.onLoad({filter:/.*/,namespace:'old-stage'},()=>({contents:oldStage,loader:'tsx',resolveDir:join(process.cwd(),'components')}))
+      }
     }}]:[],
   })
   return {js:result.outputFiles.find(x=>x.path.endsWith('.js'))!.text,css:result.outputFiles.find(x=>x.path.endsWith('.css'))?.text??''}
@@ -75,6 +84,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
         requests.push(path)
         return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90"><path fill="#dcaa6b" d="M45 4 78 17 85 59 45 85 11 63 6 21Z"/><circle fill="#574834" cx="45" cy="45" r="23"/><text fill="#f1e4c3" x="38" y="51">E</text></svg>'})
       }
+      if(path==='/api/angel-gift/draw-result')return route.fulfill({status:404,json:{ok:false,code:'DRAW_RESULT_PENDING'}})
       if(path==='/api/angel-gift/history')return route.fulfill({json:{ok:true,data:{items:[{kind:'DRAW',id:'paging-fixture',createdAt:when,drawCost:7,result:'较早的验收记录'}],hasMore:false}}})
       if(path==='/api/angel-gift'&&route.request().method()==='GET')return route.fulfill({json:{ok:true,data:{...baseline,campaign:secondRound,campaignOptions:altOptions}}})
       if(path==='/api/angel-gift'&&route.request().method()==='POST'){
@@ -102,8 +112,16 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
         const themeCard = view.page.locator('.angel-gift-campaign-card').first()
         assert.doesNotMatch(await themeCard.innerText(), /可参与|最多可抽|每次|当前主题/)
         const descriptionBox = await themeCard.locator('.angel-gift-campaign-description').boundingBox()
-        const dateBox = await themeCard.locator('time').boundingBox()
-        assert.ok(descriptionBox && dateBox && Math.abs(descriptionBox.x-dateBox.x)<2 && dateBox.y-descriptionBox.y-descriptionBox.height<12)
+        const dateBox = await themeCard.locator('.angel-gift-campaign-card-topline time').boundingBox()
+        const statusBox = await themeCard.locator('.angel-gift-campaign-status').boundingBox()
+        assert.ok(descriptionBox && dateBox && statusBox && dateBox.x > statusBox.x + statusBox.width && dateBox.y < descriptionBox.y)
+        const upcoming = view.page.getByRole('region',{name:'Recording Sessions II'})
+        const upcomingBox=await upcoming.boundingBox()
+        const cardBox=await themeCard.boundingBox()
+        assert.ok(upcomingBox && cardBox && upcomingBox.y >= cardBox.y + cardBox.height && upcomingBox.height <= 62)
+        assert.equal(await upcoming.locator('time').getAttribute('datetime'),upcomingCampaign.startsAt)
+        assert.equal(await upcoming.locator('img, p, button, a').count(),0)
+        assert.equal(view.requests.includes('/upcoming-must-not-load.svg'),false)
         assert.equal(await themeCard.getAttribute('aria-pressed'),'true')
         const visible = await view.page.locator('.angel-gift-page').innerText()
         assert.doesNotMatch(visible, /\b(?:Rx|Current prescriptions|Prescription Index|Angel's Gift)\b/i)
@@ -118,14 +136,12 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
         assert.equal(await view.page.locator('.angel-gift-heading').getByText('当前挂号费').count(),0)
         assert.equal(await view.page.locator('.angel-gift-panel-heading .angel-gift-label').count(),0)
         assert.doesNotMatch(visible, /暖光礼盒|有些药，不写在处方上|本期参与规则/)
-        const indexRows = await view.page.getByRole('list',{name:'公开概率'}).getByRole('listitem').all()
-        assert.equal(indexRows.length,2)
-        const [first, second] = await Promise.all(indexRows.map(item => item.boundingBox()))
-        assert.ok(first && second && first.x === second.x && second.y >= first.y + first.height && first.height <= 46)
-        assert.match(await indexRows[0].innerText(),/50\.00%/)
+        assert.equal(await view.page.getByRole('list',{name:'公开概率'}).count(),0,'the player page no longer shows odds, even when admin marks them public')
+        assert.doesNotMatch(visible,/概率|已收藏|本期处方索引/)
+        assert.ok(await view.page.locator('[data-cd-disc]').count()>0,'the rack and cabinet render genuine disc surfaces')
         assert.ok((await view.page.getByRole('button',{name:'执药 1 次'}).boundingBox())!.width>40)
-        const stage=await view.page.locator('[data-gift-phase=idle]').boundingBox()
-        assert.ok(stage && stage.height>=200 && stage.height<=300)
+        const stage=await view.page.locator('[data-stage]').boundingBox()
+        assert.ok(stage && stage.height>=240 && stage.height<=350)
         const giftBox = view.page.getByRole('region',{name:'E院药房'})
         const skipBox = await giftBox.getByText('跳过动画',{exact:true}).boundingBox()
         const feeBox = await giftBox.getByText(/每次消耗/).boundingBox()
@@ -160,9 +176,10 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       const stageBox = await crowded.page.getByRole('region',{name:'E院药房'}).boundingBox()
       const cabinetBox = await crowded.page.getByRole('region',{name:'本期药柜'}).boundingBox()
       assert.ok(stageBox && cabinetBox && Math.abs(stageBox.x-cabinetBox.x)<2 && Math.abs(stageBox.width-cabinetBox.width)<2 && cabinetBox.y>=stageBox.y+stageBox.height)
-      const tileBoxes = await crowded.page.locator('.angel-gift-cabinet-item').evaluateAll(items=>items.map(el=>({x:el.getBoundingClientRect().x,y:el.getBoundingClientRect().y})))
-      assert.equal(tileBoxes.length,18)
-      assert.equal(new Set(tileBoxes.filter(tile=>Math.abs(tile.y-tileBoxes[0].y)<1).map(tile=>tile.x)).size,name==='webkit'?3:6)
+      const cabinet = crowded.page.getByRole('region',{name:'本期药柜'})
+      const firstRowCount = await cabinet.locator('[data-cd-shelf-row]').first().locator('[data-cabinet-cd]').count()
+      assert.equal(await cabinet.locator('[data-cabinet-cd]').count(),18)
+      assert.ok(name==='webkit'?firstRowCount===3:firstRowCount>=4&&firstRowCount<=8)
       if(evidence)await crowded.page.screenshot({path:join(evidence,'crowded-'+name+'.png'),fullPage:true})
       await crowded.context.close()
 
@@ -170,7 +187,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       const {page}=view
       await page.getByRole('button',{name:'加载更多记录'}).click()
       await page.getByText('较早的验收记录').waitFor()
-      await page.getByRole('button',{name:'查看测试勋章勋章卡'}).click()
+      await page.getByRole('button',{name:'查看测试勋章勋章卡',exact:true}).click()
       const floating = page.getByRole('dialog',{name:'测试勋章勋章收藏卡'})
       await floating.locator('canvas').first().waitFor({state:'attached'})
       assert.equal(await floating.getByRole('heading').count(),0)
@@ -183,15 +200,30 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({state:'hidden'})
       await page.getByRole('button',{name:'执药 1 次'}).dblclick()
-      await page.locator('[data-gift-phase=waiting]').waitFor()
+      await page.getByText('正在确认执药结果',{exact:true}).waitFor()
       assert.equal(view.postCount(),1)
       assert.equal(await page.getByRole('alert').count(),0)
       assert.equal(await page.getByRole('dialog').count(),0)
-      assert.equal(await page.locator('[data-gift-phase=revealing]').count(),0)
+      assert.equal(await page.locator('[data-stage=REWARD_EJECTING]').count(),0)
+      const discStage = page.getByRole('region',{name:'天使的礼物 CD 收藏架'})
+      await discStage.scrollIntoViewIfNeeded()
+      await discStage.evaluate((element) => {
+        const phases = new Set<string>()
+        new MutationObserver(() => {
+          const phase = element.getAttribute('data-stage')
+          const bounds = element.getBoundingClientRect()
+          if (phase && bounds.height > 0 && bounds.bottom > 0 && bounds.top < window.innerHeight) {
+            phases.add(phase)
+            element.setAttribute('data-qa-phases', [...phases].join(' '))
+          }
+        }).observe(element,{attributes:true,attributeFilter:['data-stage']})
+      })
       view.release()
-      await page.locator('[data-gift-phase=opening]').waitFor()
+      // The short stages can pass between WebKit locator actionability polls.
+      // Verify real, visible stage transitions with a native observer installed before the receipt.
+      await page.waitForFunction(() => document.querySelector('[data-qa-phases~="OPENING"]') !== null)
       if(evidence)await page.screenshot({path:join(evidence,'opening-'+name+'.png')})
-      await page.locator('[data-gift-phase=revealing]').waitFor()
+      await page.waitForFunction(() => document.querySelector('[data-qa-phases~="REWARD_EJECTING"]') !== null)
       if(evidence)await page.screenshot({path:join(evidence,'reveal-'+name+'.png')})
       await page.getByRole('dialog').waitFor()
       await page.getByRole('button',{name:'关闭结果'}).click()
@@ -212,7 +244,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
       const ids=lost.requests.filter(x=>x.startsWith('draw-'))
       assert.equal(ids.length,2)
       assert.equal(ids[0],ids[1])
-      assert.equal(await lost.page.locator('[data-gift-phase=opening]').count(),0)
+      assert.equal(await lost.page.locator('[data-stage=OPENING]').count(),0)
       const lostVideo=lost.page.video()
       await lost.context.close()
       if(evidence&&lostVideo)await lostVideo.saveAs(join(evidence,'recovery-'+name+'.webm'))
@@ -222,7 +254,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
         const second=await race.context.newPage()
         await second.goto(origin)
         await race.page.getByRole('button',{name:'执药 1 次'}).click()
-        await race.page.locator('[data-gift-phase=waiting]').waitFor()
+        await race.page.getByText('正在确认执药结果',{exact:true}).waitFor()
         await second.getByRole('button',{name:'恢复上次结果'}).click()
         await second.getByRole('alert').getByText(/另一个窗口/).waitFor()
         assert.equal(race.postCount(),1)

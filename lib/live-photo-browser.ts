@@ -1,3 +1,4 @@
+import { setCurrentDocumentUploadView } from './web-account-upload-view'
 import {
   classifySelection,
   detectImageContainer,
@@ -45,6 +46,50 @@ export function livePhotoFailureText(code?: string) {
   return (code && LIVE_PHOTO_FAILURE_MESSAGES[code]) || '实况照片处理失败，可重试或作为普通图片上传'
 }
 
+export const LIVE_PHOTO_STATIC_NOTICE = '未能讀取實況效果，已自動轉為普通圖片。'
+export const LIVE_PHOTO_ATTEMPT_MS = 90_000
+const LIVE_PHOTO_PROBE_MS = 2500
+
+/** Race the operation as well as aborting its I/O: Blob reads and some
+ * WebViews' stalled fetch/body reads do not reliably observe AbortSignal. */
+export async function withLivePhotoDeadline<T>(
+  work: (signal: AbortSignal) => Promise<T>,
+  outer?: AbortSignal,
+  timeoutMs = LIVE_PHOTO_ATTEMPT_MS,
+): Promise<T> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let unbind = () => {}
+  const stopped = new Promise<never>((_, reject) => {
+    const stop = (code: 'ABORTED' | 'TIMEOUT') => {
+      reject(new LivePhotoClientError(code, code === 'TIMEOUT' ? '媒体处理超时' : '处理已取消'))
+      controller.abort()
+    }
+    if (outer?.aborted) { stop('ABORTED'); return }
+    const abort = () => stop('ABORTED')
+    outer?.addEventListener('abort', abort, { once: true })
+    unbind = () => outer?.removeEventListener('abort', abort)
+    timer = setTimeout(() => stop('TIMEOUT'), timeoutMs)
+  })
+  try {
+    return await Promise.race([stopped, Promise.resolve().then(() => {
+      if (controller.signal.aborted) throw new LivePhotoClientError('ABORTED', '处理已取消')
+      return work(controller.signal)
+    })])
+  } finally {
+    clearTimeout(timer)
+    unbind()
+  }
+}
+
+export function discardUnattachedLivePhoto(assetId: string) {
+  // Only server-acknowledged assets from this pending slot are eligible. The
+  // existing owner-only route refuses assets already referenced by posts/drafts.
+  void withLivePhotoDeadline(signal => fetch('/api/media/live-photo/' + encodeURIComponent(assetId) + '/cancel', {
+    method: 'POST', cache: 'no-store', signal,
+  }), undefined, 5_000).catch(() => undefined)
+}
+
 export type LivePhotoUploadResult = { assetId: string; status: string }
 
 /** XHR is used deliberately: fetch has no reliable upload progress in browsers. */
@@ -72,6 +117,7 @@ export function uploadLivePhotoMedia(params: {
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/api/media/live-photo', true)
+    setCurrentDocumentUploadView(xhr)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) params.onProgress?.(Math.min(99, Math.round(event.loaded / event.total * 100)))
     }
@@ -91,7 +137,9 @@ export function uploadLivePhotoMedia(params: {
       params.onProgress?.(100)
       resolve({ assetId: payload.asset.id, status: payload.asset.status || 'PROCESSING' })
     }
-    params.signal?.addEventListener('abort', () => xhr.abort(), { once: true })
+    const abort = () => xhr.abort()
+    params.signal?.addEventListener('abort', abort, { once: true })
+    xhr.onloadend = () => params.signal?.removeEventListener('abort', abort)
     xhr.send(form)
   })
 }
@@ -211,6 +259,7 @@ function isWebmContainer(bytes: Uint8Array) {
 }
 
 export type DetectedMedia = ClassifiedSelection & {
+  gifDetected?: boolean
   file: File
   /** MOV/MP4 that belongs to this still (Apple pairing across one selection). */
   pairedVideo?: File
@@ -224,21 +273,26 @@ export type DetectedMedia = ClassifiedSelection & {
  * photos are recognised from their XMP offset, Apple pairs from the shared
  * content identifier.
  */
-export async function detectSelectedMedia(files: readonly File[]): Promise<{ items: DetectedMedia[]; summary: SelectionSummary }> {
-  const heads = await Promise.all(files.map(readHead))
-  const tails = await Promise.all(heads.map((head, index) => (
-    detectVideoContainer(head) === 'unknown' ? undefined : readTail(files[index])
-  )))
-  const identifiers = await Promise.all(heads.map((head,index)=>{
-    if(detectVideoContainer(head)!=='unknown')return readAppleFileIdentifier(files[index],readAppleVideoIdentifier,head,tails[index])
-    if(detectImageContainer(head)==='heic')return readAppleFileIdentifier(files[index],readAppleStillIdentifier,head)
-    return undefined
-  }))
+export async function detectSelectedMedia(files: readonly File[], normalizeGif=false): Promise<{ items: DetectedMedia[]; summary: SelectionSummary }> {
+  const heads = await Promise.all(files.map(file => withLivePhotoDeadline(() => readHead(file), undefined, LIVE_PHOTO_PROBE_MS)
+    .catch(() => new Uint8Array())))
+  const inspected = await Promise.all(heads.map((head, index) => withLivePhotoDeadline(async () => {
+    const file = files[index]
+    const video = detectVideoContainer(head) !== 'unknown'
+    const tail = video ? await readTail(file) : undefined
+    const identifier = video || detectImageContainer(head) === 'heic'
+      ? await readAppleFileIdentifier(file, video ? readAppleVideoIdentifier : readAppleStillIdentifier, head, tail)
+      : undefined
+    return { tail, identifier }
+  }, undefined, LIVE_PHOTO_PROBE_MS).catch(() => ({ tail: undefined, identifier: undefined }))))
+  const tails = inspected.map(item => item.tail)
+  const identifiers = inspected.map(item => item.identifier)
+  const gifSignatures = heads.map(head=>normalizeGif&&head.length>=6?/^GIF8[79]a$/.test(String.fromCharCode(...head.subarray(0,6))):undefined)
   const classified = classifySelection(heads.map((head, index) => ({
     head,
     tail: tails[index],
     size: files[index].size,
-    mime: files[index].type,
+    mime: gifSignatures[index]?'image/gif':files[index].type,
     appleIdentifier: identifiers[index],
   })))
   const items = classified.map((item, index): DetectedMedia => {
@@ -246,7 +300,8 @@ export async function detectSelectedMedia(files: readonly File[]): Promise<{ ite
     return {
       ...item,
       ...(webm ? { kind: 'video', webm } : {}),
-      file: files[index],
+      ...(gifSignatures[index]!==undefined?{gifDetected:gifSignatures[index]}:{}),
+      file: gifSignatures[index]&&(files[index].type!=='image/gif'||!/\.gif$/i.test(files[index].name))?new File([files[index]],files[index].name+'.gif',{type:'image/gif',lastModified:files[index].lastModified}):files[index],
       pairedVideo: item.pairedVideoIndex === undefined ? undefined : files[item.pairedVideoIndex],
     }
   })

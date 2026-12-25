@@ -140,13 +140,21 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   const qaStart = actualUnifiedCi.indexOf('\n  anywhere-door-mysql-http:')
   assert.ok(qaStart > 0, 'real preview HTTP checks remain an additional independent gate')
   const qaJob = actualUnifiedCi.slice(qaStart).trim()
-  assert.equal(createHash('sha256').update(qaJob).digest('hex'), '66f39e91ce34a28edd510416489e14dc98724cdfeaad3de4bee482d255875a0c', 'exact reviewed non-production MySQL/HTTP job')
+  assert.equal(createHash('sha256').update(qaJob).digest('hex'), '21aba9b90afe6740042cb4181dfdd6c06ad8ac8f5efba298f76ce50dcf7e9fa6', 'exact reviewed non-production MySQL/HTTP job')
   assert.match(qaJob, /mysql:8\.4/)
   assert.match(qaJob, /127\.0\.0\.1:33389:3306/)
   assert.match(qaJob, /--from-empty --to-schema-datamodel prisma\/schema\.prisma/)
   assert.match(qaJob, /tests\/anywhere-door-feed-preview\.mysql\.integration\.ts/)
   assert.doesNotMatch(qaJob, /secrets\.|pm2 |migrate deploy|migrate reset|db push|contents: write/)
+  // Preserve every historic gate while allowing the reviewed, all-root
+  // TypeScript split to use fresh compiler processes instead of OOMing.
   const expectedExistingGates = expectedUnifiedCi.replace(
+    'name: TypeScript (tsc --noEmit)\n    runs-on: ubuntu-22.04\n    timeout-minutes: 20',
+    'name: TypeScript (tsc --noEmit)\n    runs-on: ubuntu-22.04\n    timeout-minutes: 35',
+  ).replace(
+    '          pnpm exec tsc --noEmit\n',
+    '          node scripts/typecheck-sharded.mjs\n',
+  ).replace(
     '          name: test-shard-${{ matrix.shard }}\n',
     '          name: test-shard-${{ matrix.shard }}\n          # A rerun must replace its own shard report, not merge with stale failures.\n          overwrite: true\n',
   )
@@ -168,7 +176,7 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   const reviewedStaging = source('.github/workflows/publish-android-rc11.yml')
   assert.equal(createHash('sha256').update(reviewedStaging.replace(/\r\n/g, '\n')).digest('hex'), 'f01fb2d5f7ced9ef7765157e0a2514937c9a8d5f7e6e685f426050cfe7c6aa92', 'reviewed Android staging workflow must not change without updating this guard')
   const reviewedMetadata = source('.github/workflows/configure-android-version.yml')
-  assert.equal(createHash('sha256').update(reviewedMetadata.replace(/\r\n/g, '\n')).digest('hex'), '4d3a3dae74a4f489b7cf7bb8657213cb9ee1857a722089fe8e9189d17a4a7516', 'reviewed Android metadata workflow must not change without updating this guard')
+  assert.equal(createHash('sha256').update(reviewedMetadata.replace(/\r\n/g, '\n')).digest('hex'), '8a2a05299560c2f116ea88ac86205e759c9050c6e7351fc0a76e492a745a30ff', 'reviewed Android metadata workflow must not change without updating this guard')
 })
 
 test('reviewed RC14 diagnostics retain exact main identity and read-only production checks', () => {

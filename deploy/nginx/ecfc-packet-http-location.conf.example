@@ -1,0 +1,45 @@
+# Include inside BOTH trusted HTTPS server blocks only after readiness checks.
+location = /api/redemption-codes/packets {
+    limit_req zone=ecfc_packet_requests burst=32 nodelay;
+    limit_req_status 503;
+    limit_conn ecfc_packet_connections 12;
+    limit_conn_status 503;
+    client_max_body_size 8k;
+    client_body_timeout 8s;
+    proxy_request_buffering on;
+    proxy_connect_timeout 2s;
+    proxy_send_timeout 12s;
+    proxy_read_timeout 35s;
+    proxy_next_upstream off;
+    proxy_intercept_errors off;
+    # Whitelist client request semantics; never forward internal Next headers.
+    proxy_pass_request_headers off;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-ECFC-Client-IP $remote_addr;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header Referer $http_referer;
+    proxy_set_header Sec-Fetch-Site $http_sec_fetch_site;
+    proxy_set_header Sec-Fetch-Mode $http_sec_fetch_mode;
+    proxy_set_header Sec-Fetch-Dest $http_sec_fetch_dest;
+    proxy_set_header Content-Type $http_content_type;
+    proxy_set_header Accept $http_accept;
+    proxy_set_header User-Agent $http_user_agent;
+    proxy_set_header X-ECFC-Account-Container $http_x_ecfc_account_container;
+    proxy_set_header X-ECFC-Account-Generation $http_x_ecfc_account_generation;
+    proxy_set_header X-ECFC-Account-Legacy-Owner $http_x_ecfc_account_legacy_owner;
+    proxy_set_header X-ECFC-Account-Legacy-Session $http_x_ecfc_account_legacy_session;
+    proxy_pass http://127.0.0.1:3012;
+    error_page 502 503 504 = @ecfc_packet_busy;
+}
+location @ecfc_packet_busy {
+    default_type application/json;
+    add_header Cache-Control "private, no-store" always;
+    add_header Retry-After 3 always;
+    return 503 '{"ok":false,"code":"PACKET_BUSY","message":"活动火爆，请稍后再试。"}';
+}

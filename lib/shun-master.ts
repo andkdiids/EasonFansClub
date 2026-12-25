@@ -389,11 +389,12 @@ export async function shunStartExclusive(actorId: string, options: {
 export async function shunAdvanceExclusive(id: string, action: { viewerId: string; choice: unknown; round: number; receivedAt?: Date } | null,
   clock = () => new Date()) {
   if (!canServiceExistingShunPack()) throw new ShunError('DISABLED', '专属挑战暂未开放。')
-  return shunTransaction(async tx => {
+  const { challenge, badgeUsers } = await shunTransaction(async tx => {
+    const badgeUsers: string[] = []
     // Use the same settings lock as ordinary takes for reservations and quota conversion.
     await settings(tx)
     const now = clock()
-    return advanceShunExclusiveChallenge(tx, id, now, action, async (actorId, day) => {
+    const challenge = await advanceShunExclusiveChallenge(tx, id, now, action, async (actorId, day) => {
       const changed = await tx.shunItemDaily.updateMany({
         where: { userId: actorId, day, extraAttemptsUsed: { gt: 0 } },
         data: { extraAttemptsUsed: { decrement: 1 } },
@@ -403,8 +404,14 @@ export async function shunAdvanceExclusive(id: string, action: { viewerId: strin
       // Recheck actual losses under the same lock; never double count our own reservation.
       const quota = await shunReceiveQuota(tx, originalDay, [targetId], false)
       return shunReceiveQuotaUsed(quota, targetId) < SHUN_DAILY_RECEIVE_LIMIT
-    })
+    }, (actorId, targetId) => badgeUsers.push(actorId, targetId))
+    return { challenge, badgeUsers }
   })
+  // Only a newly committed, opponent-funded settlement refreshes both badges.
+  for (const account of badgeUsers) {
+    void triggerBadgeEvaluation(account, 'SHUN_MASTER_SETTLED').catch(() => false)
+  }
+  return challenge
 }
 
 async function receiveQuotas(tx: Pick<Tx, 'shunMasterRound' | 'shunItemRoundEffect' | 'shunExclusiveChallenge'>, day: string, ids: string[]) {

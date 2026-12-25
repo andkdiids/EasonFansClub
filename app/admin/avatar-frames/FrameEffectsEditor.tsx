@@ -1,4 +1,6 @@
 'use client'
+
+import { FrameEffectPngEditor } from './FrameEffectPngEditor'
 import { useState } from 'react'
 import { AvatarFramePreview } from '@/components/avatar/AvatarFramePreview'
 import type { AvatarFramePlacement } from '@/lib/avatar-frame'
@@ -22,6 +24,7 @@ export function defaults(type:Kind): Layer {
  return normalize({enabled:true,effects:[{type,color,layer:['BREATHING_GLOW','AURORA_FLOW'].includes(type)?'BACK':'FRONT'}]}).effects[0]
 }
 export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
+ pngOverlayUploads?:boolean
  frames: {id:string;name:string;effects?:Config}[]
  form: AvatarFramePlacement & {imageUrl:string;name:string;effects:Config}
  avatarUrl?:string|null
@@ -124,7 +127,7 @@ export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
         <input className="block w-full" type="range" min={min} max={max} step={step} value={Number(layer[key])} onChange={e=>update({[key]:Number(e.target.value)})}/>
        </label>)}
       </div>
-      {particles&&<label className="block">自定义透明 PNG · 正方形 128–512px，≤512KB<input className="block w-full" type="file" accept="image/png" onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f);e.target.value=''}}/></label>}
+      {particles&&<label className="block">自定义透明 PNG · 宽高各 128–2048px，保留原比例，≤512KB<input className="block w-full" type="file" accept="image/png" onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f);e.target.value=''}}/></label>}
       {layer.assetUrl&&<button type="button" onClick={()=>update({assetUrl:null})}>恢复内置素材</button>}
       {error&&<p role="alert">{error}</p>}
       <button type="button" onClick={()=>{items[index]=defaults(layer.type);change(items)}}>恢复默认参数</button>
@@ -132,5 +135,11 @@ export function FrameEffectsEditor({frames,form,avatarUrl,onChange,onUpload}:{
     </div>
    </div>
   </>}
+  {Boolean(config.pngOverlays?.length) && <FrameEffectPngEditor
+    layers={config.pngOverlays ?? []}
+    uploadEnabled={false}
+    onChange={pngOverlays=>onChange({...config,enabled:pngOverlays.length ? true : config.enabled,pngOverlays})}
+    onUpload={onUpload}
+  />}
  </fieldset>
 }

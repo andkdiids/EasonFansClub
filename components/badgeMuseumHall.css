@@ -1,4 +1,9 @@
 /* Display-only overrides; user profile, badge tasks and existing global effects keep their defaults. */
+
+/* Fully occluded cards keep their original layout and phase. Exposed margins keep playing. */
+.badge-museum-page .badge-museum-item[data-museum-occluded] :is(.badge-shimmer-layer,.badge-exterior-halo,.badge-visual-sparkles i,.badge-name-display),
+.badge-museum-page .badge-museum-item[data-museum-occluded] .badge-name-display::after{animation-play-state:paused}
+
 .badge-museum-page .badge-center-heading{margin-bottom:10px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:none}
 .badge-museum-page .badge-center-heading h1{font-size:clamp(23px,3vw,36px)}
 .badge-museum-page .badge-museum-angel-gift-entry{margin-bottom:10px;padding-block:8px}

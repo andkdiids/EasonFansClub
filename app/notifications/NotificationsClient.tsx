@@ -1402,6 +1402,7 @@ export function NotificationsClient({
             initialContent={replyDrafts[itemKey] || ''}
             maxLength={REPLY_MAX_LENGTH}
             rich={item.replyTarget.kind === 'post'}
+            postId={item.replyTarget.kind==='post'?item.replyTarget.resourceId:undefined}
             submitting={sendingReply === itemKey}
             disabled={sendingReply === itemKey}
             onDraftChange={(content) => setReplyDrafts((current) => ({ ...current, [itemKey]: content }))}

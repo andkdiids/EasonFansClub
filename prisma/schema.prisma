@@ -930,6 +930,7 @@ model BadgeSeries {
 }
 
 model Badge {
+  cdMusic BadgeCdMusic?
   serialEdition BadgeSerialEdition?
   id                                String                       @id @default(cuid())
   name                              String                       @unique
@@ -939,6 +940,8 @@ model Badge {
   acquisitionDescription            String?                      @db.VarChar(500)
   acquisitionDescriptionCustomized  Boolean                      @default(false)
   iconUrl                           String?
+  motionAssetId                     String?                      @unique @db.VarChar(36)
+  MotionAsset                       BadgeGifAsset?                @relation(fields: [motionAssetId], references: [id], onDelete: SetNull)
   pointsCost                        Int?
   category                          BadgeCategory                @default(SYSTEM)
   visibility                        BadgeVisibility              @default(PUBLIC)
@@ -997,6 +1000,84 @@ model Badge {
   @@index([rarity])
   @@index([seriesId, sortOrder])
   @@index([availableFrom, availableUntil])
+}
+
+enum BadgeGifAssetState {
+  UPLOADING
+  QUEUED
+  PROCESSING
+  READY
+  REJECTED
+  FAILED
+  CANCELLED
+}
+
+model BadgeCdMusic {
+  clip BadgeCdClip?
+  badgeId String @id
+  songId String
+  startMs Int @default(0)
+  durationMs Int @default(60000)
+  enabled Boolean @default(false)
+  updatedAt DateTime @updatedAt
+  badge Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  song MusicSong @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@index([songId])
+}
+
+model BadgeCdClip {
+  badgeId String @id
+  revision String @unique
+  songId String
+  sourceRevision String
+  bindingUpdatedAt DateTime
+  assetKey String
+  assetEtag String
+  size Int
+  startMs Int
+  durationMs Int
+  excerptStartMs Int
+  excerptEndMs Int
+  expiresAt DateTime
+  evidenceRef String @db.VarChar(250)
+  approvedById String
+  approvedAt DateTime
+  binding BadgeCdMusic @relation(fields: [badgeId], references: [badgeId], onDelete: Cascade)
+}
+
+model BadgeGifAsset {
+  id                  String             @id @default(uuid()) @db.VarChar(36)
+  uploaderId          String             @db.VarChar(191)
+  targetBadgeId       String?            @db.VarChar(191)
+  sourceKey           String             @unique @db.VarChar(191)
+  sourceBytes         Int
+  sourceSha256        String?            @db.Char(64)
+  state               BadgeGifAssetState @default(UPLOADING)
+  nextAttemptAt       DateTime           @default(now())
+  attempts            Int                @default(0)
+  leaseToken          String?            @db.VarChar(36)
+  leaseUntil          DateTime?
+  failureCode         String?            @db.VarChar(48)
+  displayKey          String?            @unique @db.VarChar(191)
+  displayBytes        Int?
+  displaySha256       String?            @db.Char(64)
+  posterKey           String?            @unique @db.VarChar(191)
+  width               Int?
+  height              Int?
+  frameCount          Int?
+  durationCs          Int?
+  rawRepeatCount      Int?
+  metBytesTarget      Boolean?
+  verifiedAt          DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  Badge               Badge?
+
+  @@index([state, nextAttemptAt, id])
+  @@index([state, leaseUntil, id])
+  @@index([uploaderId, createdAt, id])
+  @@index([targetBadgeId, uploaderId, createdAt, id], map: "BadgeGifAsset_target_uploader_created_id_idx")
 }
 
 model BadgeRule {
@@ -1705,6 +1786,42 @@ model RegistrationDraft {
   @@index([expiresAt])
 }
 
+model SpecialPrescriptionReservation {
+  userId     String
+  dateKey    String   @db.VarChar(10)
+  revision   Int
+  points     Int
+  songId     String?
+  lyricId    String?
+  lyricText  String?
+  songTitle  String?
+  albumTitle String?
+  createdAt  DateTime @default(now())
+  User       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, dateKey, revision])
+  @@index([dateKey])
+}
+
+model SpecialPrescriptionDay {
+  dateKey   String    @id @db.VarChar(10)
+  revision  Int       @default(0)
+  name      String?   @db.VarChar(120)
+  enabled   Boolean   @default(false)
+  songMode  String    @default("DEFAULT") @db.VarChar(12)
+  songIds   Json
+  lyricTitleKeys Json?
+  feeMode   String    @default("DEFAULT") @db.VarChar(12)
+  minimum   Int?
+  maximum   Int?
+  lockedAt  DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  updatedBy String?
+
+  @@index([revision, dateKey])
+}
+
 model EntertainmentDailyDraw {
   id                  String             @id @default(cuid())
   dateKey             String
@@ -1715,6 +1832,10 @@ model EntertainmentDailyDraw {
   albumTitle          String?
   createdAt           DateTime           @default(now())
   userId              String
+  specialRevision     Int?
+  specialSongMode     String?             @db.VarChar(12)
+  specialFeeMode      String?             @db.VarChar(12)
+  specialSongId       String?             @db.VarChar(191)
   lyricPrescriptionId String?
   LyricPrescription   LyricPrescription? @relation(fields: [lyricPrescriptionId], references: [id], onDelete: Restrict)
   User                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1722,6 +1843,7 @@ model EntertainmentDailyDraw {
 
   @@unique([userId, dateKey])
   @@index([dateKey])
+  @@index([dateKey, specialRevision, specialSongId])
   @@index([lyricPrescriptionId])
   @@index([userId, createdAt])
   @@index([userId])
@@ -2327,6 +2449,20 @@ model UndercoverMatchResult {
   @@index([userId, createdAt])
 }
 
+model GuessSongPlaybackPreparation {
+  sessionQuestionId        String                   @id
+  requestKey               String
+  audioVariantId           String
+  expectedPlayCount        Int
+  expiresAt                DateTime
+  mediaFirstByteAt         DateTime?
+  stallObservedAt          DateTime?
+  stallCreditedAt          DateTime?
+  GuessSongSessionQuestion GuessSongSessionQuestion @relation(fields: [sessionQuestionId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
 model GuessSongPlayRequest {
   id                       String                   @id @default(cuid())
   requestKey               String
@@ -2440,6 +2576,7 @@ model GuessSongSessionQuestion {
   createdAt                DateTime               @default(now())
   sessionId                String
   questionId               String
+  GuessSongPlaybackPreparation GuessSongPlaybackPreparation?
   GuessSongPlayRequest     GuessSongPlayRequest[]
   GuessSongQuestion        GuessSongQuestion      @relation(fields: [questionId], references: [id])
   GuessSongSession         GuessSongSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
@@ -3205,6 +3342,7 @@ model MusicPlayRecord {
 }
 
 model MusicSong {
+  cdBadgeBindings BadgeCdMusic[]
   id                           String                         @id @default(cuid())
   title                        String
   artist                       String                         @default("陈奕迅")
@@ -3717,6 +3855,42 @@ model MobileAuthSession {
   @@index([expiresAt])
 }
 
+/// A browser-only account group. Never a source of account roles or privileges.
+model WebAccountContainer {
+  id           String           @id @default(cuid())
+  handleDigest String           @unique @db.Char(64)
+  /// This pointer is accepted only after matching the slot's containerId.
+  activeSlotId String?
+  generation   Int              @default(1)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  slots        WebAccountSlot[]
+
+  @@index([expiresAt])
+}
+
+/// One past successful Web authentication owned by exactly one browser group.
+model WebAccountSlot {
+  id              String              @id @default(cuid())
+  containerId     String
+  userId          String
+  /// Original successful authentication time; a renewal must not advance it.
+  authenticatedAt DateTime
+  expiresAt       DateTime
+  lastUsedAt      DateTime
+  createdAt       DateTime            @default(now())
+  revokedAt       DateTime?
+  container       WebAccountContainer @relation(fields: [containerId], references: [id], onDelete: Cascade)
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([containerId, userId])
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+
 model BetaInviteCode {
   id              String                 @id @default(cuid())
   codeHash        String                 @unique @db.VarChar(64)
@@ -3816,6 +3990,7 @@ model PasswordResetToken {
 model PointLog {
   FrameMarketExchange FrameMarketExchange?
   FrameRevenueSettlement FrameRevenueSettlement?
+  FrameCreatorWeeklySalary FrameCreatorWeeklySalary?
   id                     String                  @id @default(cuid())
   action                 PointActionType
   points                 Int
@@ -3912,6 +4087,7 @@ model PharmacyCampaign {
   dailyDrawLimit             Int?
   totalDrawLimit             Int?
   visualUrl                  String?                      @db.Text
+  cdVisual                   Json?
   collectionRewardBadgeId    String?
   pityEnabled                Boolean                      @default(false)
   pityThreshold              Int?
@@ -3972,6 +4148,10 @@ model PharmacyDraw {
   badgeId               String?
   badgeName             String?
   badgeIconUrl          String?                @db.Text
+  badgeMotion           Boolean                @default(false)
+  badgeSerial           String?                @db.VarChar(64)
+  animationRarity       String?                @db.VarChar(8)
+  isHiddenBadge         Boolean?
   rarity                BadgeRarity?
   rewardAmount          Int?
   configuredWeight      Int
@@ -5186,6 +5366,9 @@ model Task {
 }
 
 model User {
+  webAccountSlots WebAccountSlot[]
+  PostDraftLifecycle PostDraftLifecycle[]
+  PostDraftLifecycleEnrollment PostDraftLifecycleEnrollment?
   ShunItemPackPurchase ShunItemPackPurchase[]
   ShunExclusiveChallengesSent ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeActor")
   ShunExclusiveChallengesReceived ShunExclusiveChallenge[] @relation("ShunExclusiveChallengeTarget")
@@ -5196,6 +5379,7 @@ model User {
   FrameRevenueMonths FrameRevenueMonth[]
   FrameRevenueAccount FrameRevenueAccount?
   FrameRevenueSettlements FrameRevenueSettlement[]
+  FrameCreatorWeeklySalaries FrameCreatorWeeklySalary[]
   annualMemoirReservations AnnualMemoirReservation[]
   annualMemoirSnapshots AnnualMemoirSnapshot[]
   id                                                     String                             @id @default(cuid())
@@ -5341,6 +5525,7 @@ model User {
   DirectMessage                                          DirectMessage[]
   EmailVerification                                      EmailVerification[]
   EntertainmentDailyDraw                                 EntertainmentDailyDraw[]
+  SpecialPrescriptionReservations                        SpecialPrescriptionReservation[]
   ExperienceLog                                          ExperienceLog[]
   Feedback                                               Feedback[]
   FeedbackReply                                          FeedbackReply[]
@@ -8102,6 +8287,8 @@ model FrameSubmission {
   name String @db.VarChar(80)
   description String @db.VarChar(500)
   copyrightDeclaration String @db.VarChar(1000)
+  aiDeclaration String? @db.VarChar(1)
+  aiDeclaredAt DateTime?
   document Json
   sourceAssetIds Json
   status String @default("PENDING") @db.VarChar(16)
@@ -8190,7 +8377,9 @@ model FrameRevenueMonth {
   excludedUnits BigInt @default(0)
   Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
   Entries FrameRevenueEntry[]
+  WeeklySalaries FrameCreatorWeeklySalary[]
   @@unique([creatorId,month])
+  @@index([month])
 }
 model FrameRevenueEntry {
   id String @id @default(cuid())
@@ -8238,6 +8427,88 @@ model FrameRevenueSettlement {
   @@index([status,weekStart])
 }
 
+/// Singleton guard: a complete baseline exists only after deliberate activation.
+model FrameSalaryEligibilityTracking {
+  id Int @id
+  coveredFrom DateTime?
+}
+
+/// Append-only project validity; distinct works are keyed by project, never revision.
+model FrameSalaryEligibilityEvent {
+  id BigInt @id @default(autoincrement())
+  projectId String
+  creatorId String
+  eligible Boolean
+  invalidDuplicate Boolean @default(false)
+  effectiveAt DateTime
+  @@index([projectId,effectiveAt,id])
+  @@index([creatorId,effectiveAt])
+}
+
+/// Immutable weekly salary policy (commission/cap remain in FrameMarketRule).
+model FrameCreatorSalaryPolicy {
+  id String @id @default(cuid())
+  version Int @unique
+  effectiveWeekStart DateTime
+  enabled Boolean @default(false)
+  payoutMinute Int @default(10)
+  tier1Count Int @default(1)
+  tier1Points Int @default(27)
+  tier2Count Int @default(3)
+  tier2Points Int @default(74)
+  tier3Count Int @default(7)
+  tier3Points Int @default(127)
+  createdById String
+  createdAt DateTime @default(now())
+  Periods FrameCreatorSalaryPeriod[]
+  @@index([effectiveWeekStart,version])
+}
+
+/// The cursor marks a scan, not a claim that all retryable payments completed.
+model FrameCreatorSalaryPeriod {
+  weekStart DateTime @id
+  weekEnd DateTime
+  policyId String
+  cursorCreatorId String @default("")
+  status String @default("OPEN") @db.VarChar(16)
+  scannedAt DateTime?
+  Policy FrameCreatorSalaryPolicy @relation(fields:[policyId],references:[id],onDelete:Restrict)
+  Retries FrameCreatorSalaryRetry[]
+}
+
+model FrameCreatorSalaryRetry {
+  weekStart DateTime
+  creatorId String
+  eligibleProjectCount Int
+  attempts Int @default(0)
+  nextAttemptAt DateTime
+  lastError String @db.VarChar(64)
+  Period FrameCreatorSalaryPeriod @relation(fields:[weekStart],references:[weekStart],onDelete:Restrict)
+  @@id([weekStart,creatorId])
+  @@index([nextAttemptAt,weekStart])
+}
+
+/// Independent weekly salary; without the scheduler this table remains empty.
+model FrameCreatorWeeklySalary {
+  id String @id @default(cuid())
+  creatorId String
+  monthId String
+  weekStart DateTime
+  weekEnd DateTime
+  eligibleProjectCount Int
+  theoreticalPoints Int
+  paidPoints Int
+  excludedPoints Int
+  pointLogId String? @unique
+  settledAt DateTime
+  Creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict)
+  Month FrameRevenueMonth @relation(fields:[monthId],references:[id],onDelete:Restrict)
+  PointLog PointLog? @relation(fields:[pointLogId],references:[id],onDelete:Restrict)
+  @@unique([creatorId,weekStart])
+  @@index([monthId])
+  @@index([settledAt])
+}
+
 /// Explicit lifecycle references prevent orphan cleanup from removing drafts or historical versions.
 model FrameAssetReference {
   id String @id @db.VarChar(64)
@@ -8267,6 +8538,7 @@ model WebPostVideoAsset {
   partCount         Int
   trimStartMs       Int?
   trimEndMs         Int?
+  coverTimeMs       Int?
   expiresAt         DateTime
   nextAttemptAt     DateTime
   leaseToken        String?  @db.Char(36)
@@ -8376,6 +8648,8 @@ model RedemptionPacketClaim {
   rewardSnapshot  Json
   journal         Json
   pointsAmount    Int      @default(0)
+  rewardGroupKey  String?  @db.VarChar(64)
+  groupLucky      Boolean?
   status          String   @default("GRANTED") @db.VarChar(16)
   createdAt       DateTime @default(now())
 
@@ -8383,6 +8657,8 @@ model RedemptionPacketClaim {
   @@unique([packetId, userId, claimNumber], map: "RedemptionPacketClaim_user_number_key")
   @@unique([packetId, userId, requestKey], map: "RedemptionPacketClaim_user_request_key")
   @@index([userId, createdAt])
+  @@index([packetId, rewardGroupKey], map: "RedemptionPacketClaim_group_idx")
+  @@index([packetId, groupLucky, slot], map: "RedemptionPacketClaim_lucky_idx")
 }
 
 
@@ -8438,4 +8714,26 @@ model BadgeSerialSlot {
   @@id([badgeId, serial])
   @@unique([badgeId, ownerKey])
   @@index([badgeId, assignedAt, serial])
+}
+
+// Opt-in V2; legacy singleton is unchanged while earlier clients are active.
+model PostDraftLifecycle {
+  id         String   @id @db.VarChar(64)
+  userId     String
+  version    Int      @default(1)
+  state      String   @default("ACTIVE") @db.VarChar(16)
+  payload    String   @db.MediumText
+  postId     String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  User       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, state, updatedAt, id])
+}
+
+// Explicit per-account consent; no enrollment is created from a read or an upgrade.
+model PostDraftLifecycleEnrollment {
+  userId String @id
+  enrolledAt DateTime @default(now())
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

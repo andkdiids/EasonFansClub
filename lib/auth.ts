@@ -3,14 +3,17 @@ import { SignJWT, jwtVerify, errors as joseErrors } from 'jose'
 import type { UserRole } from '@prisma/client'
 import { measureBootstrap } from '@/lib/bootstrap-timing'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
-import { withDbTimeout } from '@/lib/db-timeout'
+import { readAfterClosedConnection } from '@/lib/db-timeout'
 import { publicImageUrl } from '@/lib/images'
-import { prisma } from '@/lib/prisma'
+import { getAuthReadPrisma } from '@/lib/auth-read-prisma'
 import { isCompleteActiveUser } from '@/lib/users'
 import { authCookieName, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
+import { hasPasswordInvalidation } from '@/lib/auth-password-invalidation'
 import { publicModerationUserName } from '@/lib/content-moderation'
 import { getEquippedBadgesForUser } from '@/lib/badge-service'
 import type { EquippedBadgeView } from '@/lib/badge-types'
+import { getWebAccountRequestActor, getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
+import { webAccountCookieName } from '@/lib/web-account-web-policy'
 
 export { authCookieName, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-cookie'
 
@@ -29,6 +32,7 @@ export type SessionUser = {
   equippedBadge?: EquippedBadgeView | null
   /** Millisecond precision lets password-reset revocation distinguish a new same-second login. */
   sessionIssuedAtMs?: number
+  sessionNonce?:string
   iat?: number
 }
 
@@ -52,13 +56,6 @@ const secret = new TextEncoder().encode(
 const currentUserCacheTtlMs = Number(process.env.AUTH_USER_CACHE_TTL_MS || (process.env.NODE_ENV === 'production' ? 5000 : 15000))
 const currentUserCache = new Map<string, { expiresAt: number; user: SessionUser | null; promise?: Promise<SessionUser | null> }>()
 
-const passwordInvalidatingActions = [
-  'PASSWORD_RESET_SUCCEEDED',
-  'PASSWORD_RESET_WITH_SECURITY_QUESTION',
-  'PASSWORD_CHANGED_WITH_CURRENT_PASSWORD',
-  'PASSWORD_RESET_BY_ADMIN',
-] as const
-
 async function hasPasswordInvalidationAfterSessionIssue(sessionUser: SessionUser) {
   const issuedAt = typeof sessionUser.sessionIssuedAtMs === 'number' && Number.isFinite(sessionUser.sessionIssuedAtMs)
     ? sessionUser.sessionIssuedAtMs
@@ -67,15 +64,7 @@ async function hasPasswordInvalidationAfterSessionIssue(sessionUser: SessionUser
       : null
   if (issuedAt === null) return false
 
-  const invalidation = await prisma.accountSecurityLog.findFirst({
-    where: {
-      userId: sessionUser.id,
-      action: { in: [...passwordInvalidatingActions] },
-      createdAt: { gt: new Date(issuedAt) },
-    },
-    select: { id: true },
-  })
-  return Boolean(invalidation)
+  return hasPasswordInvalidation(getAuthReadPrisma(), sessionUser.id, issuedAt)
 }
 
 export function invalidateCurrentUserCache(userId: string) {
@@ -83,7 +72,7 @@ export function invalidateCurrentUserCache(userId: string) {
 }
 
 export async function createSessionToken(user: SessionUser) {
-  return new SignJWT({ ...user, sessionIssuedAtMs: Date.now() })
+  return new SignJWT({ ...user, sessionIssuedAtMs: Date.now(),sessionNonce:crypto.randomUUID() })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
@@ -110,8 +99,7 @@ export async function verifySessionToken(token?: string) {
   }
 }
 
-async function getSessionUsersFromCookie() {
-  const cookieStore = await cookies()
+async function getLegacySessionUsersFromCookie(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   // Domain=.ecfc.fans and historical host-only cookies can coexist after a
   // host migration or an interrupted rolling refresh. Match middleware: test
   // every same-name cookie instead of trusting whichever one get() returns.
@@ -124,11 +112,28 @@ async function getSessionUsersFromCookie() {
   return users
 }
 
-export async function getSessionUserFromCookie() {
-  return (await getSessionUsersFromCookie())[0] || null
+const requestWebUser = new WeakMap<object, Promise<SessionUser | null>>()
+
+async function getWebCookieIdentity(cookieStore: Awaited<ReturnType<typeof cookies>>) {
+  const actor = getWebAccountRequestActor()
+  if (!actor) return cookieStore.getAll(webAccountCookieName).some(cookie=>cookie.name===webAccountCookieName) ? { user: null } : null
+  let user = requestWebUser.get(actor)
+  if (!user) {
+    user = getCurrentUserForSessionUser({ id: actor.userId } as SessionUser, false)
+    requestWebUser.set(actor, user)
+  }
+  return { user: await user }
 }
 
-async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
+export async function getSessionUserFromCookie() {
+  const pinned = getLegacyAccountRequestActor()
+  if (pinned) return pinned.user
+  const cookieStore = await cookies()
+  const enrolled = await getWebCookieIdentity(cookieStore)
+  return enrolled ? enrolled.user : (await getLegacySessionUsersFromCookie(cookieStore))[0] || null
+}
+
+async function getCurrentUserForSessionUser(sessionUser: SessionUser | null, useSharedCache = true) {
   if (!sessionUser) return null
 
   const now = Date.now()
@@ -145,16 +150,16 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
     }
 
     const cached = currentUserCache.get(sessionUser.id)
-    if (cached && cached.expiresAt > now) {
+    if (useSharedCache && cached && cached.expiresAt > now) {
       if (cached.promise) return cached.promise
       return cached.user
     }
 
     const lookup = measureBootstrap(
       'auth.currentUser',
-      withDbTimeout(
+      readAfterClosedConnection(
         'auth.currentUser',
-        prisma.user.findFirst({
+        () => getAuthReadPrisma().user.findFirst({
           where: {
             id: sessionUser.id,
             isDeleted: false,
@@ -184,7 +189,7 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
       ),
     ).then(async (user) => {
       if (!user || !isCompleteActiveUser(user)) return null
-      const equippedBadges = await getEquippedBadgesForUser(user.id, user.id).catch(() => [])
+      const equippedBadges = await getEquippedBadgesForUser(user.id, user.id, getAuthReadPrisma()).catch(() => [])
 
       return {
         id: user.id,
@@ -202,9 +207,9 @@ async function getCurrentUserForSessionUser(sessionUser: SessionUser | null) {
       }
     })
 
-    currentUserCache.set(sessionUser.id, { expiresAt: now + currentUserCacheTtlMs, user: null, promise: lookup })
+    if (useSharedCache) currentUserCache.set(sessionUser.id, { expiresAt: now + currentUserCacheTtlMs, user: null, promise: lookup })
     const currentUser = await lookup
-    currentUserCache.set(sessionUser.id, { expiresAt: Date.now() + currentUserCacheTtlMs, user: currentUser })
+    if (useSharedCache) currentUserCache.set(sessionUser.id, { expiresAt: Date.now() + currentUserCacheTtlMs, user: currentUser })
 
     return currentUser
   } catch (error) {
@@ -237,7 +242,12 @@ export async function getCurrentUserById(userId: string) {
 }
 
 export async function getCurrentUser() {
-  const sessionUsers = await getSessionUsersFromCookie()
+  const pinned = getLegacyAccountRequestActor()
+  if (pinned) return pinned.user
+  const cookieStore = await cookies()
+  const enrolled = await getWebCookieIdentity(cookieStore)
+  if (enrolled) return enrolled.user
+  const sessionUsers = await getLegacySessionUsersFromCookie(cookieStore)
   for (const sessionUser of sessionUsers) {
     const user = await getCurrentUserForSessionUser(sessionUser)
     if (user) return user

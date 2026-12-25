@@ -1,3 +1,5 @@
+import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
+import { checkPublishDraft, commitDraftPublication, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleOwnerEnrolled, draftLifecycleId } from '@/lib/post-draft-lifecycle-v2'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { composerDraftIdForPost, finalizeComposerDraft, lockComposerOwner } from '@/lib/post-composer-lifecycle'
 import { postIdForCreateRequest } from '@/lib/post-create-request'
@@ -298,6 +300,14 @@ export async function POST(request: Request) {
   if (requestKey !== null && !retryPostId) {
     return NextResponse.json({ message: '提交标识无效，请重新打开发布页。' }, { status: 400 })
   }
+  const lifecycleRequested = request.headers.get('X-Post-Draft-Lifecycle') === '2'
+  const lifecycleId = request.headers.get('X-Post-Draft-Id')
+  const lifecycleVersion = Number(request.headers.get('X-Post-Draft-Version'))
+  const lifecycleDraft = lifecycleRequested && lifecycleId && draftLifecycleId.test(lifecycleId)
+    && Number.isSafeInteger(lifecycleVersion) && lifecycleVersion >= 1 ? {id:lifecycleId,version:lifecycleVersion} : null
+  if (lifecycleRequested && (!lifecycleDraft || !retryPostId)) {
+    return NextResponse.json({code:'INVALID_DRAFT_PUBLISH'}, {status:400})
+  }
   const authorId = user.id
   async function priorSubmissionResponse() {
     if (!retryPostId) return null
@@ -306,6 +316,9 @@ export async function POST(request: Request) {
       select: { id: true, status: true, visibility: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, WebVideoSubmission: { select: { state: true } }, publishedAt: true, isDeleted: true },
     })
     if (!post) return null
+    if (lifecycleDraft && !await prisma.postDraftLifecycle.findFirst({where:{id:lifecycleDraft.id,userId:authorId,postId:retryPostId},select:{id:true}})) {
+      return NextResponse.json({code:'DRAFT_CONFLICT'}, {status:409})
+    }
     if (post.isDeleted) {
       return NextResponse.json({ code: 'POST_SUBMISSION_REMOVED', message: '这次发布已处理，原帖已删除，请勿重复提交。' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
     }
@@ -329,6 +342,9 @@ export async function POST(request: Request) {
   }
 
   phase = 'parse-request'
+  if (lifecycleRequested && (!draftLifecycleEnabled() || !await draftLifecycleOwnerEnrolled(prisma,user.id))) {
+    return NextResponse.json({ code: 'DRAFT_LIFECYCLE_DISABLED' }, {status: 404})
+  }
   let body: Record<string, unknown>
   try {
     const parsed = await request.json()
@@ -339,6 +355,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: '\u8bf7\u6c42\u5185\u5bb9\u65e0\u6548\uff0c\u8bf7\u5237\u65b0\u540e\u91cd\u8bd5' }, { status: 400 })
   }
 
+  if(!validateScopedDynamicReferences(body,{kind:'post',ownerId:user.id}))return NextResponse.json({code:'DYNAMIC_MEDIA_SCOPE_INVALID',message:'动态图片用途或账号不匹配，请从当前发布器重新上传'},{status:400})
   const rawTitle = sanitizeText(body.title, 120)
   const hasRichContent = Object.prototype.hasOwnProperty.call(body, 'richContent')
   const contentInput = resolvePostContentInput({
@@ -557,7 +574,20 @@ export async function POST(request: Request) {
 
     phase = 'post-transaction'
     const result = await prisma.$transaction(async (tx) => {
-      if (freshDraftId) await lockComposerOwner(tx, user.id)
+      if (lifecycleDraft && retryPostId) {
+        if (await checkPublishDraft(tx, user.id, lifecycleDraft, retryPostId) === 'replay') {
+          throw new DraftLifecycleConflict('DRAFT_PROCESSING')
+        }
+      } else {
+        // Older clients cannot identify their submission against a V2 draft.
+        // Fail closed only for explicitly enrolled owners; other accounts keep legacy publishing.
+        await lockComposerOwner(tx, user.id)
+        if (await draftLifecycleOwnerEnrolled(tx,user.id)) throw new DraftLifecycleConflict('DRAFT_LIFECYCLE_UPGRADE_REQUIRED')
+        const legacyId = exactDraft?.id ?? freshDraftId
+        if (legacyId && await tx.postDraftLifecycle.findFirst({where:{id:legacyId,userId:user.id},select:{id:true}})) {
+          throw new DraftLifecycleConflict('DRAFT_GONE')
+        }
+      }
       const createdAt = new Date()
       // Repeat the server-clock boundary check immediately before persistence
       // so lengthy moderation/reference checks cannot consume the lead time.
@@ -641,7 +671,8 @@ export async function POST(request: Request) {
         })
       }
       const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)
-      await finalizeComposerDraft(tx, user.id, completedDraft)
+      if (lifecycleDraft && retryPostId) await commitDraftPublication(tx,user.id,lifecycleDraft,retryPostId,holdForVideo)
+      else await finalizeComposerDraft(tx, user.id, completedDraft)
       return { post }
     })
 
@@ -718,6 +749,13 @@ export async function POST(request: Request) {
         : moderationStatus === 'PENDING' ? '帖子已提交，待审核后将公开' : '帖子发布成功',
     }, { status: 201 })
   } catch (error) {
+    if (error instanceof DraftLifecycleConflict) {
+      if (error.code === 'DRAFT_PROCESSING') {
+        const receipt = await priorSubmissionResponse().catch(() => null)
+        if (receipt) return receipt
+      }
+      return NextResponse.json({code:error.code}, {status:409, headers:{'Cache-Control':'private, no-store'}})
+    }
     if (isStickerSendUnavailable(error)) return NextResponse.json({ code: 'STICKER_UNAVAILABLE', message: '该表情已不可发送，请刷新表情列表。' }, { status: 409 })
     logPostCreateError(phase, error, user.id, input.boardId)
     if (error instanceof VideoPolicyError) {

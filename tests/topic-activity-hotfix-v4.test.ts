@@ -231,6 +231,27 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
 
   const comparableBlocks = new Map(newBlocks)
+  const lifecycleField = 'PostDraftLifecycle PostDraftLifecycle[]'
+  const draftOwnerFields = comparableBlocks.get('User')!
+  assert.equal(draftOwnerFields.filter(field => field === lifecycleField).length, 1)
+  comparableBlocks.set('User', draftOwnerFields.filter(field => field !== lifecycleField))
+  assert.deepEqual(comparableBlocks.get('PostDraftLifecycle'), [
+    'id String @id @db.VarChar(64)', 'userId String', 'version Int @default(1)', 'state String @default("ACTIVE") @db.VarChar(16)',
+    'payload String @db.MediumText', 'postId String? @unique', 'createdAt DateTime @default(now())', 'updatedAt DateTime @updatedAt',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)', '@@index([userId, state, updatedAt, id])',
+  ])
+  const lifecycleSql = read('prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(lifecycleSql).digest('hex'), '4b0c16046b4f0ec407803595a2f9de336af227a7612dbb725aaa20ed58d07867')
+  comparableBlocks.delete('PostDraftLifecycle')
+  const enrollmentField = 'PostDraftLifecycleEnrollment PostDraftLifecycleEnrollment?'
+  assert.equal(comparableBlocks.get('User')!.filter(field=>field===enrollmentField).length,1)
+  comparableBlocks.set('User', comparableBlocks.get('User')!.filter(field=>field!==enrollmentField))
+  assert.deepEqual(comparableBlocks.get('PostDraftLifecycleEnrollment'), [
+    'userId String @id', 'enrolledAt DateTime @default(now())', 'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+  ])
+  comparableBlocks.delete('PostDraftLifecycleEnrollment')
+  const enrollmentSql = read('prisma/migrations/20261223090000_post_draft_lifecycle_enrollment/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(enrollmentSql).digest('hex'), '3668a01080a7faeff4e2a1b3daadf2c0799e7e506f95300109accd68cda6c05b')
   // Composer media order is exactly two nullable JSON additions; the original schema checks still apply to everything else.
   for (const model of ['WebPostVideoSubmission', 'PostDraft']) {
     const fields = comparableBlocks.get(model)!
@@ -543,6 +564,74 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.deepEqual(comparableBlocks.get(name), fields, `V1.1 prescription theme block exact: ${name}`)
     assert.ok(comparableBlocks.delete(name), `V1.1 prescription theme block registered: ${name}`)
   }
+  // Special prescription is additive: protect normal draw fields and all
+  // previous migrations while admitting only the versioned schedule/snapshot.
+  const specialDrawFields = [
+    'specialRevision Int?', 'specialSongMode String? @db.VarChar(12)',
+    'specialFeeMode String? @db.VarChar(12)', 'specialSongId String? @db.VarChar(191)',
+    '@@index([dateKey, specialRevision, specialSongId])',
+  ]
+  for (const [name, approved] of [
+    ['EntertainmentDailyDraw', specialDrawFields],
+    ['User', ['SpecialPrescriptionReservations SpecialPrescriptionReservation[]']],
+  ] as const) {
+    const lines = comparableBlocks.get(name)
+    assert.ok(lines, name)
+    for (const entry of approved) assert.equal(lines.filter((line) => line === entry).length, 1, name + '.' + entry)
+    comparableBlocks.set(name, lines.filter((line) => !approved.some((entry) => entry === line)))
+  }
+  const expectedSpecialPrescriptionModels = new Map([
+    ['SpecialPrescriptionDay', [
+      'dateKey String @id @db.VarChar(10)', 'revision Int @default(0)',
+      'name String? @db.VarChar(120)', 'enabled Boolean @default(false)',
+      'songMode String @default("DEFAULT") @db.VarChar(12)', 'songIds Json', 'lyricTitleKeys Json?',
+      'feeMode String @default("DEFAULT") @db.VarChar(12)', 'minimum Int?', 'maximum Int?',
+      'lockedAt DateTime?', 'createdAt DateTime @default(now())', 'updatedAt DateTime @updatedAt',
+      'updatedBy String?', '@@index([revision, dateKey])',
+    ]],
+    ['SpecialPrescriptionReservation', ["userId String","dateKey String @db.VarChar(10)","revision Int","points Int","songId String?","lyricId String?","lyricText String?","songTitle String?","albumTitle String?","createdAt DateTime @default(now())","User User @relation(fields: [userId], references: [id], onDelete: Cascade)","@@id([userId, dateKey, revision])","@@index([dateKey])"]],
+  ])
+  for (const [name, model] of expectedSpecialPrescriptionModels) {
+    assert.deepEqual(comparableBlocks.get(name), model, name + ' exact additive model')
+    assert.ok(comparableBlocks.delete(name))
+  }
+
+  // Allow only the explicitly reviewed creator-revenue additions; existing
+  // ledger and activity schema still go through the historical comparison.
+  const creatorRevenueFields = new Map([
+    ['PointLog', ['FrameCreatorWeeklySalary FrameCreatorWeeklySalary?']],
+    ['User', ['FrameCreatorWeeklySalaries FrameCreatorWeeklySalary[]']],
+    ['FrameRevenueMonth', ['WeeklySalaries FrameCreatorWeeklySalary[]', '@@index([month])']],
+  ])
+  for (const [name, allowedFields] of creatorRevenueFields) {
+    const fields = comparableBlocks.get(name)
+    assert.ok(fields, name)
+    for (const field of allowedFields) assert.equal(fields.filter(value => value === field).length, 1, name + '.' + field)
+    comparableBlocks.set(name, fields.filter(field => !allowedFields.includes(field)))
+  }
+  for (const [name, digest] of [
+    ['FrameSalaryEligibilityTracking', '01643bb307cfa79f25fbaad093d1c5893e3ac662b76fff19171fdae84e2b4958'],
+    ['FrameSalaryEligibilityEvent', 'd11973e3f7ca3c7d047044f528a21a832275eab41354ab2043f644b95c3ae527'],
+    ['FrameCreatorSalaryPolicy', 'f6ddbcfcc8a659188336300dd875aca12ac1cb6198b215b767244834291e2497'],
+    ['FrameCreatorSalaryPeriod', 'b2fe46cb87272b964707fe6b2164d817c510b3c69b2914150789d4aed14ad91a'],
+    ['FrameCreatorSalaryRetry', '2caf3a7b62da9e8ea3951147ce7f57f67499568780970d18a019b4e4abf674ff'],
+    ['FrameCreatorWeeklySalary', '0ce7deb8f3a6291e4ee916fd9d86bc4bff3e8765cbe4a86f58b02fd08f6fd6af'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name))
+  }
+  for (const [migration, digest] of [
+    ['20261219024500_add_frame_creator_weekly_salary', '4ecdd39d9ca6f67c587a45c229cfded1d92c8ad24bb7db8d4f22cec81e702602'],
+    ['20261219030000_add_frame_creator_salary_eligibility', 'ef6d107c664ccde3175f40587ef171052fa633836f52b25305bb7439752ddcc4'],
+    ['20261219031000_add_frame_creator_salary_schedule', 'a20a820b5ef6db1db1f1aa0ca9cba3cd7400f24b5d5296273a2e8d6e04cb8b68'],
+    ['20261219032000_index_frame_creator_revenue_overview', '871fce8df2c81f9b575ecbb70100f181440ad2d2072e033104b89a69c0e6b61a'],
+  ]) {
+    const migrationSql = read('prisma/migrations/' + migration + '/migration.sql').replace(/\r\n/g, '\n')
+    assert.equal(createHash('sha256').update(migrationSql).digest('hex'), digest, migration)
+  }
+  // The earlier market exemption does not guard this baseline; pin it explicitly.
+  assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get('FrameRevenueMonth'))).digest('hex'),
+    'd5b32b1d27afd07d4563aff82bc349f073fab8489e03cadd9d7173e932938c81', 'historical FrameRevenueMonth fields and constraints')
   // ECFC_AVATAR_FRAME_SYSTEM_V1 additive footprint: three new tables (定义 /
   // 获得记录 / 活动奖励配置), three enums, one nullable User column and its
   // relations. No existing avatar column, reward or points table is rewritten.
@@ -726,6 +815,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     "partCount Int",
     "trimStartMs Int?",
     "trimEndMs Int?",
+    "coverTimeMs Int?",
     "expiresAt DateTime",
     "nextAttemptAt DateTime",
     "leaseToken String? @db.Char(36)",
@@ -754,6 +844,8 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.match(videoMigration, /CREATE TABLE `WebPostVideoAsset`/)
   assert.equal((videoMigration.match(/;/g) ?? []).length, 1)
   assert.doesNotMatch(videoMigration, /\b(?:ALTER|DROP|UPDATE|TRUNCATE|DELETE|RENAME)\b/i)
+  const selectedCoverSql = read('prisma/migrations/20261225073000_web_post_video_selected_cover/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(selectedCoverSql.trim(), '-- Preserve existing automatic covers and legacy upload clients.\nALTER TABLE `WebPostVideoAsset` ADD COLUMN `coverTimeMs` INTEGER NULL;')
   // V3 permits this exact new intent table and its inverse relation, not changes to existing columns.
   assert.deepEqual(comparableBlocks.get('WebPostVideoSubmission'), [
     'postId String @id', 'assetIds Json', 'topicNames Json', 'requiresReview Boolean',
@@ -794,6 +886,21 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('RedemptionPacketCode'))
   const reusableCodeSql = read('prisma/migrations/20261216211600_add_reusable_redemption_packet_codes/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(reusableCodeSql).digest('hex'), '0bb1644f355b2fdb066799eb988822aaf3ef0fe2c6091af96c401997009b2130')
+
+  // Combined red packets add exactly two nullable receipt fields and their indexes.
+  // Strip only these reviewed lines before checking the unchanged historical model.
+  const additivePacketClaim = [
+    'rewardGroupKey String? @db.VarChar(64)',
+    'groupLucky Boolean?',
+    '@@index([packetId, rewardGroupKey], map: "RedemptionPacketClaim_group_idx")',
+    '@@index([packetId, groupLucky, slot], map: "RedemptionPacketClaim_lucky_idx")',
+  ]
+  const currentClaimFields = comparableBlocks.get('RedemptionPacketClaim')!
+  for(const field of additivePacketClaim) assert.equal(currentClaimFields.filter(value=>value===field).length,1)
+  comparableBlocks.set('RedemptionPacketClaim',currentClaimFields.filter(field=>!additivePacketClaim.includes(field)))
+  const combinedPacketSql = read('prisma/migrations/20261217141400_add_redemption_packet_claim_group/migration.sql')
+    .split(/\r?\n/).filter(line=>!line.startsWith('--')).join('\n').trim().replace(/\s+/g,' ')
+  assert.equal(combinedPacketSql,'ALTER TABLE `RedemptionPacketClaim` ADD COLUMN `rewardGroupKey` VARCHAR(64) NULL, ADD COLUMN `groupLucky` BOOLEAN NULL, ADD INDEX `RedemptionPacketClaim_group_idx`(`packetId`, `rewardGroupKey`), ADD INDEX `RedemptionPacketClaim_lucky_idx`(`packetId`, `groupLucky`, `slot`);')
   // Only the four exact original password-packet tables and their exact SQL
   // are exempted from the historical schema comparison. Legacy tables stay guarded.
   for (const [name, digest] of [
@@ -824,6 +931,133 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   }
   const serialSql = read('prisma/migrations/20261216031000_add_badge_serial_editions/migration.sql').replace(/\r\n/g, '\n')
   assert.equal(createHash('sha256').update(serialSql).digest('hex'), '823f82dc4c489da83da13c38eb1fb1923cb24e563a7f85ec22329cb0b52d5843')
+  // Permit exactly the nullable GIF target and its lookup index; preserve the original model digest.
+  const gifTargetFields = [
+    'targetBadgeId String? @db.VarChar(191)',
+    '@@index([targetBadgeId, uploaderId, createdAt, id], map: "BadgeGifAsset_target_uploader_created_id_idx")',
+  ]
+  const gifJobFields = comparableBlocks.get('BadgeGifAsset')!
+  for (const field of gifTargetFields) assert.equal(gifJobFields.filter(value => value === field).length, 1)
+  comparableBlocks.set('BadgeGifAsset', gifJobFields.filter(field => !gifTargetFields.includes(field)))
+  const gifTargetSql = read('prisma/migrations/20261220175000_scope_badge_gif_uploads/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(gifTargetSql).digest('hex'), 'fcf0a020c661d2b8dd5f5dbd6974e0211d449fb3d677838fa6173cd8bae5de6d')
+  // The original-quality GIF job is two exact new blocks and one optional
+  // relation. Reject any other change to Badge or the historical schema.
+  for (const [name, digest] of [
+    ['BadgeGifAsset', '126992d971dffaf88fc28025970aeaa9d983c61470379998ff76bea0e3f871e0'],
+    ['BadgeGifAssetState', '8d3145fdada8c94cff3536d767786bec0c20930ea4cb7b90a81f3656bfa17c48'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(name) ?? null)).digest('hex'), digest, name)
+    assert.ok(comparableBlocks.delete(name))
+  }
+  const badgeGifFields = ['motionAssetId String? @unique @db.VarChar(36)',
+    'MotionAsset BadgeGifAsset? @relation(fields: [motionAssetId], references: [id], onDelete: SetNull)']
+  const badgeFields = comparableBlocks.get('Badge')!
+  for (const field of badgeGifFields) assert.equal(badgeFields.filter(value => value === field).length, 1)
+  comparableBlocks.set('Badge', badgeFields.filter(field => !badgeGifFields.includes(field)))
+  const gifSql = read('prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql').replace(/\r\n/g, '\n')
+  assert.equal(createHash('sha256').update(gifSql).digest('hex'), 'b68dfd5e270f2d45d51d274402a623547fb0aeb69a091f79da4ef0866ea7abf0')
+  // The separate Angel Gift CD release may add precisely the listed visual
+  // fields. Every original field on both models (and every other model) still
+  // passes the same ordered comparison.
+  const angelCdFields = new Map([
+    ['PharmacyCampaign', ['cdVisual Json?']],
+    ['PharmacyDraw', ['badgeMotion Boolean @default(false)', 'badgeSerial String? @db.VarChar(64)', 'animationRarity String? @db.VarChar(8)', 'isHiddenBadge Boolean?']],
+  ])
+  for (const [name, reviewedFields] of angelCdFields) {
+    const fields = comparableBlocks.get(name)!
+    for (const field of reviewedFields) assert.equal(fields.filter((line) => line === field).length, 1, `exact CD display field: ${name}.${field}`)
+    comparableBlocks.set(name, fields.filter((line) => !reviewedFields.includes(line)))
+  }
+  const angelCdMigration = read('prisma/migrations/20261221003000_angel_gift_cd_collection/migration.sql')
+    .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('--')).join(' ').trim().replace(/\s+/g, ' ')
+  assert.equal(angelCdMigration, 'ALTER TABLE `PharmacyCampaign` ADD COLUMN `cdVisual` JSON NULL; ALTER TABLE `PharmacyDraw` ADD COLUMN `badgeMotion` BOOLEAN NOT NULL DEFAULT false, ADD COLUMN `badgeSerial` VARCHAR(64) NULL, ADD COLUMN `animationRarity` VARCHAR(8) NULL;')
+  // Keep the hidden-receipt migration separate from the original CD migration.
+  const angelHiddenReceiptMigration = read('prisma/migrations/20261221200000_angel_gift_hidden_badge_snapshot/migration.sql')
+    .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('--')).join(' ').trim()
+  assert.equal(angelHiddenReceiptMigration, 'ALTER TABLE `PharmacyDraw` ADD COLUMN `isHiddenBadge` BOOLEAN NULL;')
+  // CD music adds two strictly enumerated tables and two relation-only fields.
+  // Keep exact DDL and all unrelated historical blocks protected.
+  for (const [name, relation] of [['Badge', 'cdMusic BadgeCdMusic?'], ['MusicSong', 'cdBadgeBindings BadgeCdMusic[]']]) {
+    const fields = comparableBlocks.get(name)!
+    assert.equal(fields.filter(field => field === relation).length, 1)
+    comparableBlocks.set(name, fields.filter(field => field !== relation))
+  }
+  assert.deepEqual(comparableBlocks.get('BadgeCdMusic'), [
+    "clip BadgeCdClip?",
+    "badgeId String @id",
+    "songId String",
+    "startMs Int @default(0)",
+    "durationMs Int @default(60000)",
+    "enabled Boolean @default(false)",
+    "updatedAt DateTime @updatedAt",
+    "badge Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)",
+    "song MusicSong @relation(fields: [songId], references: [id], onDelete: Cascade)",
+    "@@index([songId])",
+  ], 'exact BadgeCdMusic schema')
+  assert.ok(comparableBlocks.delete('BadgeCdMusic'))
+  assert.deepEqual(comparableBlocks.get('BadgeCdClip'), [
+    "badgeId String @id",
+    "revision String @unique",
+    "songId String",
+    "sourceRevision String",
+    "bindingUpdatedAt DateTime",
+    "assetKey String",
+    "assetEtag String",
+    "size Int",
+    "startMs Int",
+    "durationMs Int",
+    "excerptStartMs Int",
+    "excerptEndMs Int",
+    "expiresAt DateTime",
+    "evidenceRef String @db.VarChar(250)",
+    "approvedById String",
+    "approvedAt DateTime",
+    "binding BadgeCdMusic @relation(fields: [badgeId], references: [badgeId], onDelete: Cascade)",
+  ], 'exact BadgeCdClip schema')
+  assert.ok(comparableBlocks.delete('BadgeCdClip'))
+  assert.equal(read("prisma/migrations/20261222121600_badge_cd_music_binding/migration.sql").replace(/\s+/g, ' ').trim(),
+    "CREATE TABLE `BadgeCdMusic` ( `badgeId` VARCHAR(191) NOT NULL, `songId` VARCHAR(191) NOT NULL, `startMs` INTEGER NOT NULL DEFAULT 0, `durationMs` INTEGER NOT NULL DEFAULT 60000, `enabled` BOOLEAN NOT NULL DEFAULT false, `updatedAt` DATETIME(3) NOT NULL, INDEX `BadgeCdMusic_songId_idx`(`songId`), PRIMARY KEY (`badgeId`) ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ALTER TABLE `BadgeCdMusic` ADD CONSTRAINT `BadgeCdMusic_badgeId_fkey` FOREIGN KEY (`badgeId`) REFERENCES `Badge`(`id`) ON DELETE CASCADE ON UPDATE CASCADE; ALTER TABLE `BadgeCdMusic` ADD CONSTRAINT `BadgeCdMusic_songId_fkey` FOREIGN KEY (`songId`) REFERENCES `MusicSong`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;")
+  assert.equal(read("prisma/migrations/20261222122000_badge_cd_clip_authorization/migration.sql").replace(/\s+/g, ' ').trim(),
+    "CREATE TABLE `BadgeCdClip` ( `badgeId` VARCHAR(191) NOT NULL, `revision` VARCHAR(191) NOT NULL, `songId` VARCHAR(191) NOT NULL, `sourceRevision` VARCHAR(191) NOT NULL, `bindingUpdatedAt` DATETIME(3) NOT NULL, `assetKey` VARCHAR(191) NOT NULL, `assetEtag` VARCHAR(191) NOT NULL, `size` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `excerptStartMs` INTEGER NOT NULL, `excerptEndMs` INTEGER NOT NULL, `expiresAt` DATETIME(3) NOT NULL, `evidenceRef` VARCHAR(250) NOT NULL, `approvedById` VARCHAR(191) NOT NULL, `approvedAt` DATETIME(3) NOT NULL, UNIQUE INDEX `BadgeCdClip_revision_key`(`revision`), PRIMARY KEY (`badgeId`) ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; ALTER TABLE `BadgeCdClip` ADD CONSTRAINT `BadgeCdClip_badgeId_fkey` FOREIGN KEY (`badgeId`) REFERENCES `BadgeCdMusic`(`badgeId`) ON DELETE CASCADE ON UPDATE CASCADE;")
+
+  // Web multi-account is an additive release: exact two tables and exactly
+  // one inverse relation on User. The strict full historical comparison remains.
+  const webAccountUserFields=comparableBlocks.get('User')!
+  assert.equal(webAccountUserFields.filter(field=>field==='webAccountSlots WebAccountSlot[]').length,1)
+  comparableBlocks.set('User',webAccountUserFields.filter(field=>field!=='webAccountSlots WebAccountSlot[]'))
+  assert.deepEqual(comparableBlocks.get('WebAccountContainer'),[
+    'id String @id @default(cuid())','handleDigest String @unique @db.Char(64)',
+    "/// This pointer is accepted only after matching the slot's containerId.",
+    'activeSlotId String?','generation Int @default(1)','createdAt DateTime @default(now())',
+    'updatedAt DateTime @updatedAt','expiresAt DateTime','revokedAt DateTime?',
+    'slots WebAccountSlot[]','@@index([expiresAt])',
+  ])
+  assert.deepEqual(comparableBlocks.get('WebAccountSlot'),[
+    'id String @id @default(cuid())','containerId String','userId String',
+    '/// Original successful authentication time; a renewal must not advance it.',
+    'authenticatedAt DateTime','expiresAt DateTime','lastUsedAt DateTime','createdAt DateTime @default(now())',
+    'revokedAt DateTime?','container WebAccountContainer @relation(fields: [containerId], references: [id], onDelete: Cascade)',
+    'user User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    '@@unique([containerId, userId])','@@index([userId])','@@index([expiresAt])',
+  ])
+  assert.ok(comparableBlocks.delete('WebAccountContainer'));assert.ok(comparableBlocks.delete('WebAccountSlot'))
+  assert.equal(execFileSync('git',['hash-object','prisma/migrations/20261221070000_web_account_container/migration.sql'],gitOptions).trim(),'bdd7f1588c8f591a59aee6b09771e696c606e03d','exact reviewed additive Web account DDL')
+  assert.deepEqual(comparableBlocks.get('GuessSongPlaybackPreparation'), [
+    'sessionQuestionId String @id', 'requestKey String', 'audioVariantId String', 'expectedPlayCount Int',
+    'expiresAt DateTime', 'mediaFirstByteAt DateTime?', 'stallObservedAt DateTime?', 'stallCreditedAt DateTime?',
+    'GuessSongSessionQuestion GuessSongSessionQuestion @relation(fields: [sessionQuestionId], references: [id], onDelete: Cascade)',
+    '@@index([expiresAt])',
+  ])
+  assert.ok(comparableBlocks.delete('GuessSongPlaybackPreparation'))
+  const questionFields = comparableBlocks.get('GuessSongSessionQuestion')!
+  const preparationInverse = 'GuessSongPlaybackPreparation GuessSongPlaybackPreparation?'
+  assert.equal(questionFields.filter(field => field === preparationInverse).length, 1)
+  comparableBlocks.set('GuessSongSessionQuestion', questionFields.filter(field => field !== preparationInverse))
+  for (const [path, digest] of [
+    ['prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql', 'e18a6eba9cf9320cae4df77d874e8f11fb648a4f4d411d317474e9b079191576'],
+    ['prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql', '25b63f4fac1b9c83e9f9e49014fe27cf365da3a6bb0e4f7543d6a0d6a4685e8b'],
+  ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path)
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

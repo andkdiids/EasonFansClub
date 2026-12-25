@@ -4,6 +4,7 @@ import Image from 'next/image'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import styles from './angelGiftAdmin.module.css'
 import { AngelGiftImageUploader } from '@/components/AngelGiftImageUploader'
+import { AngelGiftCdAdmin } from '@/components/AngelGiftCdAdmin'
 import { parseAngelGiftPositiveInteger } from '@/lib/angel-gift-admin-preview'
 import { ANGEL_GIFT_PROBABILITY_TOTAL, angelGiftProbabilityText, configuredAngelGiftProbability, parseAngelGiftProbability } from '@/lib/angel-gift-probability'
 
@@ -38,6 +39,7 @@ export type AngelGiftCampaignSummary = {
 }
 
 type CampaignDetail = AngelGiftCampaignSummary & {
+  cdVisual?: unknown
   description: string | null
   recycleAfterEndEnabled: boolean
   visualUrl: string | null
@@ -67,6 +69,7 @@ type PrizeBadge = {
   isEnabled: boolean
   isActive: boolean
   acquisitionDescription?: string | null
+  motionAssetId?: string | null
 }
 
 type PrizeView = {
@@ -111,6 +114,7 @@ type DrawView = {
   resultType: string
   isNewBadge: boolean
   isDuplicate: boolean
+  isHiddenBadge?: boolean
   drawMode?: 'NORMAL' | 'PITY'
   rewardAmount: number | null
   balanceAfter: number
@@ -539,8 +543,10 @@ export function AngelGiftAdminManager({ initialCampaigns }: Readonly<{ initialCa
               </div> : null}
             </section>
 
+            <AngelGiftCdAdmin key={detail.id} campaignId={detail.id} title={detail.title} cdVisual={detail.cdVisual} revision={detail.updatedAt} prizes={detail.prizes} probabilityPublic={detail.probabilityPublic} />
+
             <details className={styles.panel}><summary className={styles.disclosure}>奖品命中详情</summary><div className="grid gap-2 px-4 pb-4 text-xs">{detail.prizes.map((prize) => <div key={`stat-${prize.id}`} className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-500 dark:text-slate-400"><span>{prizeLabel(prize)}</span><span>中奖 {prize.drawCount} · 实际 {percentText(prize.actualRate)} · {prize.type === 'BADGE' ? `新药 ${prize.newBadgeCount} / 余药 ${prize.duplicateCount}` : `累计发放 ${prize.rewardTotal}`}</span></div>)}</div></details>
-            {draws.length ? <section className="border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"><div className="border-b border-slate-200 p-5 dark:border-slate-700"><h2 className="text-xl font-black text-slate-900 dark:text-slate-100">开奖记录</h2></div><div className="divide-y divide-slate-200 dark:divide-slate-700">{draws.map((draw) => <div key={draw.id} className="grid gap-1 p-4 text-xs sm:grid-cols-[150px_120px_minmax(0,1fr)_120px]"><time className="font-bold text-slate-500 dark:text-slate-400">{formatDate(draw.drawAt)}</time><span className="font-bold text-slate-500 dark:text-slate-400">{draw.user?.nickname || draw.user?.uid || '用户'} </span><strong className="font-black text-slate-900 dark:text-slate-100">{draw.prizeName} {draw.isNewBadge ? '· 新药' : draw.isDuplicate ? '· 余药 +1' : draw.prizeType === 'POINTS' ? `· +${draw.rewardAmount || 0}` : ''}</strong><span className="font-bold text-slate-500 dark:text-slate-400">{draw.drawMode === 'PITY' ? '保底' : '普通'} · −{draw.drawCost} · 余额 {draw.balanceAfter}</span></div>)}</div><div className="flex justify-between gap-3 p-3"><button type="button" className="admin-secondary-button" disabled={drawPage <= 1 || busy} onClick={() => void loadDraws(drawPage - 1)}>上一页</button><span className="self-center text-xs font-bold text-slate-500">第 {drawPage} 页</span><button type="button" className="admin-secondary-button" disabled={!drawsMore || busy} onClick={() => void loadDraws(drawPage + 1)}>下一页</button></div></section> : null}
+            {draws.length ? <section className="border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"><div className="border-b border-slate-200 p-5 dark:border-slate-700"><h2 className="text-xl font-black text-slate-900 dark:text-slate-100">开奖记录</h2></div><div className="divide-y divide-slate-200 dark:divide-slate-700">{draws.map((draw) => <div key={draw.id} className="grid gap-1 p-4 text-xs sm:grid-cols-[150px_120px_minmax(0,1fr)_120px]"><time className="font-bold text-slate-500 dark:text-slate-400">{formatDate(draw.drawAt)}</time><span className="font-bold text-slate-500 dark:text-slate-400">{draw.user?.nickname || draw.user?.uid || '用户'} </span><strong className="font-black text-slate-900 dark:text-slate-100">{draw.prizeName}{draw.isHiddenBadge === true ? ' · 隐藏款' : ''} {draw.isNewBadge ? '· 新药' : draw.isDuplicate ? '· 余药 +1' : draw.prizeType === 'POINTS' ? `· +${draw.rewardAmount || 0}` : ''}</strong><span className="font-bold text-slate-500 dark:text-slate-400">{draw.drawMode === 'PITY' ? '保底' : '普通'} · −{draw.drawCost} · 余额 {draw.balanceAfter}</span></div>)}</div><div className="flex justify-between gap-3 p-3"><button type="button" className="admin-secondary-button" disabled={drawPage <= 1 || busy} onClick={() => void loadDraws(drawPage - 1)}>上一页</button><span className="self-center text-xs font-bold text-slate-500">第 {drawPage} 页</span><button type="button" className="admin-secondary-button" disabled={!drawsMore || busy} onClick={() => void loadDraws(drawPage + 1)}>下一页</button></div></section> : null}
           </> : null}
         </section>
       </div>

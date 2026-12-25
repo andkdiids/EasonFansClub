@@ -1,5 +1,7 @@
 'use client'
 
+import { adoptLifecycleDraft, clearReferencedLifecycleCache, isTerminalDraft, lifecycleDraftHeaders, readLifecycleDrafts, type LifecycleDraftEntry } from '@/lib/post-draft-lifecycle-client'
+
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
 import styles from '@/components/posts/PostMobileCompose.module.css'
@@ -10,6 +12,7 @@ import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, Comp
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { webAccountDocumentDraftGuard, type AccountDraftStatus } from '@/lib/web-account-draft-guard'
 import { PostComposerVideos, type WorkflowVideosState, type PostComposerVideosHandle, type VideoPublishReadiness } from '@/components/posts/PostComposerVideos'
 import { ContentImageUploader, type WorkflowPhoto, type ContentImageUploaderHandle, type ComposerLocalPreviewAsset } from '@/components/ContentImageUploader'
 import { RichTextEditor, type RichTextEditorHandle } from '@/components/posts/RichTextEditor'
@@ -89,8 +92,10 @@ export function PostCreateForm({
   localCopyId,
   cloudDraftId,
   release,
+  lifecycle = false,
+  lifecycleWrites = false,
   mobileWorkflow = false,
-}: Readonly<{ userId: string; author?: ComposerPreviewAuthor; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; cloudDraftId?: string; release?: string; mobileWorkflow?: boolean }>) {
+}: Readonly<{ userId: string; author?: ComposerPreviewAuthor; boards: Board[]; canScheduleNextDay: boolean; initialScheduleNow: string; initialBoardSlug?: string; returnTo?: string | null; localCopyId?: string; cloudDraftId?: string; release?: string; lifecycle?: boolean; lifecycleWrites?: boolean; mobileWorkflow?: boolean }>) {
   const router = useRouter()
   const workflow = useMobilePostWorkflow(localCopyId || cloudDraftId ? 'compose' : 'select', mobileWorkflow)
   const formRef = useRef<HTMLFormElement>(null)
@@ -162,7 +167,6 @@ export function PostCreateForm({
   const previewCreateKeyRef = useRef<string | null>(null)
   const submitGuard = useRef(false)
   const attemptRef = useRef<{ key: string; fingerprint: string } | null>(null)
-  const attemptStorageKey = 'post-create-attempt:' + userId + ':' + (cloudDraftId || localCopyId || 'new')
   const [photoOpen, setPhotoOpen] = useState(false)
   const [topicOpen, setTopicOpen] = useState(false)
   const draftPublishedRef = useRef(false)
@@ -209,7 +213,12 @@ export function PostCreateForm({
   const [freshId, setFreshId] = useState<string | null>(null)
   const fresh = !localCopyId && !cloudDraftId
   const freshCloudBlockedRef = useRef(false)
-  const localStorageKey = localCopyKey || (freshId ? postDraftLocalCopyPrefix(userId) + freshId : postDraftStorageKey(userId))
+  const lifecycleIdRef = useRef<string|null>(null)
+  const lifecyclePendingRef = useRef(false)
+  const lifecycleTerminalRef = useRef(false)
+  const attemptStorageKey = (lifecycle ? 'post-create-v2-attempt:' : 'post-create-attempt:') + userId + ':' + (cloudDraftId || localCopyId || (lifecycle && freshId ? freshId : 'new'))
+  const scopedCloudKey = lifecycle && cloudDraftId ? postDraftLocalCopyPrefix(userId) + cloudDraftId : null
+  const localStorageKey = localCopyKey || scopedCloudKey || (freshId ? postDraftLocalCopyPrefix(userId) + freshId : postDraftStorageKey(userId))
   useEffect(() => {
     function restartAfterCompletedNavigation(event: PageTransitionEvent) {
       if (event.persisted && draftExitedAfterSaveRef.current) { router.replace('/posts/new'); return }
@@ -217,6 +226,9 @@ export function PostCreateForm({
       if (!fresh) { router.replace('/posts/new'); return }
       freshCloudBlockedRef.current = false
       remoteDeletedRef.current = false
+      lifecycleTerminalRef.current = false
+      lifecyclePendingRef.current = false
+      lifecycleIdRef.current = null
       setDraftDeleted(false)
       setDraftStatus('')
       setDraftReady(false)
@@ -272,16 +284,16 @@ export function PostCreateForm({
   }, [boardId, title, content, richContent, imageUrls, videoAssetIds, pendingSticker, topicNames, expiryType, visibility, publishMode, scheduledPublishLocal, slotsEnabled, pickedSlots])
 
   const persistLocal = useCallback((payload: PostDraftPayload, serverVersion = draftVersionRef.current, key = localStorageKey) => {
-    if (draftPublishedRef.current || draftExitedAfterSaveRef.current || !hasMeaningfulPostDraftContent(payload)) return
+    if (draftPublishedRef.current || draftExitedAfterSaveRef.current || lifecycleTerminalRef.current || !hasMeaningfulPostDraftContent(payload)) return
     const target = draftConflictRef.current ? conflictStorageKey : key
     try {
-      window.localStorage.setItem(target, JSON.stringify(createStoredPostDraft(payload, serverVersion, undefined, draftIdRef.current)))
+      window.localStorage.setItem(target, JSON.stringify(createStoredPostDraft(payload, serverVersion, undefined, draftIdRef.current ?? (lifecycle && lifecycleIdRef.current ? lifecycleIdRef.current : undefined))))
       return true
     } catch {
       // Quota/private-mode failures do not block server sync or publishing.
       return false
     }
-  }, [conflictStorageKey, localStorageKey])
+  }, [conflictStorageKey, lifecycle, localStorageKey])
 
   const applyDraftPayload = useCallback((payload: PostDraftPayload) => {
     setBoardId(payload.boardId && validBoardIds.includes(payload.boardId) ? payload.boardId : initialBoardIdRef.current)
@@ -309,7 +321,57 @@ export function PostCreateForm({
     if (!value) setShowDraftConflict(false)
   }
 
+  const applyLifecycleStatus = useCallback((entry: LifecycleDraftEntry | undefined) => {
+    if (!entry) return
+    lifecyclePendingRef.current = entry.state === 'SUBMITTING'
+    if (isTerminalDraft(entry)) {
+      lifecycleTerminalRef.current = true
+      remoteDeletedRef.current = true
+      queuedSaveRef.current = null
+      draftConflictRef.current = null
+      setDraftConflict(null)
+      setShowDraftConflict(false)
+      setDraftDeleted(true)
+      setDraftStatus(entry.state === 'PUBLISHED' ? '此草稿已發佈，不會再次同步。' : '此草稿已在其他裝置刪除。')
+      try { clearReferencedLifecycleCache(window.localStorage,userId,new Set([entry.id])) } catch { /* server finality is independent of storage */ }
+    } else if (entry.state === 'SUBMITTING') {
+      setDraftStatus('影片處理中，草稿已保留。')
+    }
+  },[userId])
+
+  function lifecycleId() {
+    if (!lifecycleIdRef.current) lifecycleIdRef.current = draftIdRef.current || cloudDraftId || freshId
+      || (validPostDraftLocalCopyId(localCopyId) ? localCopyId.toLowerCase() : createUUID())
+    return lifecycleIdRef.current
+  }
+
+  useEffect(() => {
+    if (!lifecycle) return
+    let controller: AbortController | null = null
+    async function checkStatus() {
+      const id = draftIdRef.current || lifecycleIdRef.current || cloudDraftId
+      if (!id || lifecycleTerminalRef.current || submitGuard.current) return
+      controller?.abort()
+      const active = new AbortController()
+      controller=active
+      try {
+        const result = await readLifecycleDrafts(new URLSearchParams({id}),active.signal)
+        if (!active.signal.aborted) applyLifecycleStatus(result.drafts.find(row=>row.id===id))
+      } catch { /* Later focus/online or the next CAS confirms status. */ }
+    }
+    const wake=()=>{ if (document.visibilityState==='visible') void checkStatus() }
+    window.addEventListener('focus',wake)
+    window.addEventListener('online',wake)
+    document.addEventListener('visibilitychange',wake)
+    return ()=>{
+      controller?.abort()
+      window.removeEventListener('focus',wake)
+      window.removeEventListener('online',wake)
+      document.removeEventListener('visibilitychange',wake)
+    }
+  },[lifecycle,cloudDraftId,applyLifecycleStatus])
   async function saveServerDraft(payload: PostDraftPayload, explicit = false) {
+    if (lifecycle && (!lifecycleWrites || lifecycleTerminalRef.current || lifecyclePendingRef.current)) return
     if ((!explicit && (localCopyKey || freshCloudBlockedRef.current || explicitSaveRef.current)) || submitGuard.current || draftPublishedRef.current || draftExitedAfterSaveRef.current || remoteDeletedRef.current || !hasMeaningfulPostDraftContent(payload)) return
     queuedSaveRef.current = payload
     const explicitCopyKey = explicit && localCopyKey ? chooseCreateRequestKey() : null
@@ -332,12 +394,12 @@ export function PostCreateForm({
         try {
           response = await composerFetch('/api/posts/draft', {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(lifecycle ? lifecycleDraftHeaders : {}) },
             body: JSON.stringify({
               ...nextPayload,
               expectedVersion: draftVersionRef.current,
-              expectedDraftId: draftIdRef.current,
-              ...(freshId || explicitCopyKey ? { composerKey: freshId || explicitCopyKey } : {}),
+              ...(lifecycle ? {draftId:lifecycleId()} : {expectedDraftId:draftIdRef.current,
+                ...(freshId || explicitCopyKey ? { composerKey: freshId || explicitCopyKey } : {})}),
             }),
           }, 6_000)
         } catch {
@@ -349,13 +411,18 @@ export function PostCreateForm({
 
         const data = await response.json().catch(() => ({})) as { draft?: unknown; message?: unknown; code?: unknown }
         if (!mountedRef.current || draftPublishedRef.current) break
+        const row = lifecycle ? data.draft as LifecycleDraftEntry | undefined : undefined
+        if (row && (isTerminalDraft(row) || row.state === 'SUBMITTING')) {
+          applyLifecycleStatus(row)
+          break
+        }
         if (response.status === 409 && data.code === 'DRAFT_FINALIZED') {
           freshCloudBlockedRef.current = true
           setDraftStatus('此编辑会话已经发布，不再同步旧草稿。')
           break
         }
         if (response.status === 409 && data.code === 'DRAFT_CONFLICT') {
-          const latest = normalizeServerPostDraft(data.draft, validBoardIds)
+          const latest = normalizeServerPostDraft(lifecycle ? (data.draft as LifecycleDraftEntry | undefined)?.draft : data.draft, validBoardIds)
           if ((fresh || localCopyKey) && !draftIdRef.current) {
             freshCloudBlockedRef.current = true
             setDraftStatus('已有其他云端草稿，这篇已另存本机')
@@ -367,6 +434,7 @@ export function PostCreateForm({
             setConflict({ latest, local })
             setDraftStatus('这份草稿已在另一台设备更新；当前内容已保留在本机备份')
           } else {
+            if (lifecycle) { setDraftStatus('暫時無法核實草稿版本，已保留目前內容。'); break }
             persistLocal(currentPayloadRef.current)
             remoteDeletedRef.current = true
             setDraftDeleted(true)
@@ -380,13 +448,14 @@ export function PostCreateForm({
           break
         }
 
-        const saved = normalizeServerPostDraft(data.draft, validBoardIds)
+        const saved = normalizeServerPostDraft(lifecycle ? (data.draft as LifecycleDraftEntry | undefined)?.draft : data.draft, validBoardIds)
         if (!saved || (draftIdRef.current && draftIdRef.current !== saved.id)) {
           persistLocal(nextPayload)
           setDraftStatus('本地已保存，云端返回格式异常')
           break
         }
         draftIdRef.current = saved.id
+        if (lifecycle) lifecycleIdRef.current = saved.id
         draftVersionRef.current = saved.version
         lastServerUpdatedAtRef.current = saved.updatedAt
         // A 2xx response acknowledges this specific PUT. The saved row is
@@ -457,26 +526,52 @@ export function PostCreateForm({
       } catch {
         // Local storage can be unavailable in private browsing contexts.
       }
-      if (localCopyKey) {
+      if (localCopyKey && (!lifecycle || !scopedLocal?.serverDraftId)) {
         if (scopedLocal) applyRestoredDraft(scopedLocal)
         setDraftStatus(scopedLocal ? '已恢复本机独立草稿' : '未找到本机草稿')
         setDraftReady(true)
         return
       }
       // Legacy storage has no account identity; never restore it into the signed-in account.
-      if (pendingConflict?.serverDraftId !== cloudDraftId) pendingConflict = null
-      if (scopedLocal?.serverDraftId !== cloudDraftId) scopedLocal = null
+      const targetId = cloudDraftId || (lifecycle ? scopedLocal?.serverDraftId : undefined)
+      if (pendingConflict?.serverDraftId !== targetId) pendingConflict = null
+      if (scopedLocal?.serverDraftId !== targetId) scopedLocal = null
       const local = pendingConflict || scopedLocal
 
       try {
-        const response = await fetch('/api/posts/draft', { cache: 'no-store', signal: requestController.signal })
-        if (!response.ok) throw new Error(`draft GET ${response.status}`)
-        const data = await response.json() as { draft?: unknown }
-        const server = normalizeServerPostDraft(data.draft, validBoardIds)
+        let raw: unknown
+        if (lifecycle && targetId) {
+          const status = await readLifecycleDrafts(new URLSearchParams({id:targetId}),requestController.signal)
+          if (cancelled) return
+          const entry=status.drafts.find(row=>row.id===targetId)
+          if (entry) {
+            applyLifecycleStatus(entry)
+            if (isTerminalDraft(entry)) return
+            raw=entry.draft
+          } else if (status.legacyDraft?.id===targetId && status.writesEnabled) {
+            const adopted=await adoptLifecycleDraft(status.legacyDraft)
+            if(cancelled) return
+            raw=adopted.draft
+          } else {
+            // A local create may not have reached the server. Keep its stable identity and content.
+            if (scopedLocal && scopedLocal.serverVersion===null) {
+              lifecycleIdRef.current=targetId
+              applyRestoredDraft(scopedLocal)
+              setDraftStatus('已恢復本機未同步草稿。')
+              return
+            }
+            throw new Error('exact draft status unavailable')
+          }
+        } else {
+          const response = await fetch('/api/posts/draft', { cache: 'no-store', signal: requestController.signal })
+          if (!response.ok) throw new Error(`draft GET ${response.status}`)
+          raw = (await response.json() as { draft?: unknown }).draft
+        }
+        const server = normalizeServerPostDraft(raw, validBoardIds)
         if (cancelled) return
         setDraftReadIssue(false)
 
-        if (server && server.id === cloudDraftId) {
+        if (server && server.id === targetId) {
           const serverPayload = server as PostDraftPayload
           const localDiffers = Boolean(local && postDraftPayloadKey(local) !== postDraftPayloadKey(serverPayload))
           const localContinuesServerVersion = localDiffers && !pendingConflict && isLocalContinuation(scopedLocal, server)
@@ -486,6 +581,7 @@ export function PostCreateForm({
           }
           const effectiveDraft = applyRestoredDraft(localDiffers && local ? local : serverPayload)
           draftIdRef.current = server.id
+          if (lifecycle) lifecycleIdRef.current=server.id
           draftVersionRef.current = server.version
           lastServerUpdatedAtRef.current = server.updatedAt
           // Keep the SERVER payload key: if a user choice was preserved above,
@@ -497,13 +593,13 @@ export function PostCreateForm({
             try { window.localStorage.removeItem(conflictStorageKey) } catch { /* best effort */ }
           }
           setDraftStatus(localContinuesServerVersion ? '已恢复本机未同步内容' : localDiffers ? '草稿版本冲突' : '已恢复云端草稿')
-        } else if (local?.serverDraftId && local.serverDraftId === cloudDraftId) {
+        } else if (local?.serverDraftId && local.serverDraftId === targetId) {
           applyRestoredDraft(local)
           draftIdRef.current = local.serverDraftId
           draftVersionRef.current = local.serverVersion
           lastServerUpdatedAtRef.current = null
           lastSyncedPayloadKeyRef.current = null
-          if (local.serverDraftId || local.serverVersion !== null) {
+          if (!lifecycle && (local.serverDraftId || local.serverVersion !== null)) {
             remoteDeletedRef.current = true
             setDraftDeleted(true)
             setDraftStatus('云端草稿已删除，本机内容仍保留')
@@ -513,7 +609,7 @@ export function PostCreateForm({
         if (cancelled) return
         setDraftReadIssue(true)
         diagnostic('draft', requestController.signal.aborted ? 'timeout' : 'unavailable')
-        if (scopedLocal?.serverDraftId && scopedLocal.serverDraftId === cloudDraftId) {
+        if (scopedLocal?.serverDraftId && scopedLocal.serverDraftId === targetId) {
           applyRestoredDraft(scopedLocal)
           draftIdRef.current = scopedLocal.serverDraftId
           draftVersionRef.current = scopedLocal.serverVersion
@@ -532,7 +628,7 @@ export function PostCreateForm({
       window.clearTimeout(timeout)
       requestController.abort()
     }
-  }, [applyDraftPayload, cloudDraftId, conflictStorageKey, diagnostic, draftRestoreAttempt, fresh, freshId, localCopyKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
+  }, [applyDraftPayload, applyLifecycleStatus, cloudDraftId, conflictStorageKey, diagnostic, draftRestoreAttempt, fresh, freshId, lifecycle, localCopyKey, localStorageKey, persistLocal, validBoardIds, validBoardIdsKey])
 
   useLayoutEffect(() => {
     currentPayloadRef.current = currentPayload()
@@ -636,13 +732,24 @@ export function PostCreateForm({
     setDraftStatus('已另存为本机草稿，可在草稿箱打开')
   }
 
-  async function saveDraftNow(exitAfterSave = false) {
-    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return
+  async function saveDraftNow(exitAfterSave = false, accountTransitionOwner: string | null = null): Promise<boolean> {
+    if (explicitSaveRef.current || submitGuard.current || draftExitedAfterSaveRef.current) return false
     if (draftConflictRef.current) {
       setShowDraftConflict(true)
       setDraftStatus('请先处理另一台设备产生的草稿冲突')
-      return
+      return false
     }
+    // An account transition must never resurrect a deleted draft or leave
+    // original-account media waiting for a later upload under a new identity.
+    const accountTransitionBlocked = () => !mountedRef.current || !draftReady ||
+      accountTransitionOwner !== userId || remoteDeletedRef.current || draftPublishedRef.current ||
+      (lifecycle && (lifecycleTerminalRef.current || lifecyclePendingRef.current || !lifecycleWrites)) ||
+      editorMediaBusyRef.current || Boolean(videosUploaderRef.current?.hasLocalOnlyVideo()) ||
+      Boolean(imagesUploaderRef.current?.getUploadState().blocked) ||
+      Boolean(imagesUploaderRef.current?.getUploadState().pendingCount)
+    if (accountTransitionOwner !== null && (exitAfterSave || accountTransitionBlocked())) return false
+    const transitionPayloadKey = accountTransitionOwner !== null
+      ? postDraftPayloadKey(currentPayloadRef.current) : null
     explicitSaveRef.current = true
     setIsExplicitSaving(true)
     try {
@@ -652,15 +759,16 @@ export function PostCreateForm({
           setDraftStatus('正在等待媒体上传完成，可在后台继续处理视频…')
           await new Promise<void>(resolve => window.setTimeout(resolve, 160))
         }
-        if (!mountedRef.current) return
+        if (!mountedRef.current) return false
         const uploadState=imagesUploaderRef.current?.getUploadState()
         if (uploadState?.blocked || editorMediaBusyRef.current || videosUploaderRef.current?.hasLocalOnlyVideo()) {
           setDraftStatus(uploadState?.waitingForLiveSource?'请先在图片区处理缺少动态资源的实况照片，再保存草稿。':'图片或视频尚未保存。请等待上传完成，或处理失败的项目后再保存。')
-          return
+          return false
         }
       }
       const payload = currentPayloadRef.current
-      if (!hasMeaningfulPostDraftContent(payload)) return
+      if (!hasMeaningfulPostDraftContent(payload)) return false
+      if (lifecycle && (lifecycleTerminalRef.current || lifecyclePendingRef.current || !lifecycleWrites)) return false
       if (remoteDeletedRef.current) {
         remoteDeletedRef.current = false
         setDraftDeleted(false)
@@ -671,10 +779,11 @@ export function PostCreateForm({
       }
       persistLocal(payload)
       if (saveInFlightRef.current) await saveInFlightRef.current
-      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return
+      if (!mountedRef.current || draftConflictRef.current || draftPublishedRef.current) return false
       const latest = currentPayloadRef.current
-      if (!hasMeaningfulPostDraftContent(latest)) return
+      if (!hasMeaningfulPostDraftContent(latest)) return false
       const key = postDraftPayloadKey(latest)
+      if (transitionPayloadKey !== null && (accountTransitionBlocked() || transitionPayloadKey !== key)) return false
       setDraftStatus('正在保存…')
       explicitCloudAckRef.current = null
       await saveServerDraftRef.current(latest, true)
@@ -684,9 +793,10 @@ export function PostCreateForm({
         explicitCloudAckRef.current !== key || postDraftPayloadKey(currentPayloadRef.current) !== key) {
         if (explicitCloudAckRef.current === key && postDraftPayloadKey(currentPayloadRef.current) !== key)
           setDraftStatus('保存期间内容已变化。新内容已保留，请重新保存。')
-        return
+        return false
       }
       setDraftStatus('草稿已保存')
+      if (transitionPayloadKey !== null && accountTransitionBlocked()) return false
       if (exitAfterSave) {
         draftExitedAfterSaveRef.current = true
         queuedSaveRef.current = null
@@ -695,14 +805,84 @@ export function PostCreateForm({
         catch { /* storage not necessary for the cloud save */ }
         router.replace(destination.route, { scroll: !destination.restoreScroll })
       }
+      return true
     } finally {
       explicitSaveRef.current = false
       if (mountedRef.current) setIsExplicitSaving(false)
     }
   }
 
+  // Register the actual active editor in the current document's private draft
+  // registry. Existing save/autosave behavior remains unchanged when no
+  // multi-account transition occurs.
+  const accountDraftCallbacks = useRef({
+    status: (): AccountDraftStatus => 'busy',
+    save: async (): Promise<boolean> => false,
+    recoverLocal: async (): Promise<boolean> => false,
+    discard: (): boolean => false,
+    fingerprint: (): string => '',
+  })
+  accountDraftCallbacks.current = {
+    status: () => {
+      if (draftPublishedRef.current || draftExitedAfterSaveRef.current) return 'clean'
+      if (!draftReady || draftConflictRef.current || remoteDeletedRef.current || explicitSaveRef.current ||
+        (lifecycle && (lifecycleTerminalRef.current || lifecyclePendingRef.current || !lifecycleWrites)) ||
+        submitGuard.current || saveInFlightRef.current || editorMediaBusyRef.current ||
+        videosUploaderRef.current?.hasLocalOnlyVideo() || imagesUploaderRef.current?.getUploadState().blocked ||
+        imagesUploaderRef.current?.getUploadState().pendingCount) return 'busy'
+      const payload = currentPayloadRef.current
+      if (!hasMeaningfulPostDraftContent(payload)) return 'clean'
+      return draftIdRef.current && draftVersionRef.current !== null &&
+        lastSyncedPayloadKeyRef.current === postDraftPayloadKey(payload) ? 'clean' : 'unsaved'
+    },
+    save: () => saveDraftNow(false, userId),
+    recoverLocal: async () => {
+      if(accountDraftCallbacks.current.status()!=='unsaved')return false
+      const payload=currentPayloadRef.current
+      try{
+        const existing=parseStoredPostDraft(window.localStorage.getItem(localStorageKey),validBoardIds)
+        // If the editor already has an identical independent local copy, do
+        // not create a duplicate. A cloud continuation is never overwritten.
+        if(!existing || existing.serverDraftId || existing.serverVersion!==null || postDraftPayloadKey(existing)!==postDraftPayloadKey(payload)){
+          const id=createUUID()
+          if(!validPostDraftLocalCopyId(id))return false
+          const key=postDraftLocalCopyPrefix(userId)+id
+          const serialized=JSON.stringify(createStoredPostDraft(payload,null))
+          window.localStorage.setItem(key,serialized)
+          if(window.localStorage.getItem(key)!==serialized)return false
+        }
+      }catch{return false}
+      // A separate local copy never overwrites a cloud draft or another tab.
+      draftExitedAfterSaveRef.current=true
+      queuedSaveRef.current=null
+      return true
+    },
+    discard: () => {
+      if (accountDraftCallbacks.current.status() !== 'unsaved') return false
+      // Server already confirmed the identity change. Do not delete any
+      // existing cloud draft or separately saved local copy.
+      draftExitedAfterSaveRef.current = true
+      queuedSaveRef.current = null
+      if (!localCopyKey && fresh && freshId) {
+        try { window.localStorage.removeItem(localStorageKey) } catch { /* keep recovery copy */ }
+      }
+      return true
+    },
+    fingerprint: () => postDraftPayloadKey(currentPayloadRef.current) + ':' + (draftIdRef.current ?? '') + ':' + (draftVersionRef.current ?? ''),
+  }
+
+  useEffect(() => webAccountDocumentDraftGuard.add({
+    ownerId: userId,
+    status: () => accountDraftCallbacks.current.status(),
+    save: () => accountDraftCallbacks.current.save(),
+    recoverLocal: () => accountDraftCallbacks.current.recoverLocal(),
+    discard: () => accountDraftCallbacks.current.discard(),
+    fingerprint: () => accountDraftCallbacks.current.fingerprint(),
+  }), [userId])
+
   function chooseCreateRequestKey() {
     if (attemptRef.current?.key) return attemptRef.current.key
+    if (lifecycle) return createUUID()
     if (freshId) return freshId
     if (localCopyId && postCreateRequestHashInput(userId, localCopyId)) return localCopyId
     if (!previewCreateKeyRef.current) previewCreateKeyRef.current = createUUID()
@@ -831,6 +1011,10 @@ export function PostCreateForm({
   async function submitPost() {
     setShowPublishConfirm(false)
     if (submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || !draftReady || draftPublishedRef.current) return
+    if (lifecycle && (!lifecycleWrites || lifecycleTerminalRef.current || lifecyclePendingRef.current)) {
+      setErrors({form:'此草稿暫不能再次發佈，請到草稿箱查看最新狀態。'})
+      return
+    }
     const uploadState=imagesUploaderRef.current?.getUploadState()
     if (videoPublishReadiness === 'BLOCKED') { setErrors({ form: '请重试上传或移除未完成的视频' }); return }
     if (videoPublishReadiness === 'TRANSFERRING' || videosUploaderRef.current?.hasLocalOnlyVideo()) {
@@ -915,10 +1099,10 @@ export function PostCreateForm({
           return
         }
       }
-      const checkExisting = Boolean(attemptRef.current || localCopyId)
+      const checkExisting = Boolean(attemptRef.current || !lifecycle && localCopyId)
       // An explicitly selected cloud draft may have a save already in flight.
       // Wait briefly for its acknowledged version, but never block publishing.
-      if (!fresh && saveInFlightRef.current) {
+      if ((lifecycle || !fresh) && saveInFlightRef.current) {
         const inflight = saveInFlightRef.current
         let timer: number | undefined
         await Promise.race([inflight, new Promise<void>(resolve => { timer = window.setTimeout(resolve, 2_000) })]).catch(() => undefined)
@@ -932,7 +1116,7 @@ export function PostCreateForm({
       const sendPost = () => composerFetch('/api/posts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Post-Create-Key': attempt.key,
-          ...(freshId === attempt.key ? { 'X-Post-Composer-Fresh': '1' } : {}),
+          ...(lifecycle ? lifecycleDraftHeaders : freshId === attempt.key ? { 'X-Post-Composer-Fresh': '1' } : {}),
           ...(!draftConflictRef.current && draftIdRef.current && draftVersionRef.current !== null && lastServerUpdatedAtRef.current ? {
             'X-Post-Draft-Id': draftIdRef.current, 'X-Post-Draft-Version': String(draftVersionRef.current), 'X-Post-Draft-Updated-At': lastServerUpdatedAtRef.current,
           } : {}),
@@ -943,6 +1127,28 @@ export function PostCreateForm({
         cache: 'no-store',
         headers: { 'X-Post-Submission-Lookup': attempt.key },
       }, 5_000)
+      const saveLifecyclePublishSnapshot = async () => {
+        if (lifecycleTerminalRef.current || lifecyclePendingRef.current || draftConflictRef.current) return false
+        if (draftIdRef.current && draftVersionRef.current && lastSyncedPayloadKeyRef.current===submissionDraftKey) return true
+        // A lost autosave acknowledgement must not race a fresh publish CAS.
+        if (saveInFlightRef.current) return false
+        const id=lifecycleId()
+        persistLocal(submittedPayload)
+        const save=await composerFetch('/api/posts/draft', {method:'PUT',
+          headers:{...lifecycleDraftHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify({...submittedPayload,draftId:id,expectedVersion:draftVersionRef.current}),
+        },6_000)
+        const data=await save.json().catch(()=>null)
+        const row=data?.draft as LifecycleDraftEntry|undefined
+        if(row && isTerminalDraft(row)) applyLifecycleStatus(row)
+        if(!save.ok || row?.id!==id || row.state!=='ACTIVE' || !row.draft) return false
+        draftIdRef.current=id
+        draftVersionRef.current=row.version
+        lastServerUpdatedAtRef.current=row.updatedAt
+        lastSyncedPayloadKeyRef.current=submissionDraftKey
+        persistLocal(submittedPayload,row.version)
+        return true
+      }
       let receiptWasRecovered = false
       let response: Response
       try {
@@ -952,6 +1158,10 @@ export function PostCreateForm({
           return
         }
         receiptWasRecovered = existing?.ok === true
+        if (!receiptWasRecovered && lifecycle && !await saveLifecyclePublishSnapshot()) {
+          setErrors({form:'尚未確認保存這個草稿版本。已保留目前內容，請同步後再發佈。'})
+          return
+        }
         response = existing?.ok ? existing : await sendPost()
       } catch {
         response = await lookupReceipt()
@@ -963,6 +1173,13 @@ export function PostCreateForm({
       }
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
+        if (lifecycle && response.status===409) {
+          const id=draftIdRef.current || lifecycleIdRef.current || cloudDraftId
+          if(id) {
+            const state=await readLifecycleDrafts(new URLSearchParams({id})).catch(()=>null)
+            applyLifecycleStatus(state?.drafts.find(row=>row.id===id))
+          }
+        }
         // Clear the intent only for a definite rejection, not loss of state.
         if ([400, 401, 403, 404, 413, 422].includes(response.status)) {
           attemptRef.current = null
@@ -981,6 +1198,35 @@ export function PostCreateForm({
         return
       }
 
+      if (lifecycle && videoProcessingStatus === 'FAILED') {
+        attemptRef.current=null
+        try { sessionStorage.removeItem(attemptStorageKey) } catch { /* optional storage */ }
+        const id=draftIdRef.current || lifecycleIdRef.current || cloudDraftId
+        if(id) {
+          const status=await readLifecycleDrafts(new URLSearchParams({id})).catch(()=>null)
+          const entry=status?.drafts.find(row=>row.id===id)
+          applyLifecycleStatus(entry)
+          if(entry?.state==='ACTIVE') {
+            draftVersionRef.current=entry.version
+            lastServerUpdatedAtRef.current=entry.updatedAt
+          }
+        }
+        setErrors({form:'影片處理失敗，草稿已保留。請更換失敗的影片後再試。'})
+        return
+      }
+      if (lifecycle && videoProcessingStatus === 'PROCESSING') {
+        lifecyclePendingRef.current=true
+        queuedSaveRef.current=null
+        router.replace('/drafts')
+        return
+      }
+      if (lifecycle) {
+        const id=draftIdRef.current || lifecycleIdRef.current || cloudDraftId
+        if(id) {
+          const status=await readLifecycleDrafts(new URLSearchParams({id})).catch(()=>null)
+          applyLifecycleStatus(status?.drafts.find(row=>row.id===id))
+        }
+      }
       // A successful Post create comes first. Only then clear the private
       // draft; a failed create therefore leaves both server and local copies.
       draftPublishedRef.current = true
@@ -989,7 +1235,7 @@ export function PostCreateForm({
       try {
         const key = draftConflictRef.current ? conflictStorageKey : localStorageKey
         const latest = parseStoredPostDraft(window.localStorage.getItem(key))
-        if (latest && (!receiptWasRecovered || !localCopyId || checkExisting && attempt.fingerprint === fingerprint && attempt.key !== localCopyId)
+        if (!lifecycle && latest && (!receiptWasRecovered || !localCopyId || checkExisting && attempt.fingerprint === fingerprint && attempt.key !== localCopyId)
           && postDraftPayloadKey(latest) === submissionDraftKey
           && (fresh || localCopyKey || latest.serverDraftId === draftIdRef.current)) {
           window.localStorage.removeItem(key)
@@ -1116,7 +1362,7 @@ export function PostCreateForm({
       {showPublishConfirm && draftReady ? <ComposerPublishConfirmation description={publishMode === 'SCHEDULED' ? ('计划发布时间：' + scheduledPublishLocal.replace('T', ' ') + '（北京时间）') : '确认提交这篇帖子。'} onConfirm={() => void submitPost()} onCancel={() => setShowPublishConfirm(false)} /> : null}
       <div className={"flex min-w-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-slate-500 sm:px-7 dark:text-slate-400 " + styles.draftNotice} data-draft-notice={draftConflict || draftReadIssue || draftDeleted || (hasDraftContent && shownDraftStatus) ? "visible" : undefined}>
         {draftConflict ? <button type="button" onClick={() => setShowDraftConflict(true)} className="min-w-0 text-left font-semibold text-brand-700 dark:text-sky-300">草稿版本冲突，点击处理</button>
-          : <span role="status" className="min-w-0 break-words">{hasDraftContent ? shownDraftStatus : ''}{draftDeleted ? '；需手动保存为新草稿。' : ''}</span>}
+          : <span role="status" className="min-w-0 break-words">{hasDraftContent || lifecycle && draftDeleted ? shownDraftStatus : ''}{!lifecycle && draftDeleted ? '可手动另存为新草稿。' : ''}</span>}
         {draftReadIssue && draftReady ? <button type="button" className="shrink-0 underline" onClick={() => { if (hasDraftContent) void saveDraftNow(); else setDraftRestoreAttempt((attempt) => attempt + 1) }}>重试同步</button> : null}
         <Link href="/drafts" className="workflow-existing-drafts-link shrink-0 py-1 font-semibold text-brand-700 hover:underline dark:text-sky-300">云端草稿箱</Link>
       </div>

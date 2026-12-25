@@ -9,6 +9,9 @@ on:
       - 'prisma/migrations/*composer_media_intent_order*/**'
       - 'lib/web-post-video-*.ts'
       - 'tests/web-post-video-*.ts'
+      - 'components/posts/PostComposerVideos.tsx'
+      - 'components/PostVideoTrimDialog.tsx'
+      - 'tests/post-mobile-video-v3-browser.test.ts'
 
 permissions:
   contents: read
@@ -52,6 +55,8 @@ jobs:
           [[ "$SERVICE" =~ ^[0-9a-f]{64}$ ]]
           docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "CREATE TABLE \`User\` (id VARCHAR(191) PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; INSERT INTO \`User\` VALUES ('fixture-video-owner'), ('fixture-video-other');"
           docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261213200000_add_web_post_video_assets/migration.sql
+          docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261219210000_post_draft_lifecycle/migration.sql
+          docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261225073000_web_post_video_selected_cover/migration.sql
           pnpm exec tsx --test tests/web-post-video-repository.mysql.integration.ts
           docker exec "$SERVICE" mysql -uroot ecfc_post_video_qa -e "CREATE TABLE Post (id VARCHAR(191) PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
           docker exec -i "$SERVICE" mysql -uroot ecfc_post_video_qa < prisma/migrations/20261213202500_web_video_submission_intent/migration.sql
@@ -73,3 +78,10 @@ jobs:
           test -x "$FFMPEG_PATH"
           test -x "$FFPROBE_PATH"
           pnpm exec tsx --test --test-concurrency=1 tests/web-post-video-processor.integration.ts tests/web-post-video-cover.integration.ts tests/web-post-video-worker.integration.ts
+
+      - name: Verify video selection, cover frame and retry in Chromium
+        env:
+          COMPOSER_MEDIA_V3_QA: '1'
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec tsx --test tests/post-mobile-video-v3-browser.test.ts

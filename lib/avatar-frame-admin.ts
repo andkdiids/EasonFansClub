@@ -19,7 +19,7 @@ export const avatarFrameAdminSelect = {
   defaultValidityDays: true,
   defaultExpiresAt: true,
   officialOffer: true,
-  MarketProduct: { select: { listed: true, violationDisabled: true } },
+  MarketProduct: { select: { listed: true, violationDisabled: true, activeSubmissionId: true } },
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.AvatarFrameSelect
@@ -36,6 +36,7 @@ export function serializeAdminAvatarFrame(frame: AvatarFrameAdminRow, stats?: Av
     effects: normalizeAvatarFrameEffects(frame.effects),
     source: MarketProduct ? 'CREATOR' as const : 'OFFICIAL' as const,
     distribution: parsed.success ? { mode: parsed.data.mode, visible: parsed.data.visible, enabled: parsed.data.enabled } : null,
+    sourceRevisionId: MarketProduct?.activeSubmissionId ?? null,
     creatorMarketStatus: !MarketProduct ? null : MarketProduct.violationDisabled ? 'BLOCKED' as const : MarketProduct.listed && frame.status === 'ACTIVE' ? 'LISTED' as const : 'UNLISTED' as const,
     imageUrl: publicImageUrl(frame.imageUrl) || frame.imageUrl,
     defaultExpiresAt: frame.defaultExpiresAt?.toISOString() ?? null,

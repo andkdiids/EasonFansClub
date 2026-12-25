@@ -7,13 +7,29 @@ module.exports = {
       args: "run start",
       env: {
         NODE_ENV: "production",
+        // Offer explicit owner enrollment; legacy owners remain on the singleton.
+        POST_DRAFT_LIFECYCLE_V2: "1",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake",
         PORT: "3000",
         // V4.2 顺大师道具功能开关。持久化到 PM2 启动配置，确保 pm2 reload、
         // resurrect 及服务器重启后仍为 true；仅靠 .env 或临时注入会在标准
         // reload(--update-env) 时丢失，正是 2026-11-28 生产故障的成因之一。
         SHUN_ITEMS_ENABLED: "true",
-        PROFILE_POST_COLLECTION_WRITE_POLICY: "reader-v1"
+        PROFILE_POST_COLLECTION_WRITE_POLICY: "reader-v1",
+        FRAME_CREATOR_WEEKLY_SALARY_V2: "1",
+        DAILY_PRESCRIPTION_SPECIAL_V2: "1",
+        DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: "1",
+        ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
+        // Enable administrator PNG overlay uploads after isolated route and actual COS QA.
+        AVATAR_FRAME_EFFECT_PNG_UPLOAD: "1",
+        // Keep existing browser groups supported even if enrollment is paused.
+        WEB_AUTH_READ_POOL_V1: "1",
+        WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1: "1",
+        WEB_MULTI_ACCOUNT_V1: "1",
+        // Deploy the additive Listen schema/reader first; activate only after protected media QA.
+        GUESS_SONG_PREPARED_PLAYBACK: "1",
+        GUESS_SONG_BUFFER_RECOVERY: "0",
+        GUESS_SONG_SINGLE_GET_AUDIO: "1"
       }
     },
     {
@@ -30,6 +46,8 @@ module.exports = {
       kill_timeout: 6 * 60 * 1000,
       env: {
         NODE_ENV: "production",
+        WEB_AUTH_READ_POOL_V1: "0",
+        POST_DRAFT_LIFECYCLE_V2: "0",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
       }
     }

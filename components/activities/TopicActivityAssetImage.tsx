@@ -1,5 +1,6 @@
 'use client'
 
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import { useEffect, useRef, useState } from 'react'
 
 const MAX_PREVIEW_RETRIES = 1
@@ -38,5 +39,5 @@ export function TopicActivityAssetImage({ src, alt, className }: { src: string; 
     return <div role="alert" className="flex min-h-10 min-w-20 flex-col items-start justify-center gap-1 text-xs text-[var(--foreground-muted)]"><span>图片加载失败</span><button type="button" onClick={() => retry(true)} className="underline">重新加载图片</button></div>
   }
 
-  return <img src={currentSrc} alt={alt} className={className} onError={() => retry()} />
+  return <AccountMediaImage src={currentSrc} alt={alt} className={className} onError={() => retry()} />
 }

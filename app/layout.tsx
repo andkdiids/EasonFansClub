@@ -9,6 +9,18 @@ import { NotificationProvider } from '@/components/NotificationProvider'
 import { NotificationToast } from '@/components/NotificationToast'
 import { PerformanceAudit } from '@/components/PerformanceAudit'
 import { MusicPlayerProvider } from '@/components/music/MusicPlayerProvider'
+import { CdMusicRoot } from '@/components/CdMusicRoot'
+import { cookies } from 'next/headers'
+import { authCookieName } from '@/lib/auth-cookie'
+import { getWebAccountRequestActor, getWebAccountRecoveryView, getLegacyAccountRequestActor } from '@/lib/web-account-ingress'
+import { legacyAccountDocumentBootstrap, webAccountDocumentBootstrap } from '@/lib/web-account-document-bootstrap'
+import { legacyAccountViewFromTokenClaims } from '@/lib/web-account-legacy-view'
+import { isWebAccountRuntimeEnabled, isWebAccountSessionSupported } from '@/lib/web-account-runtime'
+import { getWebAccountAdminConfig } from '@/lib/web-account-admin-config'
+import { WebAccountMediaProvider } from '@/components/WebAccountMedia'
+import { getPublicOrigin } from '@/lib/url-safety'
+import { WebAccountDocumentBoundary } from '@/components/WebAccountDocumentBoundary'
+import { createHash } from 'node:crypto'
 import { VirtualKeyboardManager } from '@/components/VirtualKeyboardManager'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { getCurrentUser, getSessionUserFromCookie, isAuthServiceUnavailableError } from '@/lib/auth'
@@ -71,6 +83,14 @@ export function generateMetadata(): Metadata {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const themeInit = `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()`
+  const recovery = getWebAccountRecoveryView()
+  if (recovery) return (
+    <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view="1">
+      <head><script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap({ containerId: recovery.containerId, generation: String(recovery.generation) }) }} /><script dangerouslySetInnerHTML={{ __html: themeInit }} /></head>
+      <body>{children}</body>
+    </html>
+  )
   const cookieUser = await getSessionUserFromCookie()
   const sessionUser = cookieUser ? await getCurrentUser().catch((error) => {
     if (!isAuthServiceUnavailableError(error)) throw error
@@ -102,6 +122,13 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     : emptyUnreadSummary
   const ecenterFeatures = sessionUser ? await getEcenterFeaturesForUser(Boolean(canAccessAdmin), sessionUser.id) : []
   const logoUrl = publicImageUrl(appearance?.images.navLogoUrl || appearance?.images.logoUrl)
+  const accountActor = getWebAccountRequestActor()
+  const documentView = accountActor && accountActor.userId === sessionUser?.id ? { containerId: accountActor.containerId, generation: String(accountActor.generation) } : null
+  const webAccountSettingsEnabled = Boolean(sessionUser && isWebAccountSessionSupported() && (documentView || (!accountActor && isWebAccountRuntimeEnabled() && (await getWebAccountAdminConfig().catch(()=>null))?.config.enabled === true)))
+  const legacyView = !documentView && isWebAccountSessionSupported() && sessionUser && cookieUser?.id === sessionUser.id
+    ? getLegacyAccountRequestActor()?.view ?? legacyAccountViewFromTokenClaims(cookieUser) : null
+  const cdEnabled=process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'&&Boolean(sessionUser)
+  const cdScope=cdEnabled?createHash('sha256').update(documentView ? 'web-account:'+documentView.containerId+':'+documentView.generation : (await cookies()).getAll(authCookieName).map(c=>c.value).join('\n')).digest('hex'):''
   const shellUser = sessionUser ? {
     id: sessionUser.id,
     uid: sessionUser.uid,
@@ -110,12 +137,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     equippedBadges: sessionUser.equippedBadges,
     equippedBadge: sessionUser.equippedBadge,
   } : null
-  return (
-    <html lang="zh-CN" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('ecfc-theme');if(t!=='day'&&t!=='midnight')t=window.matchMedia('(prefers-color-scheme: dark)').matches?'midnight':'day';document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t==='midnight'?'dark':'light'}catch(e){}})()` }} />
-      </head>
-      <body>
+  const application = <>
         <DisableNativeImageDrag />
         <PerformanceAudit />
         <AuthSessionRestore initialUserId={sessionUser?.id || null} />
@@ -125,15 +147,29 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <NotificationProvider userId={sessionUser?.id || null} initialSummary={unreadSummary}>
           <DecorationProvider key={sessionUser?.id ?? "guest"} viewerId={sessionUser?.id ?? null} initial={decoration} personalPreference={decorationControls} sitewide>
           <DecorationSnow />
-          <MusicPlayerProvider>
-            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures}>
+          {cdEnabled&&sessionUser?<CdMusicRoot key={sessionUser.id+':'+cdScope} viewerId={sessionUser.id} scope={cdScope}>
+            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} webAccountSettingsEnabled={webAccountSettingsEnabled}>{children}</AppShell>
+          </CdMusicRoot>:<MusicPlayerProvider>
+            <AppShell user={shellUser} growth={growth} logoUrl={logoUrl} canAccessAdmin={canAccessAdmin} ecenterFeatures={ecenterFeatures} webAccountSettingsEnabled={webAccountSettingsEnabled}>
               {children}
             </AppShell>
-          </MusicPlayerProvider>
+          </MusicPlayerProvider>}
           </DecorationProvider>
         </NotificationProvider>
         <NotificationToast enabled={Boolean(sessionUser)} />
         {sessionUser && shunItemsFeatureEnabled() && <ShunDropToast key={sessionUser.id} userId={sessionUser.id} />}
+  </>
+  return (
+    <html lang="zh-CN" suppressHydrationWarning data-ecfc-account-view={documentView ? "1" : undefined} data-ecfc-account-scope={documentView ? documentView.containerId + ":" + documentView.generation : undefined} data-ecfc-legacy-owner={legacyView?.ownerId} data-ecfc-legacy-version={legacyView?.sessionVersion}>
+      <head>
+        {documentView && <script dangerouslySetInnerHTML={{ __html: webAccountDocumentBootstrap(documentView) }} />}
+        {legacyView && <script dangerouslySetInnerHTML={{ __html: legacyAccountDocumentBootstrap(legacyView) }} />}
+        <script dangerouslySetInnerHTML={{ __html: themeInit }} />
+      </head>
+      <body>
+        {sessionUser && isWebAccountSessionSupported() ? (
+          <WebAccountDocumentBoundary ownerId={sessionUser.id} view={documentView} legacyVersion={legacyView?.sessionVersion}><WebAccountMediaProvider origin={getPublicOrigin()} documentView={{view:documentView,legacyView}}>{application}</WebAccountMediaProvider></WebAccountDocumentBoundary>
+        ) : application}
       </body>
     </html>
   )

@@ -1,3 +1,4 @@
+import { sendWebAccountSocketFrame } from './web-account-socket-fence'
 import type { WebSocket } from 'next/dist/compiled/ws'
 import { enterUndercoverRoom } from '@/lib/undercover-star'
 import type { UndercoverClientChatCommand, UndercoverRealtimeEvent, UndercoverRoomMessagePublic } from '@/lib/undercover-star-protocol'
@@ -11,13 +12,7 @@ type ChatSocket = WebSocket & {
 }
 
 function safeSend(socket: ChatSocket, event: UndercoverRealtimeEvent) {
-  if (socket.readyState !== OPEN_STATE) return false
-  try {
-    socket.send(JSON.stringify(event))
-    return true
-  } catch {
-    return false
-  }
+  return sendWebAccountSocketFrame(socket, JSON.stringify(event))
 }
 
 function errorMessage(error: unknown) {

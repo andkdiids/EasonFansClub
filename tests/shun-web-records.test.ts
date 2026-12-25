@@ -10,6 +10,8 @@ test('Web calendar and investigation pages do not replace the old App records ro
   const client = readFileSync('app/shun-master/ShunMasterClient.tsx', 'utf8')
   assert.match(client, /useState<Filter>\('uninvestigated'\)/)
   assert.match(client, /currentRecordQuery\.current\.recordKey === q\.recordKey/)
+  assert.match(client, /if \(signedIn\) void loadRecords\(side === 'in'\)/)
+  assert.match(route, /shunIncomingWebPage\(guard\.user\.id, status === 'investigated' \? 'investigated' : 'uninvestigated', Number\(page\), focus\)/)
   assert.match(client, /aria-label="记录分页"/)
   assert.doesNotMatch(client, /aria-label="我的道具"/)
 })
@@ -89,4 +91,33 @@ test('isolated MySQL: Beijing day boundaries, status filter before pagination an
     await prisma.user.deleteMany({ where: { id: { in: ids }, username: { startsWith: stamp + '-' } } })
     await prisma.$disconnect()
   }
+})
+
+test('record-pages route returns private classified pages using verified viewer, not request owner', async () => {
+  const { default: ts }=await import('typescript')
+  const { NextResponse }=await import('next/server')
+  const { runInThisContext }=await import('node:vm')
+  const calls:unknown[][]=[]
+  const handlers:Record<string,(request:Request,context:{params:Promise<{action:string}>})=>Promise<Response>>={}
+  const dependencies:Record<string,unknown>={
+    'next/server':{NextResponse},
+    '@/lib/security':{requireRequestUser:async(request:Request)=>request.headers.get('x-fixture-account')==='viewer'
+      ? {user:{id:'viewer'}}:{response:new Response(null,{status:401})},enforceApiRateLimit:async()=>null},
+    '@/lib/shun-result':{isShunHistoryRecordId:()=>true},
+    '@/lib/shun-master':{},'@/lib/shun-combo':{},'@/lib/shun-pack-purchase':{},'@/lib/registration-fee':{},
+    '@/lib/shun-web-records':{shunIncomingWebPage:async(...args:unknown[])=>{calls.push(args);return {records:[],incomingChallenges:[{id:'fixture-letter',status:args[1]==='investigated'?'SETTLED':'WAITING'}],page:args[2],maxPage:2,counts:{uninvestigated:12,investigated:11}}}},
+  }
+  const { outputText }=ts.transpileModule(readFileSync('app/api/shun-master/[action]/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
+  runInThisContext('(function(exports,require){'+outputText+'\n})')(handlers,(id:string)=>{assert.ok(Object.hasOwn(dependencies,id),id);return dependencies[id]})
+  const context={params:Promise.resolve({action:'record-pages'})}
+  const request=(filter:string,authorized:boolean=true)=>new Request('http://localhost/api/shun-master/record-pages?side=in&investigation='+filter+'&page=2&userId=outsider',{headers:authorized?{'x-fixture-account':'viewer'}:{}})
+  for(const filter of ['uninvestigated','investigated']){
+    const reply=await handlers.GET(request(filter),context)
+    assert.equal(reply.status,200);assert.equal(reply.headers.get('cache-control'),'private, no-store')
+    const result=await reply.json();assert.equal(result.incomingChallenges[0].status,filter==='investigated'?'SETTLED':'WAITING')
+    assert.equal(result.page,2)
+  }
+  assert.equal((await handlers.GET(request('invalid'),context)).status,400)
+  assert.equal((await handlers.GET(request('investigated',false),context)).status,401)
+  assert.deepEqual(calls,[['viewer','uninvestigated',2,undefined],['viewer','investigated',2,undefined]])
 })

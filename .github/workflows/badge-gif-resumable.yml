@@ -1,0 +1,35 @@
+name: Badge GIF resumable upload isolated QA
+on:
+  pull_request:
+    paths:
+      - 'app/admin/badges/BadgeGifArtworkAdmin.tsx'
+      - 'app/api/admin/badges/motion/chunks/**'
+      - 'lib/badge-gif-parts*.ts'
+      - 'tests/badge-gif-parts*.ts'
+      - '.github/workflows/badge-gif-resumable.yml'
+permissions:
+  contents: read
+jobs:
+  resumable:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Test original bytes, ownership, queue idempotency and actual browser resume
+        env:
+          BADGE_MUSEUM_ORIGINAL_GIF_QA: '1'
+        run: pnpm exec tsx --test tests/badge-gif-parts.test.ts tests/badge-gif-parts-route.test.ts tests/badge-gif-parts-browser.test.ts tests/badge-gif-source-upload.test.ts tests/badge-gif-admin-browser.test.ts

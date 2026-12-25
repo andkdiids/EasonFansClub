@@ -1,3 +1,5 @@
+import { AsyncResource } from 'node:async_hooks'
+
 type BusyReason = 'packet-capacity' | 'global-capacity' | 'wait-timeout'
 
 export class RedemptionPacketAdmissionBusyError extends Error {
@@ -80,7 +82,8 @@ export class RedemptionPacketAdmission {
       const queue = existingQueue ?? new Set<WaitingClaim>()
       const claim: WaitingClaim = {
         expiresAt: performance.now() + this.#waitMs,
-        start,
+        // Release runs in another request. Keep the queued caller's Next cookies and request store.
+        start: AsyncResource.bind(start),
         expire: () => reject(new RedemptionPacketAdmissionBusyError('wait-timeout')),
       }
       queue.add(claim)

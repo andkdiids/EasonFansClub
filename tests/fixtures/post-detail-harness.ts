@@ -38,6 +38,7 @@ export function productionCss(): Promise<string> {
       '-o', out,
       '--content', [
         'app/admin/avatar-frames/FrameEffectsEditor.tsx',
+        'app/admin/avatar-frames/FrameEffectPngEditor.tsx',
         'app/admin/avatar-frames/AvatarFrameManager.tsx',
         // 帖子详情
         'app/posts/[postId]/page.tsx',
@@ -66,6 +67,7 @@ export function productionCss(): Promise<string> {
         'components/market/*.tsx',
         'components/PostRepliesSection.tsx',
         'components/PostCreateForm.tsx',
+        'components/DraftLifecycleBox.tsx',
         'components/posts/PostComposerPreview.tsx',
         'components/UserLocationPicker.tsx',
       ].join(','),

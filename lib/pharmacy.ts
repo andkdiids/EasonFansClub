@@ -14,11 +14,14 @@ import { calculateAvailablePharmacyDraws } from '@/lib/pharmacy-draw-options'
 import { publicImageUrl } from '@/lib/images'
 import { isPublicMediaProxyUrl, PUBLIC_COS_HOST, toStoredMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
+import { existingSiteCdPreview } from '@/lib/badge-cd-existing-preview'
 import { awardRegistrationFee, consumeRegistrationFee } from '@/lib/registration-fee'
 import { parseBeijingDateTime } from '@/lib/registration-availability'
 import { resolveVisibleAngelGiftCollection, type AngelGiftVisibleBadge } from '@/lib/angel-gift-collection'
 import { advancePharmacyPityCount, parsePharmacyDrawCount, selectPharmacyPityCandidates, shouldUsePharmacyPity, type PharmacyDrawCount } from '@/lib/pharmacy-pity'
 import { planPharmacyRecycleAll } from '@/lib/pharmacy-recycle'
+import { isCdTier, isVisibleCdPrize, parseCdVisual, readCdVisual, type CdPrize, type CdShelfTheme, type CdTier } from '@/lib/angel-gift-cd'
+import { formatBadgeCollectionNumber } from '@/lib/badge-serial-policy'
 
 export const ANGEL_GIFT_MODULE_NAME = '天使的礼物'
 export const ANGEL_GIFT_SUBTITLE = '有些药，不写在处方上。'
@@ -340,6 +343,11 @@ const drawSelect = {
   badgeId: true,
   badgeName: true,
   badgeIconUrl: true,
+  badgeMotion: true,
+  badgeSerial: true,
+  animationRarity: true,
+  isHiddenBadge: true,
+  Prize: { select: { type: true, isHidden: true, badgeId: true } },
   rarity: true,
   rewardAmount: true,
   configuredWeight: true,
@@ -357,13 +365,16 @@ const drawSelect = {
 type DrawRow = Prisma.PharmacyDrawGetPayload<{ select: typeof drawSelect }>
 
 export type PharmacyDrawView = {
+  playbackPrizeId?: string
   id: string
   campaignId: string
   campaignTitle: string
   drawCost: number
   prizeType: PharmacyPrizeType
   prizeName: string
-  badge: { id: string; name: string; imageUrl: string | null; rarity: string | null } | null
+  badge: { id: string; name: string; imageUrl: string | null; rarity: string | null; motion?: boolean; serial?: string | null } | null
+  animationRarity?: CdTier
+  isHiddenBadge?: boolean
   rewardAmount: number | null
   configuredWeight: number
   calculatedProbability: number
@@ -376,15 +387,29 @@ export type PharmacyDrawView = {
   drawAt: string
 }
 
+function drawIsHiddenBadge(row: DrawRow): boolean | undefined {
+  if (row.prizeType !== 'BADGE' || !row.badgeId) return undefined
+  // New draws preserve the flag at commit. Historical draws can only use the
+  // exact linked prize if it still represents the same badge and type.
+  return row.isHiddenBadge ?? (
+    row.Prize?.type === 'BADGE' && row.Prize.badgeId === row.badgeId
+      ? row.Prize.isHidden
+      : undefined
+  )
+}
+
 function serializeDraw(row: DrawRow): PharmacyDrawView {
   return {
     id: row.id,
     campaignId: row.campaignId,
+    playbackPrizeId: row.prizeId ?? undefined,
     campaignTitle: row.campaignTitle,
     drawCost: row.drawCost,
     prizeType: row.prizeType,
     prizeName: row.prizeName,
-    badge: row.badgeId && row.badgeName ? { id: row.badgeId, name: row.badgeName, imageUrl: publicImageUrl(row.badgeIconUrl), rarity: row.rarity } : null,
+    badge: row.badgeId && row.badgeName ? { id: row.badgeId, name: row.badgeName, imageUrl: publicImageUrl(row.badgeIconUrl), rarity: row.rarity, motion: row.badgeMotion, serial: row.badgeSerial } : null,
+    animationRarity: isCdTier(row.animationRarity) ? row.animationRarity : 'white',
+    isHiddenBadge: drawIsHiddenBadge(row),
     rewardAmount: row.rewardAmount,
     configuredWeight: row.configuredWeight,
     calculatedProbability: decimalToNumber(row.calculatedProbability),
@@ -411,7 +436,7 @@ type PrizeRow = Prisma.PharmacyPrizeGetPayload<{
     isHidden: true
     sortOrder: true
     badgeId: true
-    Badge: { select: { id: true; name: true; iconUrl: true; rarity: true; visibility: true; isEnabled: true; isActive: true; availableFrom: true; availableUntil: true; sortOrder: true } }
+    Badge: { select: { id: true; name: true; iconUrl: true; rarity: true; visibility: true; isEnabled: true; isActive: true; availableFrom: true; availableUntil: true; sortOrder: true; motionAssetId: true; description: true; Series: { select: { name: true } }; serialEdition: { select: { enabled: true; digits: true; kind: true; total: true } } } }
   }
 }>
 
@@ -427,7 +452,7 @@ const prizeSelect = {
   isHidden: true,
   sortOrder: true,
   badgeId: true,
-  Badge: { select: { id: true, name: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, availableFrom: true, availableUntil: true, sortOrder: true } },
+  Badge: { select: { id: true, name: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, availableFrom: true, availableUntil: true, sortOrder: true, motionAssetId: true, description: true, Series: { select: { name: true } }, serialEdition: { select: { enabled: true, digits: true, kind: true, total: true } } } },
 } as const
 
 function usableBadge(prize: PrizeRow) {
@@ -583,6 +608,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     if (!campaign) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
     assertCampaignAllowsDraw(campaign, now)
     const pool = await getEnabledPrizePool(tx, campaign.id)
+    const cdVisual = readCdVisual(campaign.cdVisual)
     const dateKey = getBeijingDateKey(now)
     const { start, end } = getShanghaiDayRange(now)
     const [todayCount, totalCount] = await Promise.all([
@@ -634,6 +660,9 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
           badgeName: selected.Badge?.name || null,
           badgeIconUrl: selected.Badge?.iconUrl || null,
           rarity: selected.Badge?.rarity || null,
+          badgeMotion: Boolean(selected.Badge?.motionAssetId),
+          animationRarity: cdVisual.sleeves[selected.id]?.rarity ?? 'white',
+          isHiddenBadge: isBadge ? selected.isHidden : null,
           rewardAmount: selected.type === 'POINTS' ? expectedReward : null,
           configuredWeight: selected.weight,
           calculatedProbability: probability.toFixed(6),
@@ -651,11 +680,21 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
       const consumed = await consumeRegistrationFee(tx, { userId: input.userId, amount: campaign.drawCost, action: 'PHARMACY_DRAW_COST', reason: `「${campaign.title}」执药`, businessKey: `pharmacy:draw:${drawId}:cost`, pharmacyDrawId: drawId, now })
       let finalBalance = consumed.totalPoints
       let isNewBadge = false
+      let badgeSerial: string | null = null
       let isDuplicate = false
       let resultTypeFinal: PharmacyDrawResultType = resultType
       if (selected.type === 'BADGE' && selected.badgeId) {
         const granted = await grantBadgeWithTransaction(tx, { userId: input.userId, badgeId: selected.badgeId, sourceType: ANGEL_GIFT_BADGE_SOURCE, sourceId: drawId, grantKey: `pharmacy-draw:${drawId}`, grantReason: `于「${ANGEL_GIFT_MODULE_NAME}」主题「${campaign.title}」执药获得`, obtainedAt: now, deferPhase3Effects: true })
+        // An unavailable serial is a denied grant, never a duplicate collectible.
+        if (granted.skipped || (!granted.created && !granted.alreadyOwned)) {
+          throw new PharmacyError('INVALID_PRIZE_POOL', '本次勋章暂不能发放，未扣除挂号费。', 409)
+        }
         isNewBadge = granted.created
+        const edition = selected.Badge?.serialEdition
+        if (granted.created && granted.recordId && edition?.enabled) {
+          const slot = await tx.badgeSerialSlot.findUnique({ where: { currentUserBadgeId: granted.recordId }, select: { serial: true } })
+          if (slot) badgeSerial = formatBadgeCollectionNumber(slot.serial, edition.digits, edition.kind === 'LIMITED' ? edition.total : null)
+        }
         isDuplicate = !granted.created
         resultTypeFinal = isNewBadge ? 'BADGE_NEW' : 'BADGE_DUPLICATE'
         if (isDuplicate) await tx.pharmacyDuplicateInventory.upsert({ where: { userId_campaignId_sourceBadgeId: { userId: input.userId, campaignId: campaign.id, sourceBadgeId: selected.badgeId } }, update: { quantity: { increment: 1 } }, create: { userId: input.userId, campaignId: campaign.id, sourceBadgeId: selected.badgeId, quantity: 1, createdAt: now, updatedAt: now } })
@@ -666,7 +705,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
         finalBalance = rewarded.totalPoints
       }
 
-      const updated = await tx.pharmacyDraw.update({ where: { id: drawId }, data: { resultType: resultTypeFinal, isNewBadge, isDuplicate, duplicateQuantity: isDuplicate ? 1 : 0, balanceAfter: finalBalance }, select: drawSelect })
+      const updated = await tx.pharmacyDraw.update({ where: { id: drawId }, data: { resultType: resultTypeFinal, isNewBadge, isDuplicate, badgeSerial, duplicateQuantity: isDuplicate ? 1 : 0, balanceAfter: finalBalance }, select: drawSelect })
       rows.push(updated)
       currentBalance = finalBalance
       pityCount = advancePharmacyPityCount(pityCount, usePity)
@@ -676,7 +715,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
       await tx.pharmacyUserCampaignState.upsert({ where: { userId_campaignId: { userId: input.userId, campaignId: campaign.id } }, update: { pityCount }, create: { userId: input.userId, campaignId: campaign.id, pityCount } })
     }
     return { rows, duplicateRequest: false, balance: currentBalance, duplicateRequired: campaign.duplicateRecycleRequired, campaignId: campaign.id }
-  }, { timeout: 30000 })
+  }, { maxWait: 12000, timeout: 30000 })
 
   if (!outcome.duplicateRequest && badgeGrantsForEffects.length) {
     try {
@@ -687,6 +726,27 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
   }
   const duplicateTotal = await getDuplicateTotal(input.userId, outcome.campaignId)
   return { ok: true, duplicateRequest: outcome.duplicateRequest, draws: outcome.rows.map(serializeDraw), balance: outcome.balance, duplicateTotal, duplicateRequired: outcome.duplicateRequired }
+}
+
+// This lookup never reaches selection, reservation, award or charge code.
+export async function readCommittedPharmacyDraw(input: { userId: string; campaignId: string; idempotencyKey: string; drawCount: unknown }): Promise<PharmacyDrawBatchResult | null> {
+  const { userId, campaignId } = input
+  const idempotencyKey = input.idempotencyKey.trim()
+  const count = parsePharmacyDrawCount(input.drawCount)
+  if (!count || !campaignId || !idempotencyKey || idempotencyKey.length > 189) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '执药请求标识不正确')
+  const keys = batchIdempotencyKeys(idempotencyKey, count)
+  const rows = await prisma.pharmacyDraw.findMany({ where: { userId, idempotencyKey: { in: batchIdempotencyKeys(idempotencyKey, 10) } }, select: drawSelect })
+  if (!rows.length) return null
+  const byKey = new Map(rows.map((row) => [row.idempotencyKey, row]))
+  if (rows.length !== count || keys.some((key) => byKey.get(key)?.campaignId !== campaignId)) {
+    throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '本次执药编号已用于其他场次或次数', 409)
+  }
+  const [campaign, duplicateTotal] = await Promise.all([
+    prisma.pharmacyCampaign.findUnique({ where: { id: campaignId }, select: { duplicateRecycleRequired: true } }),
+    getDuplicateTotal(userId, campaignId),
+  ])
+  const draws = keys.map((key) => serializeDraw(byKey.get(key)!))
+  return { ok: true, duplicateRequest: true, draws, balance: draws[draws.length - 1].balanceAfter, duplicateTotal, duplicateRequired: campaign?.duplicateRecycleRequired ?? null }
 }
 
 export async function executePharmacyDraw(input: { userId: string; campaignId: string; idempotencyKey: string; now?: Date }): Promise<PharmacyDrawResult> {
@@ -866,7 +926,7 @@ export async function recycleAllPharmacyDuplicates(input: { userId: string; camp
 
 type PublicCampaignRow = Prisma.PharmacyCampaignGetPayload<{
   select: {
-    id: true; title: true; subtitle: true; description: true; status: true; startsAt: true; endsAt: true; createdAt: true; drawCost: true; duplicateRecycleEnabled: true; duplicateRecycleRequired: true; duplicateRecycleReward: true; recycleAfterEndEnabled: true; probabilityPublic: true; dailyDrawLimit: true; totalDrawLimit: true; visualUrl: true;
+    id: true; title: true; subtitle: true; description: true; status: true; startsAt: true; endsAt: true; createdAt: true; drawCost: true; duplicateRecycleEnabled: true; duplicateRecycleRequired: true; duplicateRecycleReward: true; recycleAfterEndEnabled: true; probabilityPublic: true; dailyDrawLimit: true; totalDrawLimit: true; visualUrl: true; cdVisual: true;
     PharmacyPrize: { select: typeof prizeSelect }
   }
 }>
@@ -905,6 +965,8 @@ export type PharmacyPageData = {
   campaign: {
     id: string; title: string; subtitle: string | null; description: string | null; status: PharmacyCampaignDisplayStatus; startsAt: string | null; endsAt: string | null; drawCost: number; duplicateRecycleEnabled: boolean; duplicateRecycleRequired: number | null; duplicateRecycleReward: number | null; recycleAfterEndEnabled: boolean; probabilityPublic: boolean; dailyDrawLimit: number | null; totalDrawLimit: number | null; visualUrl: string | null; prizePoolValid: boolean
     prizes: Array<{ id: string; type: PharmacyPrizeType; name: string; rewardAmount: number | null; probability: number | null; badge: { id: string; name: string; imageUrl: string | null; rarity: string; locked: boolean } | null }>
+    cdShelf?: { theme: CdShelfTheme; prizes: CdPrize[] }
+    cdCabinet?: CdPrize[]
     cabinet: Array<{ id: string; name: string; imageUrl: string | null; rarity: string | null; obtainedAt: string | null; locked: boolean }>
     collection: {
       visibleBadges: AngelGiftVisibleBadge[]
@@ -931,6 +993,7 @@ export type PharmacyHistoryItem = {
   resultType?: PharmacyDrawResultType
   rewardAmount?: number | null
   badgeName?: string | null
+  isHiddenBadge?: boolean
   isNewBadge?: boolean
   isDuplicate?: boolean
   quantity?: number
@@ -1026,7 +1089,7 @@ function serializeCampaignOption(
 
 async function findPublicCampaigns(now: Date): Promise<PublicCampaignSelection> {
   const select = {
-    id: true, title: true, subtitle: true, description: true, status: true, startsAt: true, endsAt: true, createdAt: true, drawCost: true, duplicateRecycleEnabled: true, duplicateRecycleRequired: true, duplicateRecycleReward: true, recycleAfterEndEnabled: true, probabilityPublic: true, dailyDrawLimit: true, totalDrawLimit: true, visualUrl: true,
+    id: true, title: true, subtitle: true, description: true, status: true, startsAt: true, endsAt: true, createdAt: true, drawCost: true, duplicateRecycleEnabled: true, duplicateRecycleRequired: true, duplicateRecycleReward: true, recycleAfterEndEnabled: true, probabilityPublic: true, dailyDrawLimit: true, totalDrawLimit: true, visualUrl: true, cdVisual: true,
     PharmacyPrize: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] as Prisma.PharmacyPrizeOrderByWithRelationInput[], select: prizeSelect },
   } as const
   const campaigns = await prisma.pharmacyCampaign.findMany({ where: { status: { not: 'DRAFT' } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select })
@@ -1042,11 +1105,32 @@ export async function getPharmacyHistoryPage(userId: string, campaignId: string,
     prisma.pharmacyRecycleLog.findMany({ where: { userId, campaignId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: visibleCount + 1 }),
   ])
   const items: PharmacyHistoryItem[] = [
-    ...draws.slice(0, visibleCount + 1).map((draw) => ({ id: draw.id, kind: 'DRAW' as const, createdAt: draw.drawAt.toISOString(), drawCost: draw.drawCost, result: draw.isNewBadge ? `${draw.prizeName} · 新药` : draw.isDuplicate ? `${draw.prizeName} · 余药 +1` : draw.resultType === 'POINTS_REWARD' ? `药房找零 +${draw.rewardAmount || 0}` : draw.prizeName, resultType: draw.resultType, rewardAmount: draw.rewardAmount, badgeName: draw.badgeName, isNewBadge: draw.isNewBadge, isDuplicate: draw.isDuplicate, balanceAfter: draw.balanceAfter })),
+    ...draws.slice(0, visibleCount + 1).map((draw) => ({ id: draw.id, kind: 'DRAW' as const, createdAt: draw.drawAt.toISOString(), drawCost: draw.drawCost, result: draw.isNewBadge ? `${draw.prizeName} · 新药` : draw.isDuplicate ? `${draw.prizeName} · 余药 +1` : draw.resultType === 'POINTS_REWARD' ? `药房找零 +${draw.rewardAmount || 0}` : draw.prizeName, resultType: draw.resultType, rewardAmount: draw.rewardAmount, badgeName: draw.badgeName, isHiddenBadge: drawIsHiddenBadge(draw), isNewBadge: draw.isNewBadge, isDuplicate: draw.isDuplicate, balanceAfter: draw.balanceAfter })),
     ...recycles.slice(0, visibleCount + 1).map((recycle) => ({ id: recycle.id, kind: 'RECYCLE' as const, createdAt: recycle.createdAt.toISOString(), result: `余药 ×${recycle.requiredCount}`, quantity: recycle.requiredCount, rewardAmount: recycle.rewardAmount, balanceAfter: recycle.balanceAfter })),
   ].sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime() || right.id.localeCompare(left.id))
   const skip = (page - 1) * pageSize
   return { items: items.slice(skip, skip + pageSize), page, pageSize, hasMore: items.length > skip + pageSize }
+}
+
+async function availableCdAudioBadges(userId: string | null | undefined, badgeIds: readonly string[]) {
+  const cdAudioBadgeIds=new Set<string>()
+  const cdMusicAvailableForViewer=Boolean(userId)&&process.env.ANGEL_GIFT_CD_MUSIC_ENABLED==='1'
+  if(cdMusicAvailableForViewer&&badgeIds.length){
+    // Only inspect badges already visible to this viewer; never serialize song metadata here.
+    const clipRows=await prisma.badgeCdMusic.findMany({where:{badgeId:{in:[...badgeIds]},enabled:true,
+      clip:{is:{expiresAt:{gt:new Date()}}}},select:{badgeId:true,songId:true,startMs:true,durationMs:true,updatedAt:true,
+      song:{select:{id:true,albumId:true,previewDuration:true,previewUrl:true,sourceAudioDurationMs:true,sourceAudioRevision:true,MusicAlbum:{select:{status:true}}}},clip:{select:{songId:true,sourceRevision:true,
+        startMs:true,durationMs:true,bindingUpdatedAt:true,excerptStartMs:true,excerptEndMs:true}}}}).catch(()=>[])
+    for(const row of clipRows){
+      const clip=row.clip
+      const preview=existingSiteCdPreview(row.song)
+      if(clip&&preview&&clip.startMs+clip.durationMs<=preview.durationMs&&clip.songId===row.songId&&clip.sourceRevision===row.song.sourceAudioRevision&&
+        clip.bindingUpdatedAt.getTime()===row.updatedAt.getTime()&&clip.startMs===row.startMs&&clip.durationMs<=row.durationMs&&
+        clip.durationMs<=60000&&clip.startMs>=clip.excerptStartMs&&clip.startMs+clip.durationMs<=clip.excerptEndMs&&
+        row.song.MusicAlbum.status==='PUBLISHED')cdAudioBadgeIds.add(row.badgeId)
+    }
+  }
+  return { cdAudioBadgeIds, cdMusicAvailableForViewer }
 }
 
 export async function getPharmacyPageData(userId?: string | null, campaignId?: string | null): Promise<PharmacyPageData> {
@@ -1074,6 +1158,37 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   const upcomingCampaign = serializeUpcomingCampaign(selection.upcomingCampaign)
   if (!campaign) return { moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId), user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null, campaign: null, campaignOptions, upcomingCampaign, duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] }, history: [], historyHasMore: false }
   const effectiveStatus = effectivePharmacyCampaignStatus(campaign, now)
+  if (effectiveStatus === 'SCHEDULED') {
+    // Only the already announced next round is publicly previewable. Never
+    // reuse the normal collection/history projection for an unopened round.
+    if (campaign.id !== selection.upcomingCampaign?.id) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题尚未公开预告', 404)
+    const cdVisual = readCdVisual(campaign.cdVisual)
+    const visiblePrizes = campaign.PharmacyPrize.filter(prize =>
+      isVisibleCdPrize({ ...prize, badge: prize.Badge }) &&
+      (prize.type !== 'BADGE' || Boolean(prize.badgeId && prize.Badge?.isActive && prize.Badge.isEnabled && prize.Badge.visibility === 'PUBLIC')))
+    const badgeIds = visiblePrizes.flatMap(prize => prize.badgeId ? [prize.badgeId] : [])
+    const { cdAudioBadgeIds, cdMusicAvailableForViewer } = await availableCdAudioBadges(userId, badgeIds)
+    const cdPrizes: CdPrize[] = visiblePrizes.map(prize => ({
+      id: prize.id, type: prize.type, title: publicPrizeName(prize, false),
+      image: publicImageUrl(prize.Badge?.iconUrl), badgeId: prize.badgeId,
+      motion: Boolean(prize.Badge?.motionAssetId), rewardAmount: prize.type === 'POINTS' ? prize.rewardAmount : null,
+      audioAvailable: cdMusicAvailableForViewer && prize.badgeId ? cdAudioBadgeIds.has(prize.badgeId) : undefined,
+      series: prize.Badge?.Series?.name, sleeve: cdVisual.sleeves[prize.id],
+    }))
+    return {
+      moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId),
+      user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null,
+      campaign: { id: campaign.id, title: campaign.title, subtitle: campaign.subtitle, description: campaign.description, status: effectiveStatus,
+        startsAt: campaign.startsAt?.toISOString() || null, endsAt: campaign.endsAt?.toISOString() || null,
+        drawCost: 0, duplicateRecycleEnabled: false, duplicateRecycleRequired: null, duplicateRecycleReward: null, recycleAfterEndEnabled: false,
+        probabilityPublic: false, dailyDrawLimit: null, totalDrawLimit: null, visualUrl: publicImageUrl(campaign.visualUrl), prizePoolValid: false,
+        prizes: [], cdShelf: { theme: cdVisual.theme, prizes: cdPrizes }, cdCabinet: [], cabinet: [],
+        collection: { visibleBadges: [], visibleOwnedCount: 0, visibleTotalCount: 0, collectionComplete: false, hiddenRevealedCount: 0, collectionRewardRevealed: false } },
+      campaignOptions, upcomingCampaign,
+      duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] },
+      history: [], historyHasMore: false,
+    }
+  }
   const collection = await resolveVisibleAngelGiftCollection({ userId, campaignId: campaign.id, now })
   if (!collection) return { moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId), user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null, campaign: null, campaignOptions, upcomingCampaign, duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] }, history: [], historyHasMore: false }
   const prizePoolValid = isCampaignPrizePoolUsable(campaign.PharmacyPrize)
@@ -1096,7 +1211,44 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
       badge: prize.Badge && prize.badgeId ? { id: prize.badgeId, name: prize.Badge.name, imageUrl: publicImageUrl(prize.Badge.iconUrl), rarity: prize.Badge.rarity, locked } : null,
     }
   })
+  const cdVisual = readCdVisual(campaign.cdVisual)
+  const visibleBadgeById = new Map(collection.visibleBadges.map((badge) => [badge.id, badge]))
+  const { cdAudioBadgeIds, cdMusicAvailableForViewer } = await availableCdAudioBadges(userId, [...visibleBadgeById.keys()])
+  const cdPrizes: CdPrize[] = campaign.PharmacyPrize.filter((prize) =>
+    isVisibleCdPrize({ ...prize, badge: prize.Badge }) &&
+    (prize.type !== 'BADGE' || Boolean(prize.badgeId && visibleBadgeById.has(prize.badgeId))),
+  ).map((prize) => ({
+    id: prize.id, type: prize.type, title: publicPrizeName(prize, false), quantity: prize.quantity,
+    rewardAmount: prize.rewardAmount, image: publicImageUrl(prize.Badge?.iconUrl), badgeId: prize.badgeId,
+    motion: Boolean(prize.Badge?.motionAssetId),
+    audioAvailable:cdMusicAvailableForViewer&&prize.badgeId?cdAudioBadgeIds.has(prize.badgeId):undefined,
+    series: prize.Badge?.Series?.name, description: prize.Badge?.description,
+    probability: campaign.probabilityPublic && totalWeight > 0 ? calculatePharmacyProbability(prize.weight, totalWeight) : null,
+    owned: userId && prize.badgeId ? visibleBadgeById.get(prize.badgeId)?.isOwned : null,
+    sleeve: cdVisual.sleeves[prize.id],
+  }))
   const cabinet = sortCabinetItems(collection.visibleBadges.map((badge) => ({ id: badge.id, name: badge.name, imageUrl: badge.imageUrl, rarity: badge.rarity, obtainedAt: badge.obtainedAt, locked: false, sortOrder: badge.sortOrder })))
+  const cabinetPrizeByBadgeId = new Map(prizes.filter((prize) => prize.badge).map((prize) => [prize.badge!.id, prize]))
+  const cdCabinet: CdPrize[] = cabinet.map((badge) => {
+    const prize = cabinetPrizeByBadgeId.get(badge.id)
+    const visibleBadge = visibleBadgeById.get(badge.id)
+    return {
+      id: prize?.id ?? 'collection-' + badge.id,
+      title: badge.name,
+      type: 'BADGE',
+      image: badge.imageUrl,
+      badgeId: badge.id,
+      motion: visibleBadge?.motion,
+      audioAvailable:cdMusicAvailableForViewer?!!prize&&cdAudioBadgeIds.has(badge.id):undefined,
+      isHiddenBadge: visibleBadge?.isHidden && !visibleBadge.isReward ? true : undefined,
+      series: visibleBadge?.series,
+      owned: userId ? Boolean(badge.obtainedAt) : null,
+      probability: prize?.probability ?? null,
+      sleeve: prize ? cdVisual.sleeves[prize.id] : undefined,
+    }
+  })
+  cdCabinet.push(...cdPrizes.filter((prize) => prize.type !== 'BADGE'))
+
   const duplicateTotal = inventoryRows.reduce((total, row) => total + row.quantity, 0)
   const recyclePlan = planPharmacyRecycleAll(
     inventoryRows,
@@ -1108,7 +1260,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
     moduleSubtitle: ANGEL_GIFT_SUBTITLE,
     isAuthenticated: Boolean(userId),
     user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount, totalCount } : null,
-    campaign: { id: campaign.id, title: campaign.title, subtitle: campaign.subtitle, description: campaign.description, status: effectiveStatus, startsAt: campaign.startsAt?.toISOString() || null, endsAt: campaign.endsAt?.toISOString() || null, drawCost: campaign.drawCost, duplicateRecycleEnabled: campaign.duplicateRecycleEnabled, duplicateRecycleRequired: campaign.duplicateRecycleRequired, duplicateRecycleReward: campaign.duplicateRecycleReward, recycleAfterEndEnabled: campaign.recycleAfterEndEnabled, probabilityPublic: campaign.probabilityPublic, dailyDrawLimit: campaign.dailyDrawLimit, totalDrawLimit: campaign.totalDrawLimit, visualUrl: publicImageUrl(campaign.visualUrl), prizePoolValid, prizes, cabinet, collection: { visibleBadges: collection.visibleBadges, visibleOwnedCount: collection.visibleOwnedCount, visibleTotalCount: collection.visibleTotalCount, collectionComplete: collection.collectionComplete, hiddenRevealedCount: collection.hiddenRevealedCount, collectionRewardRevealed: collection.collectionRewardRevealed } },
+    campaign: { id: campaign.id, title: campaign.title, subtitle: campaign.subtitle, description: campaign.description, status: effectiveStatus, startsAt: campaign.startsAt?.toISOString() || null, endsAt: campaign.endsAt?.toISOString() || null, drawCost: campaign.drawCost, duplicateRecycleEnabled: campaign.duplicateRecycleEnabled, duplicateRecycleRequired: campaign.duplicateRecycleRequired, duplicateRecycleReward: campaign.duplicateRecycleReward, recycleAfterEndEnabled: campaign.recycleAfterEndEnabled, probabilityPublic: campaign.probabilityPublic, dailyDrawLimit: campaign.dailyDrawLimit, totalDrawLimit: campaign.totalDrawLimit, visualUrl: publicImageUrl(campaign.visualUrl), prizePoolValid, prizes, cdShelf: { theme: cdVisual.theme, prizes: cdPrizes }, cdCabinet, cabinet, collection: { visibleBadges: collection.visibleBadges, visibleOwnedCount: collection.visibleOwnedCount, visibleTotalCount: collection.visibleTotalCount, collectionComplete: collection.collectionComplete, hiddenRevealedCount: collection.hiddenRevealedCount, collectionRewardRevealed: collection.collectionRewardRevealed } },
     campaignOptions,
     upcomingCampaign,
     duplicate: { total: duplicateTotal, required: campaign.duplicateRecycleEnabled ? campaign.duplicateRecycleRequired : null, recyclableCount: recyclePlan.recyclableCount, recyclableReward: recyclePlan.rewardAmount, recyclableTypeCount: recyclePlan.recyclableTypeCount, byBadge: inventoryRows.map((row) => ({ badgeId: row.sourceBadgeId, badgeName: row.SourceBadge.name, imageUrl: publicImageUrl(row.SourceBadge.iconUrl), quantity: row.quantity })) },
@@ -1149,7 +1301,7 @@ export async function getAdminPharmacyCampaigns() {
 }
 
 export async function getAdminPharmacyCampaign(campaignId: string) {
-  const campaign = await prisma.pharmacyCampaign.findUnique({ where: { id: campaignId }, include: { CollectionRewardBadge: { select: { id: true, name: true, code: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, acquisitionDescription: true, BadgeRule: { select: { ruleType: true, threshold: true, configJson: true } } } }, PharmacyPrize: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], include: { Badge: { select: { id: true, name: true, code: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, acquisitionDescription: true } } } } } })
+  const campaign = await prisma.pharmacyCampaign.findUnique({ where: { id: campaignId }, include: { CollectionRewardBadge: { select: { id: true, name: true, code: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, acquisitionDescription: true, BadgeRule: { select: { ruleType: true, threshold: true, configJson: true } } } }, PharmacyPrize: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], include: { Badge: { select: { id: true, name: true, code: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, acquisitionDescription: true, motionAssetId: true } } } } } })
   if (!campaign) return null
   const [drawCount, participants, costs, rewards, recycleRewards, prizeStats, duplicateStats, recycled, inventoryStats] = await Promise.all([
     prisma.pharmacyDraw.count({ where: { campaignId } }),
@@ -1336,6 +1488,37 @@ export async function updatePharmacyCampaign(input: { operatorId: string; campai
     const operationType = current.status !== updated.status ? adminAuditOperations.ANGEL_GIFT_CAMPAIGN_STATUS : adminAuditOperations.ANGEL_GIFT_CAMPAIGN_UPDATE
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType, targetType: 'PHARMACY_CAMPAIGN', targetId: updated.id, targetTitle: updated.title, metadata: { fromStatus: current.status, toStatus: updated.status, drawCost: updated.drawCost } as Prisma.InputJsonValue })
     return updated
+  })
+}
+
+export async function setPharmacyCdVisual(input: { operatorId: string; campaignId: string; visual: unknown; revision: unknown }) {
+  let config
+  try {
+    config = parseCdVisual(input.visual)
+  } catch (error) {
+    throw new PharmacyError('INVALID_CAMPAIGN_CONFIG', error instanceof Error ? error.message : 'CD 视觉配置格式不正确')
+  }
+  return prisma.$transaction(async (tx) => {
+    await lockCampaign(tx, input.campaignId)
+    const current = await tx.pharmacyCampaign.findUnique({
+      where: { id: input.campaignId },
+      select: { id: true, title: true, cdVisual: true, updatedAt: true, PharmacyPrize: { select: { id: true } } },
+    })
+    if (!current) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
+    if (input.revision !== current.updatedAt.toISOString()) throw new PharmacyError('PRIZE_POOL_CHANGED', '本期配置已经更新，请重新载入后再保存视觉配置。', 409)
+    const ids = new Set(current.PharmacyPrize.map(({ id }) => id))
+    if (Object.keys(config.sleeves).some((id) => !ids.has(id))) throw new PharmacyError('INVALID_PRIZE', '包含非本期奖品的封面配置。')
+    const saved = await tx.pharmacyCampaign.update({
+      where: { id: current.id },
+      data: { cdVisual: config as Prisma.InputJsonValue, updatedById: input.operatorId },
+      select: { updatedAt: true },
+    })
+    await createAdminActionAudit(tx, {
+      operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_CAMPAIGN_UPDATE,
+      targetType: 'PHARMACY_CAMPAIGN', targetId: current.id, targetTitle: current.title,
+      metadata: { scope: 'CD_VISUAL', before: current.cdVisual, after: config } as Prisma.InputJsonValue,
+    })
+    return { config, revision: saved.updatedAt.toISOString() }
   })
 }
 

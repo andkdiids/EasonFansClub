@@ -137,6 +137,7 @@ export function formatShunTime(formatter: Intl.DateTimeFormat, value: unknown): 
 
 /** 权威结算结果的会话级快照：客户端在展示阶段崩溃后刷新仍可恢复结果。 */
 const SETTLED_KEY = 'ecfc-shun-settled-result'
+const settledKey=(owner:string)=>SETTLED_KEY+':'+encodeURIComponent(owner)
 
 export type SettledSnapshot = {
   id: string
@@ -147,14 +148,14 @@ export type SettledSnapshot = {
 
 export function saveSettledResult(result: NormalizedRound, sessionUserId?: string): void {
   try {
-    if (typeof sessionStorage === 'undefined') return
+    if (typeof sessionStorage === 'undefined'||!sessionUserId) return
     const snapshot: SettledSnapshot = {
       id: result.id,
       amount: result.amount,
       sessionUserId,
       savedAt: Date.now(),
     }
-    sessionStorage.setItem(SETTLED_KEY, JSON.stringify(snapshot))
+    sessionStorage.setItem(settledKey(sessionUserId), JSON.stringify(snapshot))
   } catch {
     /* 隐私模式或存储配额耗尽：不影响已完成的顺取 */
   }
@@ -162,15 +163,18 @@ export function saveSettledResult(result: NormalizedRound, sessionUserId?: strin
 
 export function readSettledResult(sessionUserId?: string): SettledSnapshot | null {
   try {
-    if (typeof sessionStorage === 'undefined') return null
-    const raw = sessionStorage.getItem(SETTLED_KEY)
+    if (typeof sessionStorage === 'undefined'||!sessionUserId) return null
+    // Older entries had an explicit owner on supported authenticated pages.
+    // Read only an exact matching historical owner, never anonymous data.
+    const key=settledKey(sessionUserId)
+    const raw = sessionStorage.getItem(key)??sessionStorage.getItem(SETTLED_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<SettledSnapshot>
     if (!parsed || typeof parsed.id !== 'string' || !Number.isFinite(Number(parsed.amount))) return null
-    if (sessionUserId && parsed.sessionUserId && parsed.sessionUserId !== sessionUserId) return null
+    if (parsed.sessionUserId!==sessionUserId) return null
     // 只恢复最近 30 分钟内的结果，避免旧快照在后续访问中反复出现。
     if (!Number.isFinite(Number(parsed.savedAt)) || Date.now() - Number(parsed.savedAt) > 30 * 60 * 1000) {
-      sessionStorage.removeItem(SETTLED_KEY)
+      sessionStorage.removeItem(key)
       return null
     }
     return {
@@ -184,9 +188,12 @@ export function readSettledResult(sessionUserId?: string): SettledSnapshot | nul
   }
 }
 
-export function clearSettledResult(): void {
+export function clearSettledResult(sessionUserId?:string): void {
   try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SETTLED_KEY)
+    if(typeof sessionStorage==='undefined'||!sessionUserId)return
+    sessionStorage.removeItem(settledKey(sessionUserId))
+    const previous=JSON.parse(sessionStorage.getItem(SETTLED_KEY)??'null')
+    if(previous?.sessionUserId===sessionUserId)sessionStorage.removeItem(SETTLED_KEY)
   } catch {
     /* noop */
   }

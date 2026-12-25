@@ -60,7 +60,9 @@ test('cleanup never removes media that is still referenced', () => {
   const service = read('lib/live-photo-service.ts')
   assert.match(service, /if \(active\.has\(asset\.id\) \|\| asset\.PostMedia\.length\) continue/, 'referenced or active media is skipped')
   assert.match(service, /draftReferencesAsset\(asset\.id, asset\.ownerId\)/, 'drafts keep their media alive')
-  assert.match(service, /const references = await prisma\.postMedia\.count/, 'deletion re-checks live references')
+  assert.match(service, /const references = await tx\.postMedia\.count/, 'deletion re-checks live references')
+  assert.match(service, /await lockComposerOwner\(tx, asset\.ownerId\)[\s\S]*await tx\.postMedia\.count/, 'owner lock precedes formal reference check')
+  assert.match(service, /activeLifecycleDraftReferencesMedia\(tx, ownerId, 'live', toLivePhotoMarker\(assetId\)\)/, 'V2 checks exact typed identity')
 })
 
 test('legacy clients keep reading the static cover', () => {
@@ -107,10 +109,12 @@ test('the post picker skips the source chooser and distinguishes stills from ver
   assert.doesNotMatch(uploader, /layer-modal/, 'the old detached pairing dialog must not come back')
   assert.match(uploader, /composerGallery\s*&&\s*!postMediaPicker\s*\?\s*<label[^>]*>添加实况照片/, 'the legacy manual entry is excluded from the post picker')
   assert.match(uploader, /const needsSource\s*=\s*!postMediaPicker\s*&&/, 'the post picker never queues a source-choice interstitial')
-  assert.match(uploader, /postMediaPicker[\s\S]*?limited\.some\(\(\{ item \}\) => item\.notifyMissingVideo\)[\s\S]*?setShowStaticLiveNotice\(true\)/)
+  assert.match(uploader, /postMediaPicker && item\.notifyMissingVideo \? \{ staticLiveFallback: true \} : \{\}/)
+  assert.match(uploader, /if \(completed\.staticLiveFallback && !staticLiveNoticeShown\.current\) \{\s*staticLiveNoticeShown\.current = true\s*setShowStaticLiveNotice\(true\)/, 'notify only after a fallback still uploads')
   assert.match(uploader, /phase: needsSource \? 'source-choice' : 'queued'/)
   assert.match(uploader, /if\s*\(item\.phase\s*===\s*'queued'\)\s*await uploadItem\(item\)/)
-  assert.match(uploader, /runItem\.kind === 'live-photo'\s*\?\s*await submitLivePhotoAsset[\s\S]*?:\s*\(await uploadContentImage/)
+  assert.match(uploader, /withLivePhotoDeadline\(signal => submitLivePhotoAsset\(runItem, signal/)
+  assert.match(uploader, /kind: 'image', staticLiveFallback: true,[\s\S]*?url = await uploadStatic\(runItem\)/, 'the original selected still is reused on failure')
 
   const addFiles = uploader.slice(uploader.indexOf('async function addFiles'))
   const detectAt = addFiles.indexOf('await detectSelectedMedia(')

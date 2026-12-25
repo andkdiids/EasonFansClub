@@ -15,6 +15,7 @@ declare module 'next/dist/compiled/ws' {
   export const WebSocket: { OPEN: number }
 
   export class WebSocketServer {
+    readonly clients: Set<WebSocket>
     constructor(options?: Record<string, unknown>)
     on<Args extends unknown[]>(event: string, listener: EventListener<Args>): this
     emit<Args extends unknown[]>(event: string, ...args: Args): boolean

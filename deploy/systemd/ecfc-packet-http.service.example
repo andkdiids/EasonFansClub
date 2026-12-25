@@ -1,0 +1,26 @@
+# Install only after matching official build readiness is verified.
+[Unit]
+Description=ECFC isolated redemption packet HTTP
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/apps/easonfansclub/current
+Environment=NODE_ENV=production
+Environment=PACKET_HTTP_PORT=3012
+Environment=DEPLOY_DB_MAINTENANCE_HOLD_FILE=/home/apps/easonfansclub/shared/deploy-db-maintenance.hold
+ExecStart=/usr/bin/node --import tsx scripts/packet-http.ts
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+KillMode=mixed
+NoNewPrivileges=true
+CPUQuota=100%
+MemoryHigh=768M
+MemoryMax=1G
+TasksMax=128
+Nice=5
+[Install]
+WantedBy=multi-user.target

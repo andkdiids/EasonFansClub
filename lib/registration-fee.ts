@@ -62,6 +62,7 @@ export function getRegistrationFeeSourceLabel(action: PointActionType) {
 }
 
 type RegistrationFeeAwardInput = {
+  includeLedgerEvidence?: boolean
   userId: string
   requestedAmount: number
   action: PointActionType
@@ -125,34 +126,37 @@ export async function awardRegistrationFee(
     data: { points: { increment: requestedAmount } },
     select: { points: true },
   })
-  const posted = await tx.pointLog.create({
-    select:{id:true},
-    data: {
-      userId: input.userId,
-      action: input.action,
-      points: requestedAmount,
-      before: user.points,
-      after: updatedUser.points,
-      reason: input.reason,
-      businessKey: input.businessKey,
-      dateKey,
-      postId: input.postId,
-      replyId: input.replyId,
-      checkInId: input.checkInId,
-      activityId: input.activityId,
-      activityRegistrationId: input.activityRegistrationId,
-      badgeId: input.badgeId,
-      dailyDrawId: input.dailyDrawId,
-      pharmacyDrawId: input.pharmacyDrawId,
-      pharmacyRecycleLogId: input.pharmacyRecycleLogId,
-      growthTaskCode: input.growthTaskCode,
-      sourceEventId: input.sourceEventId,
-      reversalOfBusinessKey: input.reversalOfBusinessKey,
-      createdAt: now,
-    },
-  })
+  const data: Prisma.PointLogUncheckedCreateInput = {
+    userId: input.userId,
+    action: input.action,
+    points: requestedAmount,
+    before: user.points,
+    after: updatedUser.points,
+    reason: input.reason,
+    businessKey: input.businessKey,
+    dateKey,
+    postId: input.postId,
+    replyId: input.replyId,
+    checkInId: input.checkInId,
+    activityId: input.activityId,
+    activityRegistrationId: input.activityRegistrationId,
+    badgeId: input.badgeId,
+    dailyDrawId: input.dailyDrawId,
+    pharmacyDrawId: input.pharmacyDrawId,
+    pharmacyRecycleLogId: input.pharmacyRecycleLogId,
+    growthTaskCode: input.growthTaskCode,
+    sourceEventId: input.sourceEventId,
+    reversalOfBusinessKey: input.reversalOfBusinessKey,
+    createdAt: now,
+  }
+  const ledgerEvidence = input.includeLedgerEvidence ? await tx.pointLog.create({
+    select:{id:true,userId:true,action:true,points:true,before:true,after:true,businessKey:true},
+    data,
+  }) : null
+  const posted = ledgerEvidence ?? await tx.pointLog.create({select:{id:true},data})
   return {
     pointLogId:posted.id,
+    ...(ledgerEvidence ? {ledgerEvidence} : {}),
     awardedAmount: requestedAmount,
     totalPoints: updatedUser.points,
     duplicate: false,

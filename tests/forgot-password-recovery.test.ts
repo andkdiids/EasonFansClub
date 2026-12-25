@@ -226,13 +226,14 @@ test('查询阶段先执行 IP 限流，再访问用户资料', () => {
 
 test('密码重置成功产生的安全日志会使旧的无状态 JWT 失效', () => {
   const auth = source('lib/auth.ts')
+  const revocation = source('lib/auth-password-invalidation.ts')
   assert.match(auth, /sessionIssuedAtMs/)
-  assert.match(auth, /PASSWORD_RESET_SUCCEEDED/)
-  assert.match(auth, /PASSWORD_RESET_WITH_SECURITY_QUESTION/)
-  assert.match(auth, /PASSWORD_CHANGED_WITH_CURRENT_PASSWORD/)
-  assert.match(auth, /PASSWORD_RESET_BY_ADMIN/)
+  assert.match(revocation, /PASSWORD_RESET_SUCCEEDED/)
+  assert.match(revocation, /PASSWORD_RESET_WITH_SECURITY_QUESTION/)
+  assert.match(revocation, /PASSWORD_CHANGED_WITH_CURRENT_PASSWORD/)
+  assert.match(revocation, /PASSWORD_RESET_BY_ADMIN/)
   assert.match(auth, /hasPasswordInvalidationAfterSessionIssue\(sessionUser\)/)
-  assert.match(auth, /createdAt: \{ gt: new Date\(issuedAt\) \}/)
+  assert.match(revocation, /createdAt: inclusive \? \{ gte: boundary \} : \{ gt: boundary \}/)
   assert.match(auth, /await hasPasswordInvalidationAfterSessionIssue\(sessionUser\)/)
 })
 

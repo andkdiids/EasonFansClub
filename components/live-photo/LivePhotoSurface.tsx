@@ -1,5 +1,7 @@
 'use client'
 
+import { AccountMediaImage, useAccountMediaURL } from '@/components/WebAccountMedia'
+import { stripWebAccountMediaReadView } from '@/lib/web-account-media-view'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LivePhotoBadge } from '@/components/live-photo/LivePhotoBadge'
 import { useLivePhotoAutoplay } from '@/components/live-photo/LivePhotoAutoplayProvider'
@@ -60,9 +62,10 @@ export type LivePhotoPlaybackController = Readonly<{
  *    stalls therefore leaves the still cover in place instead of a black box.
  */
 export function useLivePhotoPlayback(
-  videoUrl: string | null,
+  sourceVideoUrl: string | null,
   options: LivePhotoPlaybackOptions = {},
 ): LivePhotoPlaybackController {
+  const videoUrl = useAccountMediaURL(sourceVideoUrl)
   const { mediaId = 'live-photo' } = options
   const [state, setState] = useState<LivePhotoState>('idle')
   const [muted, setMutedState] = useState(true)
@@ -280,8 +283,11 @@ export function useLivePhotoPlayback(
       if (document.visibilityState === 'hidden') stop()
     }
     document.addEventListener('visibilitychange', onHidden)
+    const retire = () => {stop();loadedSrcRef.current=null;videoElementRef.current?.removeAttribute('src');videoElementRef.current?.load()}
+    window.addEventListener('ecfc:account-view-invalidated',retire)
     window.addEventListener('pagehide', stop)
     return () => {
+      window.removeEventListener('ecfc:account-view-invalidated',retire)
       document.removeEventListener('visibilitychange', onHidden)
       window.removeEventListener('pagehide', stop)
     }
@@ -313,7 +319,7 @@ export function useLivePhotoPlayback(
     diagnosticsRef.current.record('snapshot', {
       readyState: video?.readyState ?? -1,
       networkState: video?.networkState ?? -1,
-      currentSrc: video?.currentSrc ?? '',
+      currentSrc: stripWebAccountMediaReadView(video?.currentSrc ?? ''),
     })
     return formatLivePhotoDiagnostics({
       mediaId,
@@ -517,8 +523,7 @@ export function LivePhotoSurface({
           onOpen?.()
         }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <AccountMediaImage
           src={coverUrl}
           alt={alt}
           draggable={false}

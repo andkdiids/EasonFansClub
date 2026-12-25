@@ -187,3 +187,15 @@ export function toStoredMediaUrl(value?: string | null) {
     return url
   }
 }
+/** Scoped GIF originals are valid only in their server-authorized discussion slot. */
+export function isConcertDiscussionScopedGifUrl(value:unknown){
+  if(typeof value!=='string')return false
+  try{
+    const stored=toStoredMediaUrl(value)
+    if(!stored)return false
+    const url=new URL(stored)
+    if(url.hostname.toLowerCase()!==PUBLIC_COS_HOST)return false
+    const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+    return parts.length===7&&parts[0]==='content'&&parts[2]==='concert-discussion'&&parts[6]==='motion-original.gif'
+  }catch{return false}
+}

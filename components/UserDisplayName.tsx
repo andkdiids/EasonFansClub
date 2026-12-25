@@ -104,12 +104,15 @@ export function badgeTextStyle(badge?: BadgeNameBadge | null): BadgeTextStyle {
   return {}
 }
 
-export function BadgeName({ badge, className = '' }: { badge: BadgeNameBadge; className?: string }) {
+export function BadgeName({ badge, className = '', suspendMotion = false }: { badge: BadgeNameBadge; className?: string; suspendMotion?: boolean }) {
   const effectClass = badgeNameEffectClass(badge.effectType)
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (effectClass && ref.current) return observeBadgeMotion(ref.current)
-  }, [effectClass])
+    const element=ref.current
+    if (!effectClass || !element) return
+    if (suspendMotion) { element.dataset.badgeMotion='pause'; return }
+    return observeBadgeMotion(element)
+  }, [effectClass, suspendMotion])
   return (
     <span ref={ref} data-badge-motion={effectClass ? 'pause' : undefined} className={`badge-name-display ${effectClass} ${className}`.trim()} style={badgeTextStyle(badge)}>
       {badge.name}
@@ -174,10 +177,10 @@ export function BadgeImage({ badge, size = 'inline', className = '', grayscale =
         // eslint-disable-next-line @next/next/no-img-element
         <img src={badge.imageUrl || ''} alt="" aria-hidden="true" loading="lazy" className="badge-exterior-halo" />
       ) : null}
-      {badge.effectType === 'SPARKLE' ? <span className="badge-visual-sparkles" aria-hidden="true"><i /><i /><i /><i /></span> : null}
+      {!showGrayscale && badge.effectType === 'SPARKLE' ? <span className="badge-visual-sparkles" aria-hidden="true"><i /><i /><i /><i /></span> : null}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={badge.imageUrl || ''} alt={badge.name} onError={() => { if (process.env.NODE_ENV === 'development') console.warn('[badge-image] failed to load', badge.imageUrl); setFailedSource(badge.imageUrl) }} className="user-badge-image" loading="lazy" />
-      {badge.effectType === 'SHINE' ? (
+      {!showGrayscale && badge.effectType === 'SHINE' ? (
         <span className="badge-shimmer-clip" aria-hidden="true">
           {/* The duplicate keeps the source PNG/WebP alpha; the scan can never paint the wrapper rectangle. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}

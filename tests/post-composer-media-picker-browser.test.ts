@@ -402,6 +402,7 @@ test('create and edit directly choose media; confirmed static-only Live falls ba
             return route.fulfill({status:202,json:{asset:{id:assetId,status:'PROCESSING'}}})
           })
           await page.route('**/api/media/live-photo/'+assetId, route => route.fulfill({json:{asset:{id:assetId,status:'READY'}}}))
+          await page.route('**/api/media/live-photo/'+assetId+'/cover', route => route.fulfill({contentType:'image/jpeg',body:image}))
           await page.route('**/api/media/post-video/upload**', route => {
             if (route.request().method() !== 'GET') reserves++
             return route.fulfill({json:{enabled:true,maxCount:3,maxDurationSeconds:15,maxBytes:2_000_000}})
@@ -419,19 +420,23 @@ test('create and edit directly choose media; confirmed static-only Live falls ba
           }
           await choose([{name:'Screenshot.jpg',mimeType:'image/jpeg',buffer:image}])
           await page.getByAltText('已上传内容，拖拽可调整顺序').first().waitFor()
-          assert.equal(await page.getByText('未取得实况的动态部分',{exact:false}).count(),0)
+          assert.equal(await page.getByText('未能讀取實況效果，已自動轉為普通圖片。',{exact:true}).count(),0)
           await choose([
             {name:'stripped.jpg',mimeType:'image/jpeg',buffer:knownStill},
             {name:'original.jpg',mimeType:'image/jpeg',buffer:knownStill},
           ])
           await page.getByAltText('已上传内容，拖拽可调整顺序').nth(2).waitFor()
-          assert.equal(await page.getByText('未取得实况的动态部分',{exact:false}).count(),1)
+          await page.getByText('未能讀取實況效果，已自動轉為普通圖片。',{exact:true}).waitFor()
+          assert.equal(await page.getByText('未能讀取實況效果，已自動轉為普通圖片。',{exact:true}).count(),1)
           assert.equal(live,0)
           await choose([
             {name:'original.jpg',mimeType:'image/jpeg',buffer:knownStill},
             {name:'paired.mov',mimeType:'video/quicktime',buffer:movie(first,false)},
           ])
-          await page.getByAltText('已上传实况照片，点击 LIVE 可预览').waitFor()
+          const liveCover = page.getByAltText('已上传实况照片，点击 LIVE 可预览')
+          await liveCover.waitFor()
+          await liveCover.evaluate(async (element) => { await (element as HTMLImageElement).decode() })
+          assert.equal(await liveCover.evaluate(element => (element as HTMLImageElement).naturalWidth),64)
           assert.equal(live,1)
           assert.equal(reserves,0,'the paired clip is not a second standalone video')
           assert.equal(diagnosticRequests,0)

@@ -48,6 +48,7 @@ export function parseForumDiscoveryLimit(value: unknown) {
 
 export type ForumDiscoveryCover = {
   url: string
+  candidates?: string[]
   width: number | null
   height: number | null
   mediaType?: 'IMAGE' | 'VIDEO' | 'LIVE_PHOTO'

@@ -1,4 +1,6 @@
 'use client'
+
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 import Link from 'next/link'
 import mediaStyles from './PostMobileWorkflow.module.css'
 import { ImageEditor } from '@/components/ImageEditor'
@@ -215,7 +217,7 @@ function WorkflowMediaImage({src, fallback, label}: {src: string; fallback: stri
   const source = !failed.includes(src) ? src : !failed.includes(fallback) ? fallback : null
   if (!source) return <small className={mediaStyles.mediaUnavailable}>无法预览</small>
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={source} alt={label} draggable={false} onError={() => setFailed(previous => [...previous, source])} />
+  return <AccountMediaImage src={source} alt={label} draggable={false} onError={() => setFailed(previous => [...previous, source])} />
 }
 
 export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd, selectedKey }: {

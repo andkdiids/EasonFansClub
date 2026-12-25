@@ -2,11 +2,13 @@
 
 import { PROFILE_VIDEO_BATCH_SIZE, type ProfileVideoStatus } from '@/lib/profile-video-status'
 import { clearNavigationCache } from '@/lib/clear-navigation-cache'
+import { openWebAccountLogoutSelection } from '@/lib/web-account-logout'
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
+import { PostMediaCoverImage } from '@/components/PostMediaCoverImage'
 import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
 import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
@@ -95,7 +97,7 @@ type PostCard = {
   publicationStatus?: string
   videoProcessingStatus?: ProfileVideoStatus
   userPostGroupId?: string | null
-  media: Array<{ id: string; type: string; coverUrl: string }>
+  media: Array<{ id: string; type: string; coverUrl: string; coverCandidates?: string[] }>
 }
 type ProfilePostWindow = import('@/lib/profile-post-window').ProfilePostWindow
 const PROFILE_POST_RANGE_NOTICE: Partial<Record<ProfilePostWindow, string>> = {
@@ -160,6 +162,7 @@ export function ProfileExperience({
   initialBackgroundLikeListOpen = false,
   remarkEditor,
   canEditProfile,
+  webAccountSettingsEnabled = false,
 }: {
   profile: ProfileExperienceProfile
   growth: GrowthSummary
@@ -174,6 +177,7 @@ export function ProfileExperience({
   initialBackgroundLikeListOpen?: boolean
   remarkEditor?: ReactNode
   canEditProfile: boolean
+  webAccountSettingsEnabled?: boolean
 }) {
   const { isSelf, isFriend, isBlocked, hasViewer, friendStatus } = relationship
   // 双向关注：followsViewer = 对方已关注我（用于「回关」按钮态）。
@@ -603,6 +607,7 @@ export function ProfileExperience({
           isSelf={isSelf}
           uid={formatUid(profile.uid)}
           userId={profile.id}
+          webAccountSettingsEnabled={webAccountSettingsEnabled}
           onClose={() => setMoreOpen(false)}
         />
       ) : null}
@@ -633,17 +638,19 @@ function AvatarActionSheet({ isSelf, canChangeAvatar, onClose, onEdit, onChangeA
   )
 }
 
-function MoreMenu({ isSelf, uid, userId, onClose }: {
+function MoreMenu({ isSelf, uid, userId, onClose, webAccountSettingsEnabled }: {
   isSelf: boolean
   uid: string
   userId: string
   onClose: () => void
+  webAccountSettingsEnabled: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutFailed, setLogoutFailed] = useState(false)
   const logoutPending = useRef(false)
   async function logout() {
+    if (openWebAccountLogoutSelection()) return
     if (!isSelf || logoutPending.current) return
     logoutPending.current = true
     setLoggingOut(true)
@@ -688,6 +695,7 @@ function MoreMenu({ isSelf, uid, userId, onClose }: {
         {isSelf ? <Link href="/profile/stickers" onClick={onClose}>我的表情包</Link> : null}
         {isSelf ? <Link href="/music/live/me" onClick={onClose}>我的现场</Link> : null}
         {isSelf ? <Link href="/settings/privacy" onClick={onClose}>隐私设置</Link> : null}
+        {isSelf && webAccountSettingsEnabled ? <a href="/settings/accounts" onClick={onClose}>切换账号</a> : null}
         {isSelf ? (
           <>
             <button type="button" className="is-logout" disabled={loggingOut} onClick={() => { void logout() }}>
@@ -1193,7 +1201,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
       {visibilityStatus && <p role="status" className="profile-v2-private-status">{visibilityStatus}</p>}
       <div className="profile-v2-grid">
         {state.items.map((post) => {
-          const cover = post.media[0]?.coverUrl
+          const coverCandidates = post.media.flatMap(row => row.coverCandidates?.length ? row.coverCandidates : [row.coverUrl]).filter(Boolean)
+          const cover = coverCandidates[0]
           const multi = post.mediaCount > 1
           const caption = post.title.trim() || post.content.trim().slice(0, 60)
           const art = !cover && post.isArtisticTextCover
@@ -1201,7 +1210,8 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
           const cardBody = <>
                 {post.videoProcessingStatus && <span className="absolute left-2 top-2 z-10 rounded bg-slate-900 px-2 py-1 text-xs text-white">{post.videoProcessingStatus === 'FAILED' ? '视频处理失败' : post.videoProcessingStatus === 'WAITING_REVIEW' ? '待审核' : '视频处理中'}</span>}
                 {cover ? (
-                  <img src={cover} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }} />
+                  <PostMediaCoverImage candidates={coverCandidates} alt="" className="profile-v2-cell-image" loading="lazy" style={{ aspectRatio: COVER_RATIO }}
+                    fallback={<span className="profile-v2-cell-text" style={{ aspectRatio: COVER_RATIO }} aria-label="媒体封面暂不可用"><span>{post.media.some(row => row.type === 'VIDEO') ? '视频' : post.hasLivePhoto ? 'LIVE' : caption}</span></span>} />
                 ) : art ? (
                   <ArtisticTextPostCover postId={post.id} title={post.title} publishedAt={post.publishedAt} />
                 ) : (
@@ -1221,6 +1231,7 @@ function PostsGrid({ uid, isSelf, initialPage = 1, initialGroupId = '', toolbar 
                 {post.isProfilePinned ? <i className="profile-v2-cell-pin" title="置顶">置顶</i> : null}
                 <span className="profile-v2-cell-badges">
                   {post.hasLivePhoto ? <i className="is-live">LIVE</i> : null}
+                  {post.media.some(row => row.type === 'VIDEO') ? <i aria-label="视频">▶</i> : null}
                   {multi ? <i className="is-multi" aria-label={`${post.mediaCount} 张图片`}>⧉</i> : null}
                 </span>
                 {caption ? (

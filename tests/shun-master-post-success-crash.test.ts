@@ -56,11 +56,11 @@ function installSessionStorage(): void {
 
 // ---------------------------------------------------------------- 根因证据
 
-test('「页面暂时无法加载」由 app/error.tsx 全局错误边界渲染并记录 digest', () => {
-  assert.match(errorBoundary, /页面暂时无法加载/)
+test('app/error.tsx 使用页内重试并记录 digest', () => {
+  assert.match(errorBoundary, /<DocumentRouteRecovery/)
   assert.match(errorBoundary, /\[root-error-boundary\]/)
-  assert.match(errorBoundary, /digest: error\.digest/)
-  assert.match(errorBoundary, /stack: error\.stack/)
+  assert.match(errorBoundary, /digest: safeDocumentErrorDigest\(error\.digest\)/)
+  assert.doesNotMatch(errorBoundary, /error\.stack|error\.message/)
 })
 
 test('崩溃根因：成功结果 useEffect 曾无条件调用旧 WebKit 不存在的 showModal/close', () => {
@@ -157,7 +157,7 @@ test('权威结算结果在展示前持久化，刷新后只恢复一次且绝�
   const restored = readSettledResult('session-1')
   assert.equal(restored?.id, 'settled-1')
   assert.equal(restored?.amount, 7)
-  clearSettledResult()
+  clearSettledResult('session-1')
   assert.equal(readSettledResult('session-1'), null)
 })
 
@@ -165,6 +165,13 @@ test('不同会话的结算快照不会被错误恢复', () => {
   installSessionStorage()
   saveSettledResult(normalizeShunResult({ id: 'settled-2', amount: 1 })!, 'session-a')
   assert.equal(readSettledResult('session-b'), null)
+  saveSettledResult(normalizeShunResult({id:'settled-3',amount:7})!,'session-b')
+  assert.equal(readSettledResult('session-a')?.id,'settled-2')
+  assert.equal(readSettledResult('session-b')?.id,'settled-3')
+  assert.equal(readSettledResult(),null)
+  clearSettledResult('session-a')
+  assert.equal(readSettledResult('session-a'),null)
+  assert.equal(readSettledResult('session-b')?.id,'settled-3')
 })
 
 test('成功链路先保存权威结果再渲染，并保留幂等 ID 与失败不重试语义', () => {

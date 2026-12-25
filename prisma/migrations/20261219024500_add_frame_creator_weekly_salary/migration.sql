@@ -1,0 +1,20 @@
+CREATE TABLE `FrameCreatorWeeklySalary` (
+  `id` VARCHAR(191) NOT NULL,
+  `creatorId` VARCHAR(191) NOT NULL,
+  `monthId` VARCHAR(191) NOT NULL,
+  `weekStart` DATETIME(3) NOT NULL,
+  `weekEnd` DATETIME(3) NOT NULL,
+  `eligibleProjectCount` INTEGER NOT NULL,
+  `theoreticalPoints` INTEGER NOT NULL,
+  `paidPoints` INTEGER NOT NULL,
+  `excludedPoints` INTEGER NOT NULL,
+  `pointLogId` VARCHAR(191) NULL,
+  `settledAt` DATETIME(3) NOT NULL,
+  UNIQUE INDEX `FrameCreatorWeeklySalary_pointLogId_key` (`pointLogId`),
+  UNIQUE INDEX `FrameCreatorWeeklySalary_creatorId_weekStart_key` (`creatorId`, `weekStart`),
+  INDEX `FrameCreatorWeeklySalary_monthId_idx` (`monthId`),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `FrameCreatorWeeklySalary_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `User`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `FrameCreatorWeeklySalary_monthId_fkey` FOREIGN KEY (`monthId`) REFERENCES `FrameRevenueMonth`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `FrameCreatorWeeklySalary_pointLogId_fkey` FOREIGN KEY (`pointLogId`) REFERENCES `PointLog`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

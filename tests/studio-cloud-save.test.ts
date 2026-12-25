@@ -309,7 +309,8 @@ test('parseStudioThumbnail 接受合理 base64 预览、拒绝超大串', () => 
 test('云端失败不清除本地草稿，且成功清除 dirty 状态', () => {
   const editor = readFileSync('components/studio/StudioBeadsTool.tsx', 'utf8')
   assert.match(editor, /if \(!response\.ok\) \{[\s\S]*?readStudioSaveErrorMessage\(response\)[\s\S]*?return/)
-  assert.match(editor, /clearStudioDraft\('beads'\)/)
+  assert.match(editor, /fingerprint\(\)===savedFingerprint\)[\s\S]*deletePrivateEditorDraft\(viewerId,draftSlot,savedDraftRevision\)/)
+  assert.match(editor, /clearStudioDraft\(draftSlot,viewerId\)/)
   assert.match(editor, /setSaveStatus\('saved'\)/)
   assert.match(editor, /setSaveStatus\('failed'\)/)
   assert.match(editor, /if \(savingRef\.current\) return/)

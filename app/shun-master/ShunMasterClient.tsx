@@ -185,13 +185,13 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       setBox(data)
       if (data.enabled) {
         const acquisition = data.history.find((entry) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(entry.type))
-        try { setNewItems(!!acquisition && sessionStorage.getItem('ecfc-shun-last-viewed-item') !== acquisition.id) }
+        try { setNewItems(!!acquisition && (!sessionUserId||sessionStorage.getItem('ecfc-shun-last-viewed-item:'+sessionUserId) !== acquisition.id)) }
         catch { setNewItems(false) }
       }
     } catch {
       // A box refresh is independent of fee settlement and the letter flow.
     }
-  }, [])
+  }, [sessionUserId])
   useEffect(() => {
     const refresh = () => void loadItems()
     window.addEventListener('shun-item-acquired', refresh)
@@ -201,10 +201,10 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
     if (!boxOpen || !box?.enabled) return
     const entry = box.history.find((row) => ['DAILY_MAIN', 'COMMUNITY_DROP', 'WEEKLY_REWARD', 'GIFT_RECEIVED'].includes(row.type))
     if (entry) {
-      try { sessionStorage.setItem('ecfc-shun-last-viewed-item', entry.id) } catch { /* optional session storage */ }
+      try { if(sessionUserId)sessionStorage.setItem('ecfc-shun-last-viewed-item:'+sessionUserId, entry.id) } catch { /* optional session storage */ }
     }
     setNewItems(false)
-  }, [box, boxOpen])
+  }, [box, boxOpen,sessionUserId])
 
   const statusRequest = useRef(0)
   const loadStatus = useCallback(async () => {
@@ -288,7 +288,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   const [defenseLetterId, setDefenseLetterId] = useState(initialDefenseLetterId)
   useEffect(() => { if (!initialGuest) { void loadStatus(); void loadItems() } }, [initialGuest, loadStatus, loadItems])
   const signedIn = !!status
-  useEffect(() => { if (signedIn) void loadRecords(false) }, [signedIn, loadRecords, recordKey, recordFocus, side])
+  useEffect(() => { if (signedIn) void loadRecords(side === 'in') }, [signedIn, loadRecords, recordKey, recordFocus, side])
   // 「前往调查」从通知里带着 roundId 进来：记录加载完成后滚到对应那条，
   // 让点击一定落在看得见、可操作的目标上（未抓捕时同一行就有「抓捕追回」）。
   useEffect(() => {
@@ -432,7 +432,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   useEffect(() => {
     const settled = readSettledResult(sessionUserId)
     if (!settled) return
-    clearSettledResult()
+    clearSettledResult(sessionUserId)
     recordShunDiag('recovery', { requestId: settled.id, transactionConfirmed: true })
     setNotice(`上次顺取已完成，已获得 ${settled.amount} 挂号费。`)
   }, [sessionUserId])
