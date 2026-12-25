@@ -8257,6 +8257,8 @@ model FrameSubmission {
   name String @db.VarChar(80)
   description String @db.VarChar(500)
   copyrightDeclaration String @db.VarChar(1000)
+  aiDeclaration String? @db.VarChar(1)
+  aiDeclaredAt DateTime?
   document Json
   sourceAssetIds Json
   status String @default("PENDING") @db.VarChar(16)
