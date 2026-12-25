@@ -13,6 +13,8 @@ type Evaluate=typeof triggerBadgeEvaluation
 
 function claimable(now:Date):Prisma.DailyActionBadgeEventWhereInput{
   return {
+    // A rollback to this worker must never claim or cancel future kinds.
+    kind:{in:['CHECKIN','PRESCRIPTION']},
     availableAt:{lte:now},
     OR:[
       {status:'PENDING'},
