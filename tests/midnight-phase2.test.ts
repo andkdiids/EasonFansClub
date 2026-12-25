@@ -14,7 +14,7 @@ test('第二阶段签到日志区分主响应与后台任务，且不等待后�
   assert.match(route, /postCriticalMs/)
   assert.match(route, /responseBuildMs/)
   assert.match(route, /logCheckInBackgroundTask/)
-  assert.match(route, /void runCheckInPostProcess\(/)
+  assert.match(route, /void locationReservation\.submit\(\(\)=>runCheckInPostProcess\(/)
   assert.doesNotMatch(route, /await runCheckInPostProcess\(/)
 })
 

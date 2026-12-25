@@ -237,7 +237,7 @@ test('automatic evaluation keeps failures out of the primary request', () => {
   assert.match(engine, /\.catch\(\(error\) => \{/)
   assert.match(engine, /void task/)
   assert.match(engine, /return task/)
-  assert.match(checkinRoute, /void runCheckInPostProcess\(/)
+  assert.match(checkinRoute, /void locationReservation\.submit\(\(\)=>runCheckInPostProcess\(/)
   assert.doesNotMatch(checkinRoute, /await runCheckInPostProcess\(/)
 })
 
