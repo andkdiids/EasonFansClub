@@ -1058,6 +1058,30 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ['prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql', 'e18a6eba9cf9320cae4df77d874e8f11fb648a4f4d411d317474e9b079191576'],
     ['prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql', '25b63f4fac1b9c83e9f9e49014fe27cf365da3a6bb0e4f7543d6a0d6a4685e8b'],
   ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path)
+  // Private rejected-post recovery metadata only; permanent deletion remains
+  // fail-closed. Authorize exactly the two models and their Post inverse.
+  const recoveryFields=comparableBlocks.get('Post')!
+  const recoveryInverse='RejectionRetention PostRejectionRetention?'
+  assert.equal(recoveryFields.filter(field=>field===recoveryInverse).length,1)
+  comparableBlocks.set('Post',recoveryFields.filter(field=>field!==recoveryInverse))
+  assert.deepEqual(comparableBlocks.get('PostRejectionRetention'),[
+    'postId String @id','rejectedAt DateTime','recoverableUntil DateTime','nextEligibleAt DateTime?',
+    'editLeaseUntil DateTime?','noticeCommittedAt DateTime?',
+    'Post Post @relation(fields: [postId], references: [id], onDelete: Cascade)',
+    'RecoveryDraft PostRejectedRecoveryDraft?','@@index([nextEligibleAt, postId], map: "PostRejectionRetention_due_idx")',
+  ])
+  assert.deepEqual(comparableBlocks.get('PostRejectedRecoveryDraft'),[
+    'postId String @id','rejectedAt DateTime','noticeCommittedAt DateTime','postUpdatedAt DateTime',
+    'titleOverride String? @db.VarChar(120)','contentOverride String? @db.LongText','snapshot Json?','version Int','savedAt DateTime',
+    'Retention PostRejectionRetention @relation(fields: [postId], references: [postId], onDelete: Cascade)',
+  ])
+  assert.ok(comparableBlocks.delete('PostRejectionRetention'))
+  assert.ok(comparableBlocks.delete('PostRejectedRecoveryDraft'))
+  for(const [path,digest] of [
+    ['prisma/migrations/20261216205900_add_post_rejection_retention/migration.sql','13ad61103e7095d400ede1c1dc3bedaa10cd55baf03711b6c4a4446f35f09f57'],
+    ['prisma/migrations/20261217115500_add_post_rejected_recovery_draft/migration.sql','29cd7be8f409fcf9b88c941f47830d6409ffee8d97fb4b3763890061d1cea905'],
+    ['prisma/migrations/20261217150000_add_rejected_post_full_recovery_snapshot/migration.sql','6afac10a831fe3835d15f5065599d3c99d46a77b107e0f8429717635526a2d0f'],
+  ])assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g,'\n')).digest('hex'),digest,path)
   // Durable daily-event release: exactly one new table and one inverse
   // relation. Preserve the frozen comparison for every other schema block.
   const dailyBadgeFields = comparableBlocks.get('User')!

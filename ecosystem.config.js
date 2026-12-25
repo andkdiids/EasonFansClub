@@ -9,6 +9,8 @@ module.exports = {
         NODE_ENV: "production",
         // Offer explicit owner enrollment; legacy owners remain on the singleton.
         POST_DRAFT_LIFECYCLE_V2: "1",
+        // Explicit owner-only recovery for newly rejected posts; no purge worker or historical notifications.
+        POST_REJECTION_RETENTION_ENABLED: "true",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake",
         PORT: "3000",
         // V4.2 顺大师道具功能开关。持久化到 PM2 启动配置，确保 pm2 reload、
@@ -48,6 +50,7 @@ module.exports = {
         NODE_ENV: "production",
         WEB_AUTH_READ_POOL_V1: "0",
         POST_DRAFT_LIFECYCLE_V2: "0",
+        POST_REJECTION_RETENTION_ENABLED: "false",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
       }
     }

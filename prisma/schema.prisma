@@ -4329,6 +4329,7 @@ model Post {
   TopicActivity         Activity?               @relation("ActivityPost")
   PublicationEvent      PostPublicationEvent?
   WebVideoSubmission    WebPostVideoSubmission?
+  RejectionRetention    PostRejectionRetention?
 
   @@index([authorId, createdAt])
   @@index([authorId, visibility, isDeleted, createdAt])
@@ -4535,6 +4536,35 @@ model ClinicReport {
   @@index([status, createdAt])
   @@index([recordId, createdAt])
   @@index([consultationId, createdAt])
+}
+
+/// The current rejected-post edit window, written only by a committed review.
+model PostRejectionRetention {
+  postId            String    @id
+  rejectedAt        DateTime
+  recoverableUntil  DateTime
+  nextEligibleAt    DateTime?
+  editLeaseUntil    DateTime?
+  noticeCommittedAt DateTime?
+  Post              Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  RecoveryDraft      PostRejectedRecoveryDraft?
+
+  @@index([nextEligibleAt, postId], map: "PostRejectionRetention_due_idx")
+}
+
+/// Private, per-post recovery snapshot (legacy overrides remain nullable). Independent of normal PostDraft.
+model PostRejectedRecoveryDraft {
+  postId            String                 @id
+  rejectedAt        DateTime
+  noticeCommittedAt DateTime
+  postUpdatedAt     DateTime
+  titleOverride     String?                @db.VarChar(120)
+  contentOverride   String?                @db.LongText
+  snapshot          Json?
+  version           Int
+  savedAt           DateTime
+  Retention         PostRejectionRetention @relation(fields: [postId], references: [postId], onDelete: Cascade)
 }
 
 /// Immutable history for every post moderation cycle. Snapshot fields keep

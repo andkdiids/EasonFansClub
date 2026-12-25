@@ -1,0 +1,82 @@
+name: Rejected post recovery isolated MySQL
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/rejected-post-*'
+      - 'app/api/posts/**'
+      - 'app/api/admin/posts/review/route.ts'
+      - 'app/posts/**'
+      - 'components/PostEditForm.tsx'
+      - 'tests/rejected-post-*'
+      - 'prisma/migrations/*post_rejection*/migration.sql'
+      - 'prisma/migrations/*post_rejected*/migration.sql'
+      - 'prisma/migrations/*rejected_post*/migration.sql'
+      - '.github/workflows/rejected-post-recovery-isolated.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-rejected-ci-only
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_rejection_schema_qa
+        ports: ['127.0.0.1:33690:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:isolated-rejected-ci-only@127.0.0.1:33690/ecfc_rejection_schema_qa
+      REJECTION_RECOVERY_TEST_DATABASE_URL: mysql://fixture:isolated-fixture-only@127.0.0.1:33690/ecfc_rejection_recovery_test
+      REJECTION_HISTORY_MYSQL_FIXTURE_URL: mysql://fixture:isolated-fixture-only@127.0.0.1:33690/ecfc_rejection_history_test
+      REJECTION_SHADOW_MYSQL_FIXTURE_URL: mysql://fixture:isolated-fixture-only@127.0.0.1:33690/ecfc_rejection_shadow_test
+      REJECTION_MEDIA_MYSQL_FIXTURE_URL: mysql://fixture:isolated-fixture-only@127.0.0.1:33690/ecfc_rejection_media_test
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare isolated fixture databases and apply reviewed migrations
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          test -n "$BASE_SHA" || BASE_SHA=$(git rev-parse origin/main)
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-rejected-ci-only -e "
+            CREATE USER 'fixture'@'%' IDENTIFIED BY 'isolated-fixture-only';
+            CREATE DATABASE ecfc_rejection_recovery_test; GRANT ALL ON ecfc_rejection_recovery_test.* TO 'fixture'@'%';
+            CREATE DATABASE ecfc_rejection_history_test; GRANT ALL ON ecfc_rejection_history_test.* TO 'fixture'@'%';
+            CREATE DATABASE ecfc_rejection_shadow_test; GRANT ALL ON ecfc_rejection_shadow_test.* TO 'fixture'@'%';
+            CREATE DATABASE ecfc_rejection_media_test; GRANT ALL ON ecfc_rejection_media_test.* TO 'fixture'@'%';"
+          pnpm exec prisma generate
+          git show "$BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/rejected-base.prisma"
+          pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/rejected-base.prisma"
+          node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$RUNNER_TEMP/rejected-base.prisma" --script > "$RUNNER_TEMP/rejected-before.sql"
+          for m in 20261216205900_add_post_rejection_retention 20261217115500_add_post_rejected_recovery_draft 20261217150000_add_rejected_post_full_recovery_snapshot; do
+            f="prisma/migrations/$m/migration.sql"
+            if ! git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then
+              docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-rejected-ci-only ecfc_rejection_schema_qa < "$f"
+            fi
+          done
+          node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/rejected-after.sql"
+          diff -u "$RUNNER_TEMP/rejected-before.sql" "$RUNNER_TEMP/rejected-after.sql"
+      - name: Verify private recovery, grace, read-only inventory and fail-closed media references
+        run: |
+          set -euo pipefail
+          pnpm exec tsx --test --test-concurrency=1 tests/rejected-post-recovery-draft.mysql.integration.ts tests/rejected-post-retention-history.mysql.integration.ts tests/rejected-post-retention-shadow.mysql.integration.ts tests/rejected-post-media-reference-probe.mysql.integration.ts | tee "$RUNNER_TEMP/rejected-mysql.log"
+          grep -Fx '# fail 0' "$RUNNER_TEMP/rejected-mysql.log"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/rejected-mysql.log"
+          grep -Fx '# pass 4' "$RUNNER_TEMP/rejected-mysql.log"

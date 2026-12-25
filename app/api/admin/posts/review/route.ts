@@ -12,10 +12,11 @@ import { validateRichPostContent } from '@/lib/rich-text'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeMany } from '@/lib/realtime'
 import { rejectInvalidRequestOrigin, requireAdmin, requireRequestAdmin, sanitizeText } from '@/lib/security'
-import { createNotification } from '@/lib/notification-write'
+import { createNotification, createNotificationWithDb } from '@/lib/notification-write'
 import { HOME_FEATURED_POSTS_CACHE_TAG } from '@/lib/home-data'
 import { reverseGrowthRewardForEvent } from '@/lib/growth-tasks/service'
 import { resolvePostExpiry } from '@/lib/post-lifecycle'
+import { rejectedPostDeadline, rejectedPostNoticeLink, rejectedPostNoticeSuffix } from '@/lib/rejected-post-retention'
 import { formatScheduledPostTime, shouldPublishPostOnApproval } from '@/lib/post-scheduling'
 import { processPostPublicationEventForPost } from '@/lib/post-publication'
 
@@ -221,6 +222,8 @@ async function writeReviewNotification(input: {
     logReviewError('notification-read', input.postId, input.action, error)
   }
 
+  const rejectedDeadline = input.status === 'REJECTED' && process.env.POST_REJECTION_RETENTION_ENABLED === 'true'
+    ? rejectedPostDeadline({ kind: 'current', reviewedAt: input.reviewedAt }) : null
   const approvedContent = input.status === 'APPROVED'
     ? input.waitingForSchedule
       ? `你的帖子《${input.title}》已通过审核，等待定时发布。计划发布时间：${formatScheduledPostTime(input.scheduledPublishAt || '')}（北京时间）。`
@@ -232,7 +235,7 @@ async function writeReviewNotification(input: {
       : `你发布的帖子《${input.title}》未通过审核，请修改后重新提交。`
 
   try {
-    await createNotification({
+    const notice = {
       data: {
         recipientId: input.authorId,
         actorId: input.operatorId,
@@ -242,8 +245,37 @@ async function writeReviewNotification(input: {
         content: approvedContent,
         link: `/posts/${input.postId}`,
       },
+    } as const
+    if (!rejectedDeadline) {
+      await createNotification(notice)
+      return true
+    }
+
+    // Moderation is already committed. The author notice, push outbox and
+    // the matching cycle marker now commit together, without affecting review.
+    return await prisma.$transaction(async (db) => {
+      await db.$queryRaw`SELECT id FROM Post WHERE id = ${input.postId} FOR UPDATE`
+      const markedAt = new Date()
+      const current = await db.postRejectionRetention.updateMany({
+        where: {
+          postId: input.postId,
+          rejectedAt: input.reviewedAt,
+          recoverableUntil: { equals: rejectedDeadline, gt: markedAt },
+          noticeCommittedAt: null,
+          Post: { authorId: input.authorId, reviewedAt: input.reviewedAt, moderationStatus: 'REJECTED', isDeleted: false },
+        },
+        data: { noticeCommittedAt: markedAt },
+      })
+      if (current.count !== 1) return false
+      await createNotificationWithDb(db, {
+        data: {
+          ...notice.data,
+          content: approvedContent + rejectedPostNoticeSuffix(rejectedDeadline),
+          link: rejectedPostNoticeLink(input.postId, input.reviewedAt),
+        },
+      })
+      return true
     })
-    return true
   } catch (error) {
     // Notification failure must not undo a committed moderation decision.
     logReviewError('notification-create', input.postId, input.action, error)
@@ -492,6 +524,21 @@ export async function PATCH(request: Request) {
           data: { status: 'CANCELLED', completedAt: reviewedAt, lockedAt: null, lockToken: null },
         })
       }
+      if (process.env.POST_REJECTION_RETENTION_ENABLED === 'true') {
+        const deadline = status === 'REJECTED' ? rejectedPostDeadline({ kind: 'current', reviewedAt }) : null
+        if (deadline) {
+          const cycle = { rejectedAt: reviewedAt, recoverableUntil: deadline, nextEligibleAt: deadline }
+          await tx.postRejectionRetention.upsert({
+            where: { postId },
+            create: { postId, ...cycle },
+            update: { ...cycle, noticeCommittedAt: null, editLeaseUntil: null },
+          })
+        } else {
+          // Disarm selection without cascading a private draft when moderation wins the race.
+          await tx.postRejectionRetention.updateMany({ where: { postId }, data: { nextEligibleAt: null } })
+        }
+      }
+
       const updated = await tx.post.findUniqueOrThrow({
         where: { id: postId },
         select: { id: true, status: true, isDeleted: true, moderationStatus: true, publicationStatus: true, scheduledPublishAt: true, publishedAt: true, reviewedAt: true, rejectionReason: true, boardId: true },

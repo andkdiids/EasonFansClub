@@ -69,6 +69,14 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
         const title = page.getByPlaceholder('请输入帖子标题')
         await title.fill('测试需保留标题')
         await choose(0)
+        // #595 requires a cover/trim confirmation even for an in-limit source.
+        // Confirm the default server-generated cover without altering its trim.
+        const shortDialog=page.getByRole('dialog',{name:'\u88c1\u526a\u89c6\u9891'})
+        await shortDialog.waitFor()
+        assert.equal(reserves,0)
+        assert.equal(await shortDialog.getByRole('checkbox',{name:'\u81ea\u9009\u89c6\u9891\u5c01\u9762'}).isChecked(),false)
+        await shortDialog.getByRole('button',{name:'\u786e\u5b9a',exact:true}).click()
+        await shortDialog.waitFor({state:'detached'})
         await page.getByText('正在上传 · 0%', {exact:true}).waitFor()
         assert.equal(await page.getByRole('dialog',{name:'裁剪视频'}).count(),0)
         await page.waitForFunction(() => document.querySelector('progress')?.getAttribute('aria-label') === '视频上传进度')
@@ -110,9 +118,19 @@ test('durable upload returns to forum before video processing completes', {
     const file = join(temp, 'clip.mp4')
     await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
       '-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file], {timeout:10_000})
-    const clip = await readFile(file)
+    const coverFile = join(temp, 'cover.mp4')
+    await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t','4',
+      '-c:v','libvpx-vp9','-pix_fmt','yuv420p','-movflags','+faststart',coverFile], {timeout:10_000})
+    const mp4 = await readFile(file)
+    const coverMp4 = await readFile(coverFile)
     const bundle = await buildFixtureBundle(fixture)
-    for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
+    // Preserve both original MP4 cases; use a decodable VP9 MP4 fixture for the
+    // explicit cover selection, independently of proprietary H264 codecs.
+    for (const [engine, width, clip, mimeType, filename, coverTime] of [
+      [chromium,1280,mp4,'video/mp4','sample.mp4',null],
+      [webkit,390,mp4,'video/mp4','sample.mp4',null],
+      [chromium,1280,coverMp4,'video/mp4','cover.mp4',1200],
+    ] as const) {
       const browser = await engine.launch()
       try {
         const origin = 'http://localhost:19473'
@@ -157,6 +175,9 @@ test('durable upload returns to forum before video processing completes', {
           if (body.action === 'reserve') return route.fulfill({json:{id:assetId,state:'UPLOADING',partBytes:clip.length,partCount:1}})
           if (body.action === 'parts') return route.fulfill({json:{parts:[{number:1,method:'PUT',url:cos,bytes:clip.length}]}})
           assert.equal(body.action, 'complete')
+          assert.equal(body.startMs,null)
+          assert.equal(body.endMs,null)
+          assert.equal(body.coverTimeMs,coverTime)
           assert.equal(uploaded, true)
           await durable
           return route.fulfill({json:{state:'QUEUED'}})
@@ -178,9 +199,19 @@ test('durable upload returns to forum before video processing completes', {
         await page.locator('[contenteditable="true"]').first().fill('视频提交后无需等待转码。')
         const chosen = page.waitForEvent('filechooser')
         await page.getByRole('button',{name:'图片/视频',exact:true}).click()
+        await (await chosen).setFiles({name:filename,mimeType,buffer:clip})
+        const coverDialog=page.getByRole('dialog',{name:'\u88c1\u526a\u89c6\u9891'})
+        await coverDialog.waitFor()
+        const chooseCover=coverDialog.getByRole('checkbox',{name:'\u81ea\u9009\u89c6\u9891\u5c01\u9762'})
+        assert.equal(await chooseCover.isChecked(),false)
+        if(coverTime!==null){
+          await chooseCover.check()
+          await coverDialog.getByRole('slider',{name:'\u5c01\u9762\u65f6\u95f4'}).fill(String(coverTime))
+        }
         const completing = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/media/post-video/upload')
           && req.postDataJSON().action === 'complete')
-        await (await chosen).setFiles({name:'sample.mp4',mimeType:'video/mp4',buffer:clip})
+        await coverDialog.getByRole('button',{name:'\u786e\u5b9a',exact:true}).click()
+        await coverDialog.waitFor({state:'detached'})
         await completing
         const digest = await page.evaluate(() => (window as Window & {videoUploadHash?:Promise<string>}).videoUploadHash)
         assert.equal(digest, createHash('sha256').update(clip).digest('hex'))
