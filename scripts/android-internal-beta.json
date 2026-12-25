@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.44",
-  "versionCode": 57,
-  "mobileCommit": "057cbe76ed0d68d921cdaa5683e7c1a16e84c6a6",
-  "builtSource": "56a7dd53f398aa8dee56763f2ebbf65fbe316b0d",
-  "sha256": "4B332C3D49F23F74356EB6771E2ACBF0BB19D69E81CF3F0F84F2136FA4A70F1D",
-  "size": 185525181,
-  "sourceFile": "ECFC-1.0.0-beta.44-production-post-draft-057cbe7.apk",
+  "versionName": "1.0.0-beta.45",
+  "versionCode": 58,
+  "mobileCommit": "fd4d77be50c2491757926499b0380194a20f136c",
+  "builtSource": "fd4d77be50c2491757926499b0380194a20f136c",
+  "sha256": "8873C5A0552687206EC94A74E90B292E40CA17F8D5EFB381594D5C343E01B945",
+  "size": 185723644,
+  "sourceFile": "ECFC-1.0.0-beta.45-angel-gift-fd4d77b.apk",
   "releaseNotes": [
-    "新增草稿箱管理入口。",
-    "支持單選、批量選擇及刪除草稿。",
-    "完善草稿刪除確認及失效提示。",
-    "保留原有帳號隔離及草稿保存機制。",
-    "跨端草稿同步能力待服務端逐步開放。",
-    "Beta.44 内测版本"
+    "接入天使的禮物唱片收藏室及抽獎。",
+    "優化木櫃、透明唱片盒、托盤陰影及烫金材質。",
+    "支援唱片欣賞、藥櫃與播放器互動。",
+    "與 Web 抽獎回執及限量編號安全機制相容。",
+    "保留帳號隔離、斷網恢復與音頻存取控制。",
+    "Beta.45 内测版本"
   ],
   "rollback": {
-    "sha256": "0345026ACC12B761836572120A6916C6FA44DFF3151A4FC8DE59DCD75E9AF486",
-    "size": 185633532,
-    "versionCode": 56,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.43-internal-code56-4a5294c735de2c335d3d2f79cb0d569376453d1b-run51078192314-attempt1.apk"
+    "sha256": "4B332C3D49F23F74356EB6771E2ACBF0BB19D69E81CF3F0F84F2136FA4A70F1D",
+    "size": 185525181,
+    "versionCode": 57,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.44-internal-code57-057cbe76ed0d68d921cdaa5683e7c1a16e84c6a6-run51192364497-attempt1.apk"
   }
 }
