@@ -90,6 +90,7 @@ jobs:
           WEB_ACCOUNT_DRAFT_LIFECYCLE_QA: '1'
           WEB_AUTH_READ_POOL_QA: '1'
           DAILY_MUTATION_ADMISSION_QA: '1'
+          REJECTED_RECOVERY_REAL_HTTP_QA: '1'
         run: |
           set -euo pipefail
           docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci -e "CREATE DATABASE ecfc_web_account_qa"
@@ -98,6 +99,7 @@ jobs:
           pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts tests/checkin-stats-coalesced.mysql.integration.ts
           pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts | tee "$RUNNER_TEMP/real-daily-mutation-qa.log"
           grep -F 'REAL_DAILY_MUTATION_SHARED_ADMISSION_BUSY_NO_WRITES_RETRY_IDEMPOTENCY=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
+          grep -F 'REAL_REJECTED_RECOVERY_EDITOR_NETWORK_REPLAY_ACCOUNT_ISOLATION=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
 
   web-draft-browser:
     runs-on: ubuntu-latest

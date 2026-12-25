@@ -21,6 +21,7 @@ const parsed=url?new URL(url):null
 const isolated=process.env.WEB_ACCOUNT_REAL_APP_QA==='1'&&parsed?.hostname==='127.0.0.1'&&parsed.pathname==='/ecfc_web_account_qa'
 const supportOnly=process.env.WEB_ACCOUNT_SUPPORT_ONLY_QA==='1'
 const draftLifecycleQa=process.env.WEB_ACCOUNT_DRAFT_LIFECYCLE_QA==='1'
+const rejectedRecoveryQa=process.env.REJECTED_RECOVERY_REAL_HTTP_QA==='1'
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
 
 // Stop the isolated Next compiler children as well as their parent so inherited
@@ -76,7 +77,7 @@ function isolatedEnv(port:number,publicOrigin='http://127.0.0.1:'+port){
     }
   }
   Object.assign(env,{NODE_ENV:'development',HOST:'127.0.0.1',PORT:String(port),WEB_ACCOUNT_APP_QA:'1',WEB_AUTH_READ_POOL_V1:process.env.WEB_AUTH_READ_POOL_QA==='1'?'1':'0',WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1:'1',WEB_MULTI_ACCOUNT_V1:supportOnly?'0':'1',
-    POST_DRAFT_LIFECYCLE_V2:draftLifecycleQa?'1':'0',WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
+    POST_DRAFT_LIFECYCLE_V2:draftLifecycleQa?'1':'0',POST_REJECTION_RETENTION_ENABLED:rejectedRecoveryQa?'true':'false',WEB_ACCOUNT_TEST_DATABASE_URL:url,DATABASE_URL:url,JWT_SECRET:'isolated-real-next-account-qa-secret-20261222',
     MOBILE_ACCESS_TOKEN_SECRET:'isolated-native-only-secret-20261222-abcdef',REDEMPTION_PACKET_SECRET:'isolated-packet-only-secret-20261222-abcdef',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_SITE_URL:publicOrigin,WEB_ACCOUNT_MEMBER_SECONDS:'2592000'})
   assert.ok(isIsolatedWebAccountQa(env));return env
 }
@@ -362,6 +363,45 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       const visible=await context.request.get(origin+exactDraftPath,{headers:{...lifecycleHeaders,cookie:webAccountCookieName+'='+groupCookie.value,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation}})
       assert.equal(visible.status(),200);assert.equal((await visible.json()).drafts[0]?.draft?.title,draftQaBody.title)
     }
+    // Exercise the actual recovery editor and account-bound PUT, not a mock.
+    const recoveryId='synthetic-rejected-recovery',recoveryEndpoint='/api/posts/'+recoveryId+'/recovery-draft'
+    const rejectedAt=new Date(Date.now()-60_000),noticeAt=new Date(rejectedAt.getTime()+1000)
+    const recoveryPath='/posts/'+recoveryId+'/edit?rejectionCycle='+rejectedAt.getTime()
+    const originalTitle='Synthetic rejected original',savedTitle='Synthetic private recovery draft'
+    let recoveryPayload:Record<string,unknown>|undefined
+    if(rejectedRecoveryQa){
+      const board=await db.board.create({data:{name:'Synthetic recovery board',slug:'synthetic-recovery-board'}})
+      const due=new Date(rejectedAt.getTime()+24*3600_000)
+      await db.post.create({data:{id:recoveryId,authorId:a.id,boardId:board.id,title:originalTitle,content:'Original synthetic recovery content',
+        visibility:'PRIVATE',moderationStatus:'REJECTED',reviewedAt:rejectedAt,rejectionReason:'Synthetic review',
+        RejectionRetention:{create:{rejectedAt,recoverableUntil:due,nextEligibleAt:due,noticeCommittedAt:noticeAt}}}})
+      await page.setViewportSize({width:1280,height:900})
+      await page.goto(origin+recoveryPath,{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
+      const title=page.getByPlaceholder(/\u6807\u9898/).first()
+      await title.waitFor({timeout:30000})
+      assert.equal(await title.inputValue(),originalTitle)
+      await title.fill(savedTitle)
+      const saved=page.waitForResponse(res=>res.url()===origin+recoveryEndpoint&&res.request().method()==='PUT',{timeout:30000})
+      await page.getByRole('button',{name:/\u6062\u590d\u8349\u7a3f/}).click()
+      const response=await saved
+      const result=await response.json()
+      assert.equal(response.status(),200,JSON.stringify(result))
+      assert.equal(result.status,'saved')
+      assert.equal(result.version,1)
+      recoveryPayload=response.request().postDataJSON()
+      const original=await db.post.findUniqueOrThrow({where:{id:recoveryId}})
+      assert.equal(original.title,originalTitle);assert.equal(original.moderationStatus,'REJECTED')
+      assert.equal((await db.postRejectedRecoveryDraft.findUniqueOrThrow({where:{postId:recoveryId}})).version,1)
+      const retry=await call(page,recoveryEndpoint,{method:'PUT',body:recoveryPayload})
+      assert.equal(retry.status,200);assert.equal(retry.body.version,1)
+      const payload=recoveryPayload as {scope:unknown;snapshot:Record<string,unknown>}
+      const stale=await call(page,recoveryEndpoint,{method:'PUT',body:{scope:payload.scope,snapshot:{...payload.snapshot,title:'Stale synthetic save'}}})
+      assert.equal(stale.status,409)
+      await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
+      await page.setViewportSize({width:390,height:844})
+    }
     const other=await context.newPage();await other.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
     await waitIdentity(other,a.id)
     await page.getByRole('button',{name:/添加帳號|添加账号/}).click()
@@ -391,6 +431,16 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(validApi.status(),200);assert.equal((await validApi.json()).user?.id,b.id)
     const mixed=await fetch(backendOrigin+'/api/mobile/auth/me',{headers:{...nativeHeaders,cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1]}})
     assert.equal(mixed.status,401)
+    if(rejectedRecoveryQa){
+      assert.ok(recoveryPayload)
+      const deniedRecovery=await context.request.put(origin+recoveryEndpoint,{headers:{cookie:syntheticCookie,'x-ecfc-account-container':currentScope[0],'x-ecfc-account-generation':currentScope[1],origin,'content-type':'application/json'},data:recoveryPayload})
+      assert.equal(deniedRecovery.status(),404)
+      await page.goto(origin+recoveryPath,{waitUntil:'domcontentloaded',timeout:120000})
+      await page.waitForURL(u=>u.pathname==='/notifications',{timeout:120000})
+      assert.equal(await page.getByPlaceholder(/\u6807\u9898/).count(),0)
+      await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,b.id)
+    }
     const staleHeaders={cookie:syntheticCookie,'x-ecfc-account-container':containerId,'x-ecfc-account-generation':generation,origin,'content-type':'application/json'}
     const staleRead=await context.request.get(origin+'/api/posts/draft',{headers:staleHeaders})
     assert.equal(staleRead.status(),409)
@@ -412,6 +462,20 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     }
     await page.locator('section[aria-labelledby="web-account-heading"]').getByRole('button').filter({hasText:a.name}).first().click()
     await waitIdentity(page,a.id);await waitIdentity(other,a.id)
+    if(rejectedRecoveryQa){
+      await page.setViewportSize({width:1280,height:900})
+      await page.goto(origin+recoveryPath,{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
+      const recoveredTitle=page.getByPlaceholder(/\u6807\u9898/).first()
+      await recoveredTitle.waitFor({timeout:30000})
+      assert.equal(await recoveredTitle.inputValue(),savedTitle)
+      assert.equal((await db.post.findUniqueOrThrow({where:{id:recoveryId}})).title,originalTitle)
+      assert.equal((await db.postRejectedRecoveryDraft.findUniqueOrThrow({where:{postId:recoveryId}})).version,1)
+      await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,a.id)
+      await page.setViewportSize({width:390,height:844})
+      console.info('REAL_REJECTED_RECOVERY_EDITOR_NETWORK_REPLAY_ACCOUNT_ISOLATION=PASS')
+    }
     await assertPrivate(page,a,b,draftLifecycleQa)
     assert.equal(await db.webAccountSlot.count({where:{containerId,revokedAt:null}}),2)
     await page.reload({waitUntil:'domcontentloaded'});await waitIdentity(page,a.id)
