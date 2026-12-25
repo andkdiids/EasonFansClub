@@ -80,7 +80,7 @@ test('real HTTP account ingress retains identity while business pool is exhauste
       res.end(user.id)
     }, store.resolve, () => true, undefined, store.resolveRecovery,
       { isPage: p => p === '/', isStaticAsset: () => false }, undefined, store.resolveDocument)
-    listener = createServer((req, res) => { void dispatch(req, res).catch(() => { res.writeHead(503); res.end() }) })
+    listener = createServer((req, res) => { void Promise.resolve().then(() => dispatch(req, res)).catch(() => { res.writeHead(503); res.end() }) })
     await new Promise<void>(resolve => listener!.listen(0, '127.0.0.1', resolve))
     const addr = listener.address()
     assert.ok(addr && typeof addr !== 'string')
