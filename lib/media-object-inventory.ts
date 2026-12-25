@@ -60,5 +60,34 @@ export async function recordContentImageInventory(db:InventoryDb, ownerId:string
       if (!found || Object.entries(row).some(([k,v])=>found[k as keyof typeof row]!==v)) throw new Error('CONTENT_MEDIA_OBSERVATION_CONFLICT')
     }
     return rows.length
-  })
+  },{maxWait:250,timeout:1000})
 }
+
+/** Only best-effort observation, never a new bottleneck for publishing.
+ * No queue, retry or early lease release: at most two admitted operations
+ * until the underlying Prisma transaction actually settles. Missing rows
+ * remain UNKNOWN. */
+export function createContentImageInventoryObserver() {
+  let active=0
+  return async (db:InventoryDb,ownerId:string,familyId:string,observations:readonly MediaUploadObservation[])=>{
+    if(active>=2)return 'busy' as const
+    active++
+    const task=(async()=>{
+      try{
+        await recordContentImageInventory(db,ownerId,familyId,observations)
+        return 'recorded' as const
+      }catch{return 'unavailable' as const}
+      finally{active--}
+    })()
+    // Prisma's transaction timeout may not promptly interrupt a driver
+    // blocked on a DB lock. Cap only the caller wait; the admission slot
+    // above is still retained until the original transaction settles.
+    let timer:ReturnType<typeof setTimeout>|undefined
+    try{
+      return await Promise.race([task,new Promise<'unavailable'>(resolve=>{
+        timer=setTimeout(()=>resolve('unavailable'),1250)
+      })])
+    }finally{if(timer)clearTimeout(timer)}
+  }
+}
+export const observeContentImageInventory=createContentImageInventoryObserver()

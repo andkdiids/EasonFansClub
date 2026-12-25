@@ -49,5 +49,6 @@ jobs:
           set -euo pipefail
           pnpm exec tsx --test tests/media-object-inventory.test.ts tests/media-object-inventory-route.test.ts tests/media-object-inventory-storage.test.ts tests/media-object-inventory.mysql.integration.ts | tee "$RUNNER_TEMP/media-inventory.log"
           grep -F 'REAL_MEDIA_INVENTORY_ATOMIC_IMMUTABLE_FAMILY=PASS' "$RUNNER_TEMP/media-inventory.log"
+          grep -F 'REAL_MEDIA_INVENTORY_BUSY_BOUNDED_NO_MUTATION=PASS' "$RUNNER_TEMP/media-inventory.log"
           grep -Fx '# fail 0' "$RUNNER_TEMP/media-inventory.log"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/media-inventory.log"

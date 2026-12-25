@@ -6,7 +6,7 @@ import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { uploadSiteImage } from '@/lib/site-media-storage'
 import { createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
-import { recordContentImageInventory, type MediaUploadObservation } from '@/lib/media-object-inventory'
+import { observeContentImageInventory, type MediaUploadObservation } from '@/lib/media-object-inventory'
 import { prisma } from '@/lib/prisma'
 import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
 import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
@@ -234,9 +234,8 @@ export async function POST(request: Request) {
       if(observe){
         // Register the whole successful family atomically; inventory is never
         // deletion authority. Failure cannot block existing media publishing.
-        try{
-          await recordContentImageInventory(prisma,guard.user.id,familyId,observations)
-        }catch{console.warn('[content-media.inventory] observation unavailable')}
+        const result=await observeContentImageInventory(prisma,guard.user.id,familyId,observations)
+        if(result!=='recorded')console.warn('[content-media.inventory]',result)
       }
       const url = publicImageUrl(uploadResult.sourceUrl)
       return NextResponse.json({ url, mimeType: 'image/webp' }, { headers: { [CONTENT_IMAGE_TRACE_HEADER]: traceId } })

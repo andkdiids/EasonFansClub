@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
-import { recordContentImageInventory, type MediaUploadObservation } from '../lib/media-object-inventory'
+import { recordContentImageInventory, createContentImageInventoryObserver, type MediaUploadObservation } from '../lib/media-object-inventory'
 
 const url=process.env.MEDIA_INVENTORY_MYSQL_FIXTURE_URL
 const owner='fixture-owner',family='d1c905c1-4002-41bd-83b7-cac48b885ac0'
@@ -32,6 +32,26 @@ test('real MySQL records one complete immutable family across concurrent replays
     await assert.rejects(recordContentImageInventory(db,owner,family,observations('other-1234567890')),/CONTENT_MEDIA_OBSERVATION_CONFLICT/)
     await assert.rejects(recordContentImageInventory(db,owner,family,first.slice(1)),/INVALID_CONTENT_MEDIA_OBSERVATIONS/)
     assert.deepEqual(await db.mediaObjectInventory.findMany({orderBy:{id:'asc'}}),original)
+    // Hold the existing unique family rows with a separate transaction.
+    // The observer must fail-open within its bounded budget, without modifying
+    // or claiming complete coverage. Release and retry should still succeed.
+    const observe=createContentImageInventoryObserver()
+    let locked!:()=>void,unlock!:()=>void
+    const acquired=new Promise<void>(r=>{locked=r}),release=new Promise<void>(r=>{unlock=r})
+    const holder=db.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM MediaObjectInventory WHERE familyId=${family} FOR UPDATE`
+      locked()
+      await release
+    },{timeout:10000})
+    await acquired
+    const start=Date.now()
+    try{
+      assert.equal(await observe(db,owner,family,first),'unavailable')
+      assert.ok(Date.now()-start<3000,'observer exceeded its bounded budget')
+    }finally{unlock();await holder}
+    assert.equal(await observe(db,owner,family,first),'recorded')
+    assert.deepEqual(await db.mediaObjectInventory.findMany({orderBy:{id:'asc'}}),original)
+    console.info('REAL_MEDIA_INVENTORY_BUSY_BOUNDED_NO_MUTATION=PASS')
     console.info('REAL_MEDIA_INVENTORY_ATOMIC_IMMUTABLE_FAMILY=PASS')
   } finally {await db.$disconnect()}
 })

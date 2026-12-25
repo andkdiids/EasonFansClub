@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { buildContentImageInventoryRows, type MediaUploadObservation } from '../lib/media-object-inventory'
+import { buildContentImageInventoryRows, createContentImageInventoryObserver, type MediaUploadObservation } from '../lib/media-object-inventory'
 
 const owner='fixture-owner', family='d1c905c1-4002-41bd-83b7-cac48b885ac0'
 const prefix='content/'+owner+'/'+family+'/'
@@ -36,4 +36,42 @@ test('inventory fails closed for incomplete, foreign, spoofed or inconsistent ob
   ])assert.throws(()=>buildContentImageInventoryRows(owner,family,observations),/INVALID_CONTENT_MEDIA_OBSERVATIONS/)
   assert.throws(()=>buildContentImageInventoryRows('other',family,source),/INVALID_CONTENT_MEDIA_OBSERVATIONS/)
   assert.throws(()=>buildContentImageInventoryRows(owner,'not-a-generation',source),/INVALID_CONTENT_MEDIA_OBSERVATIONS/)
+})
+test('observation admits at most two actual transactions, skips overload without queuing, and releases only on settlement',async()=>{
+  const observe=createContentImageInventoryObserver()
+  let entered=0,release!:()=>void
+  const gate=new Promise<void>(r=>{release=r})
+  const rows=buildContentImageInventoryRows(owner,family,fixture())
+  const db={
+    $transaction:async (op:(tx:unknown)=>Promise<number>,options:unknown)=>{
+      entered++
+      assert.deepEqual(options,{maxWait:250,timeout:1000})
+      await gate
+      return op({mediaObjectInventory:{createMany:async()=>({count:rows.length}),findMany:async()=>rows}})
+    }
+  } as unknown as Parameters<typeof observe>[0]
+  const first=observe(db,owner,family,fixture()),second=observe(db,owner,family,fixture())
+  assert.equal(await observe(db,owner,family,fixture()),'busy')
+  assert.equal(entered,2)
+  release()
+  assert.deepEqual(await Promise.all([first,second]),['recorded','recorded'])
+  assert.equal(await observe(db,owner,family,fixture()),'recorded')
+})
+test('caller deadline does not free blocked transaction admission slots',async()=>{
+  const observe=createContentImageInventoryObserver()
+  let entered=0,release!:()=>void
+  const gate=new Promise<void>(r=>{release=r})
+  const rows=buildContentImageInventoryRows(owner,family,fixture())
+  const db={$transaction:async (op:(tx:unknown)=>Promise<number>)=>{
+    entered++;await gate
+    return op({mediaObjectInventory:{createMany:async()=>({count:rows.length}),findMany:async()=>rows}})
+  }} as unknown as Parameters<typeof observe>[0]
+  const start=Date.now()
+  const first=observe(db,owner,family,fixture()),second=observe(db,owner,family,fixture())
+  assert.deepEqual(await Promise.all([first,second]),['unavailable','unavailable'])
+  assert.ok(Date.now()-start<3000)
+  assert.equal(await observe(db,owner,family,fixture()),'busy');assert.equal(entered,2)
+  release()
+  await new Promise(r=>setImmediate(r))
+  assert.equal(await observe(db,owner,family,fixture()),'recorded')
 })
