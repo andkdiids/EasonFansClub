@@ -397,7 +397,7 @@ export const BADGE_RULE_REGISTRY = {
   SHUN_STOLEN_TOTAL: {
     group: '挂号', unit: '挂号费',
     label: '顺大师 · 累计成功顺取',
-    dataDescription: '通过顺大师成功顺取并入账的挂号费累计金额；之后被追回也不扣减，不含其他游戏或平台奖励',
+    dataDescription: '普通顺取与信任、猜情寻挑战实际从对方取得的挂号费累计；追回不扣减，系统补贴不计入。',
     metricLoader: 'SHUN_STOLEN_TOTAL',
     supportedOperators: ADMIN_BADGE_RULE_OPERATORS,
     events: ['SHUN_MASTER_SETTLED'],
@@ -405,13 +405,13 @@ export const BADGE_RULE_REGISTRY = {
     defaultThreshold: SHUN_BADGE_DEFAULT_THRESHOLD,
     supportsHistoricalBackfill: true,
     supportsRetentionWhileEligible: true,
-    historicalBasis: '按 ShunMasterRound 中该用户作为顺取者的 amount 求和重算，口径与上线前历史一致',
+    historicalBasis: '普通顺取记录与已结算挑战的实际双方转移金额统一重算，不含平台补贴。',
     defaultAcquisitionDescription: (threshold: number | null) => `顺大师累计成功顺取 ${displayThreshold(threshold || SHUN_BADGE_DEFAULT_THRESHOLD)} 挂号费后获得`,
   },
   SHUN_VICTIM_TOTAL: {
     group: '挂号', unit: '挂号费',
     label: '顺大师 · 累计被顺走',
-    dataDescription: '通过顺大师实际被扣除的挂号费累计金额；之后成功追回也不扣减，不含其他挂号费消费',
+    dataDescription: '普通顺取与信任、猜情寻挑战实际转移给对方的挂号费累计；追回不扣减，取消或未结算不计入。',
     metricLoader: 'SHUN_VICTIM_TOTAL',
     supportedOperators: ADMIN_BADGE_RULE_OPERATORS,
     events: ['SHUN_MASTER_SETTLED'],
@@ -419,7 +419,7 @@ export const BADGE_RULE_REGISTRY = {
     defaultThreshold: SHUN_BADGE_DEFAULT_THRESHOLD,
     supportsHistoricalBackfill: true,
     supportsRetentionWhileEligible: true,
-    historicalBasis: '按 ShunMasterRound 中该用户作为被顺者的 amount 求和重算，口径与上线前历史一致',
+    historicalBasis: '普通顺取记录与已结算挑战的实际双方转移金额统一重算，不含平台补贴。',
     defaultAcquisitionDescription: (threshold: number | null) => `顺大师累计被顺走 ${displayThreshold(threshold || SHUN_BADGE_DEFAULT_THRESHOLD)} 挂号费后获得`,
   },
   SHUN_RECOVERED_TOTAL: {
