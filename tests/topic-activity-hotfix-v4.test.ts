@@ -1058,6 +1058,25 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ['prisma/migrations/20261216125500_add_guess_song_playback_preparation/migration.sql', 'e18a6eba9cf9320cae4df77d874e8f11fb648a4f4d411d317474e9b079191576'],
     ['prisma/migrations/20261216193600_add_guess_song_buffer_receipt/migration.sql', '25b63f4fac1b9c83e9f9e49014fe27cf365da3a6bb0e4f7543d6a0d6a4685e8b'],
   ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path)
+  // Durable daily-event release: exactly one new table and one inverse
+  // relation. Preserve the frozen comparison for every other schema block.
+  const dailyBadgeFields = comparableBlocks.get('User')!
+  const dailyBadgeInverse = 'DailyActionBadgeEvents DailyActionBadgeEvent[]'
+  assert.equal(dailyBadgeFields.filter(field=>field===dailyBadgeInverse).length,1)
+  comparableBlocks.set('User',dailyBadgeFields.filter(field=>field!==dailyBadgeInverse))
+  assert.deepEqual(comparableBlocks.get('DailyActionBadgeEvent'),[
+    'id String @id @default(cuid())', 'kind String @db.VarChar(24)', 'sourceId String',
+    'userId String', 'dateKey String @db.VarChar(10)', 'status String @default("PENDING") @db.VarChar(24)',
+    'attempts Int @default(0)', 'availableAt DateTime @default(now())', 'lockedAt DateTime?',
+    'lockToken String? @db.VarChar(64)', 'lastErrorCode String? @db.VarChar(64)',
+    'createdAt DateTime @default(now())', 'completedAt DateTime?',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    '@@unique([kind, sourceId])', '@@index([status, availableAt, lockedAt], map: "DailyActionBadgeEvent_retry_idx")',
+    '@@index([userId])',
+  ], 'exact durable daily-event schema')
+  assert.ok(comparableBlocks.delete('DailyActionBadgeEvent'))
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261226100000_daily_action_badge_event/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),
+    '122d9ff36bba47a7839cd8adb19b996ccb773f8a034e02cb4dd0f51f6c029b24','exact reviewed daily-event additive DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
