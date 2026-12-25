@@ -79,16 +79,16 @@ async function auditAccount(tx:Prisma.TransactionClient,userId:string,action:str
 }
 
 /** Not a route or an authentication fallback. Validators may throw on database outage. */
-export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccountSlotValidator, getNow = () => new Date()) {
+export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccountSlotValidator, getNow = () => new Date(), readDb: () => PrismaClient = () => db) {
   return {
     async hasEnrollmentHandle(handle:string){
       const digest=digestWebAccountHandle(handle)
-      return digest?Boolean(await db.webAccountContainer.findUnique({where:{handleDigest:digest},select:{id:true}})):false
+      return digest?Boolean(await readDb().webAccountContainer.findUnique({where:{handleDigest:digest},select:{id:true}})):false
     },
     async resolve(handle: string): Promise<WebAccountActor | null> {
       const digest = digestWebAccountHandle(handle)
       if (!digest) return null
-      return db.$transaction(async (tx) => {
+      return readDb().$transaction(async (tx) => {
         const now = getNow()
         const container = await tx.webAccountContainer.findUnique({ where: { handleDigest: digest }, select: containerSelect })
         if (!container || !validAt(container, now)) return null
@@ -103,7 +103,7 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
     async resolveDocument(handle:string):Promise<WebAccountDocumentAdmission>{
       const digest=digestWebAccountHandle(handle)
       if(!digest)return {kind:'invalid'}
-      return db.$transaction(async tx=>{
+      return readDb().$transaction(async tx=>{
         const now=getNow()
         const container=await tx.webAccountContainer.findUnique({where:{handleDigest:digest},select:containerSelect})
         if(!container||!validAt(container,now))return {kind:'invalid'}
@@ -117,7 +117,7 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
     async resolveRecovery(handle: string): Promise<WebAccountRecoveryView | null> {
       const digest = digestWebAccountHandle(handle)
       if (!digest) return null
-      return db.$transaction(async (tx) => {
+      return readDb().$transaction(async (tx) => {
         const now = getNow()
         const container = await tx.webAccountContainer.findUnique({ where: { handleDigest: digest }, select: containerSelect })
         if (!container || !validAt(container, now)) return null

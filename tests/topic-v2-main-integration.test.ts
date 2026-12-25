@@ -146,7 +146,15 @@ test('main production diagnostic workflows and scripts remain unchanged', () => 
   assert.match(qaJob, /--from-empty --to-schema-datamodel prisma\/schema\.prisma/)
   assert.match(qaJob, /tests\/anywhere-door-feed-preview\.mysql\.integration\.ts/)
   assert.doesNotMatch(qaJob, /secrets\.|pm2 |migrate deploy|migrate reset|db push|contents: write/)
+  // Preserve every historic gate while allowing the reviewed, all-root
+  // TypeScript split to use fresh compiler processes instead of OOMing.
   const expectedExistingGates = expectedUnifiedCi.replace(
+    'name: TypeScript (tsc --noEmit)\n    runs-on: ubuntu-22.04\n    timeout-minutes: 20',
+    'name: TypeScript (tsc --noEmit)\n    runs-on: ubuntu-22.04\n    timeout-minutes: 35',
+  ).replace(
+    '          pnpm exec tsc --noEmit\n',
+    '          node scripts/typecheck-sharded.mjs\n',
+  ).replace(
     '          name: test-shard-${{ matrix.shard }}\n',
     '          name: test-shard-${{ matrix.shard }}\n          # A rerun must replace its own shard report, not merge with stale failures.\n          overwrite: true\n',
   )

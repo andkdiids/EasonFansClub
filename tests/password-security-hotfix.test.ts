@@ -346,7 +346,7 @@ test('所有密码变更入口统一撤销 Mobile refresh 会话并触发 Web JW
   assert.match(helper, /mobileAuthSession\.updateMany/)
   assert.match(helper, /onlineSession\.deleteMany/)
   assert.match(helper, /accountSecurityLog\.create/)
-  assert.match(auth, /hasPasswordInvalidation\(prisma, sessionUser\.id, issuedAt\)/)
+  assert.match(auth, /hasPasswordInvalidation\(getAuthReadPrisma\(\), sessionUser\.id, issuedAt\)/)
   assert.match(source('lib/auth-password-invalidation.ts'), /PASSWORD_RESET_BY_ADMIN/)
   for (const path of [
     'app/api/auth/forgot-password/reset/route.ts',

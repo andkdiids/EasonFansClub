@@ -23,6 +23,7 @@ module.exports = {
         // Enable administrator PNG overlay uploads after isolated route and actual COS QA.
         AVATAR_FRAME_EFFECT_PNG_UPLOAD: "1",
         // Keep existing browser groups supported even if enrollment is paused.
+        WEB_AUTH_READ_POOL_V1: "1",
         WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1: "1",
         WEB_MULTI_ACCOUNT_V1: "1",
         // Deploy the additive Listen schema/reader first; activate only after protected media QA.
@@ -45,6 +46,7 @@ module.exports = {
       kill_timeout: 6 * 60 * 1000,
       env: {
         NODE_ENV: "production",
+        WEB_AUTH_READ_POOL_V1: "0",
         POST_DRAFT_LIFECYCLE_V2: "0",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
       }
