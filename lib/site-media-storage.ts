@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import type { MediaUploadObservation } from './media-object-inventory'
 import COS from 'cos-nodejs-sdk-v5'
 import { putVerifiedCosFile,type VerifiedCosFile } from './verified-cos-file'
 import { buildPublicMediaUrl } from '@/lib/media-url'
@@ -27,7 +29,7 @@ function getConfig() {
   return { secretId, secretKey, sessionToken: sessionToken || undefined, bucket, region }
 }
 
-export async function uploadSiteImage(params: { key: string; body: Buffer; contentType?: string }) {
+export async function uploadSiteImage(params: { key: string; body: Buffer; contentType?: string; observe?: (receipt:MediaUploadObservation)=>void }) {
   const config = getConfig()
   const key = params.key.trim().replace(/^\/+/, '')
   if (!key || key.includes('..')) throw new SiteMediaStorageError('图片对象路径无效')
@@ -68,6 +70,8 @@ export async function uploadSiteImage(params: { key: string; body: Buffer; conte
     if (timeout) clearTimeout(timeout)
   }
 
+  if(params.observe)params.observe({backend:'COS',bucket:config.bucket,region:config.region,objectKey:key,
+    sha256:createHash('sha256').update(params.body).digest('hex'),bytes:params.body.byteLength,contentType})
   return buildPublicMediaUrl(key)
 }
 

@@ -8761,3 +8761,23 @@ model DailyActionBadgeEvent {
   @@index([status, availableAt, lockedAt], map: "DailyActionBadgeEvent_retry_idx")
   @@index([userId])
 }
+
+/// Inventory-only object observation; no row or status authorizes deletion.
+/// Only newly generated server write paths can append observations.
+model MediaObjectInventory {
+  id           String   @id @db.Char(64)
+  familyId     String   @db.Char(36)
+  backend      String   @db.VarChar(16)
+  bucket       String   @db.VarChar(191)
+  region       String   @db.VarChar(64)
+  objectKey    String   @db.Text
+  sha256       String   @db.Char(64)
+  bytes        Int
+  contentType  String   @db.VarChar(128)
+  producer     String   @db.VarChar(32)
+  role         String   @db.VarChar(24)
+  observedAt   DateTime @default(now())
+
+  @@unique([familyId, role])
+  @@index([producer, observedAt])
+}

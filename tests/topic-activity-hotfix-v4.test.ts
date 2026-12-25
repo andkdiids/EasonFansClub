@@ -1101,6 +1101,17 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('DailyActionBadgeEvent'))
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261226100000_daily_action_badge_event/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),
     '122d9ff36bba47a7839cd8adb19b996ccb773f8a034e02cb4dd0f51f6c029b24','exact reviewed daily-event additive DDL')
+  // Observation-only inventory, no delete authority or changes to older models.
+  assert.deepEqual(comparableBlocks.get('MediaObjectInventory'),[
+    'id String @id @db.Char(64)','familyId String @db.Char(36)','backend String @db.VarChar(16)',
+    'bucket String @db.VarChar(191)','region String @db.VarChar(64)','objectKey String @db.Text',
+    'sha256 String @db.Char(64)','bytes Int','contentType String @db.VarChar(128)',
+    'producer String @db.VarChar(32)','role String @db.VarChar(24)','observedAt DateTime @default(now())',
+    '@@unique([familyId, role])','@@index([producer, observedAt])',
+  ])
+  assert.ok(comparableBlocks.delete('MediaObjectInventory'))
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261226130000_media_object_inventory/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),
+    '26264ce4201d2af74177ccfd4a1e786803aed8b499329c827b69efbc65d23075','exact observation-only additive DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
