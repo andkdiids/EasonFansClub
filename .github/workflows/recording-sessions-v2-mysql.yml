@@ -78,7 +78,7 @@ jobs:
   migration-integration:
     name: Apply and verify the additive migration on isolated MySQL
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       mysql:
         image: mysql:8.0
@@ -447,6 +447,7 @@ jobs:
           FRAME_MARKET_DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
           POST_COMPOSER_QA_MYSQL_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/beethoven_market_qa?connection_limit=8
           MYSQL_BINARY: /usr/bin/mysql
+          JWT_SECRET: isolated-frame-declaration-ci-session-secret-only
           FRAME_MARKET_EVIDENCE_PATH: artifacts/beethoven-market/mysql-ci-matrix.jsonl
         shell: bash
         run: |
@@ -518,7 +519,8 @@ jobs:
             20261222121600_badge_cd_music_binding \
             20261222122000_badge_cd_clip_authorization \
             20261223090000_post_draft_lifecycle_enrollment \
-            20261225073000_web_post_video_selected_cover; do
+            20261225073000_web_post_video_selected_cover \
+            20261226090000_frame_ai_declaration; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
@@ -549,6 +551,18 @@ jobs:
           AVATAR_FRAME_DATABASE_URL="$DATABASE_URL" pnpm exec tsx --test tests/avatar-frame-mysql.test.ts
           ECFC_FRAME_REVIEW_MYSQL_QA=1 pnpm exec tsx --test tests/frame-review-queue.mysql.test.ts
           pnpm exec tsx --test tests/avatar-frame-market.mysql.integration.ts tests/avatar-frame-draft.mysql.integration.ts tests/avatar-frame-rule-seed.mysql.integration.ts tests/official-frame-auto-grant.mysql.integration.ts tests/forum-post-reward.mysql.integration.ts tests/post-composer-lifecycle-mysql.test.ts
+          pnpm exec playwright install --with-deps chromium webkit
+          (
+            pnpm exec next dev --hostname 127.0.0.1 --port 3136 > "$RUNNER_TEMP/frame-http.log" 2>&1 &
+            server_pid=$!
+            trap 'kill "$server_pid" 2>/dev/null || true; tail -60 "$RUNNER_TEMP/frame-http.log"' EXIT
+            for attempt in $(seq 1 60); do
+              if curl --silent --output /dev/null http://127.0.0.1:3136/api/studio/projects; then break; fi
+              kill -0 "$server_pid"
+              sleep 1
+            done
+            pnpm exec tsx --test tests/avatar-frame-declaration.http.integration.ts
+          )
 
       - name: Preserve avatar market real MySQL evidence
         if: always()

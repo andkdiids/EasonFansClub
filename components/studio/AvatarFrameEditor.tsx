@@ -301,6 +301,9 @@ export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId,fresh
     return webAccountDocumentDraftGuard.add({ownerId:viewerId,status:()=>accountFrameCallbacks.current.status(),
       save:()=>accountFrameCallbacks.current.save(),recoverLocal:()=>accountFrameCallbacks.current.save(),discard:()=>accountFrameCallbacks.current.discard(),fingerprint:()=>accountFrameCallbacks.current.fingerprint()})
   },[viewerId])
+  const confirmation = useRef<HTMLDialogElement>(null)
+  const [answer,setAnswer] = useState('')
+  const declaration = answer.trim()
   const [avatar,setAvatar] = useState(avatarUrl)
   const [tab,setTab] = useState<LibraryTab>('body')
   const [dialog,setDialog] = useState<Panel | null>(null)
@@ -362,7 +365,32 @@ export function AvatarFrameEditor({ avatarUrl,viewerUid,viewerId,projectId,fresh
               <label className={styles.consent}><input type="checkbox" checked={draft.accepted} onChange={e => draft.setAccepted(e.target.checked)} /><span>{draft.declaration}</span></label>
               <div className={styles.compactActions}>
                 <button type="button" data-variant="primary" disabled={draft.submitted || w.editing || (!draft.pendingSubmission && (!w.doc.layers.length || !draft.accepted))}
-                  onClick={() => void draft.submit(() => w.makePng(1024,true))}>{draft.submitted ? '已提交审核' : draft.pendingSubmission ? '重试提交审核' : '提交作品审核'}</button>
+                  onClick={() => {
+                    if (draft.retryDeclared) return void draft.submit(() => w.makePng(1024,true))
+                    setAnswer('')
+                    confirmation.current?.showModal()
+                  }}>{draft.submitted ? '已提交审核' : draft.pendingSubmission ? '重试提交审核' : '确认投稿'}</button>
+                <dialog ref={confirmation} className={styles.drawer} aria-labelledby="frame-declaration-title">
+                  <form className={styles.formFields} onSubmit={event => {
+                    event.preventDefault()
+                    if (declaration !== '是' && declaration !== '否') return
+                    confirmation.current?.close()
+                    void draft.submit(() => w.makePng(1024,true),declaration)
+                  }}>
+                    <h2 id="frame-declaration-title" className="pt-4 font-bold">投稿前，请确认以下事项</h2>
+                    <p>欢迎原创设计，也不排斥AI辅助创作。</p>
+                    <p>少量使用AI进行辅助、优化或素材处理均可接受。但如果作品完全依赖AI生成，缺少个人设计及创作加工，可能较难通过审核。</p>
+                    <p>我们更看重作品的整体质量、创意、完成度及实际视觉效果，不会仅因为使用AI而拒绝作品。</p>
+                    <label className={styles.field}>本次投稿是否使用AI参与创作？
+                      <input required autoComplete="off" placeholder="请输入：是 / 否" value={answer} onChange={event => setAnswer(event.target.value)} />
+                    </label>
+                    <p className={styles.muted}>选择「是」不代表作品会被拒绝，仅用于帮助审核人员了解作品创作情况。</p>
+                    <div className={styles.compactActions}>
+                      <button type="button" onClick={() => confirmation.current?.close()}>返回修改</button>
+                      <button type="submit" data-variant="primary" disabled={draft.busy || (declaration !== '是' && declaration !== '否')}>确认并提交</button>
+                    </div>
+                  </form>
+                </dialog>
                 <button type="button" onClick={() => void draft.saveLocal()}>保存本机草稿</button>
                 <button type="button" disabled={draft.pendingSubmission || w.editing} onClick={() => void draft.saveCloud()}>保存云草稿</button>
                 <button type="button" disabled={draft.pendingSubmission} onClick={draft.newCopy}>另存为新草稿</button>

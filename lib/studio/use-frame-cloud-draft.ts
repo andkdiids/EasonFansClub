@@ -8,7 +8,7 @@ import type { StudioProjectData } from '@/lib/studio/types'
 type CloudProject={id:string;version:number}
 type SourceNames=Record<string,string>
 type SourceKinds=Record<string,'BODY'|'DECORATION'>
-type SubmissionIntent={projectId:string;expectedVersion:number;finalAssetId:string;copyrightDeclaration:string}
+type SubmissionIntent={projectId:string;expectedVersion:number;finalAssetId:string;copyrightDeclaration:string;aiDeclaration?:'是'|'否'}
 type LocalDraft=StudioProjectData&{document:FrameDocument;sources:Record<string,string>;title?:string;description?:string;cloud?:CloudProject;assetIds?:Record<string,string>;requestKey?:string;submission?:SubmissionIntent;submitted?:boolean;savedAt?:number;sourceNames?:SourceNames;sourceKinds?:SourceKinds}
 const declaration='本人确认对投稿素材拥有合法使用及投稿权利，并同意作品经审核后公开展示。'
 async function jsonRequest(url:string,body?:unknown){
@@ -77,11 +77,16 @@ export function useFrameCloudDraft(input:{viewerUid?:number;projectId?:string;fr
   await persist(localKey,snapshot({cloud:saved,submitted:false,submission:undefined}));return saved
  }
  async function act(type:'save'|'submit'|'copy',work:()=>Promise<void>){if(running.current)return;running.current=true;setOperation(type);setBusy(true);try{await work()}catch(error){setMessage(error instanceof Error?error.message:'操作暂未完成，请重试。')}finally{running.current=false;setBusy(false);setOperation(undefined)}}
- async function submit(makePng:()=>Promise<Blob>){await act('submit',async()=>{
+ async function submit(makePng:()=>Promise<Blob>,aiDeclaration?:'是'|'否'){await act('submit',async()=>{
   if(!submission.current&&!accepted)throw Error('请先阅读并确认版权及投稿声明。')
   if(submitted){setMessage('该版本已提交审核。修改后可保存新版本再投稿。');return}
-  if(!submission.current){if(!viewerUid)throw Error('请先登录后投稿。');if(!title.trim()||title.trim()==='未命名头像框')throw Error('请为作品填写明确的名称。');const png=await makePng();const saved=await saveCloud();if(!saved)throw Error('请先保存云草稿');const finalAssetId=await uploadAsset(png,'FINAL');submission.current={projectId:saved.id,expectedVersion:saved.version,finalAssetId,copyrightDeclaration:declaration};await writeStudioDraft(localKey,snapshot({cloud:saved,submission:submission.current,submitted:false}))}
-  const result=await jsonRequest('/api/studio/avatar-frame/submit',submission.current)
+  const answer=submission.current?.aiDeclaration??aiDeclaration
+  if(answer!=='是'&&answer!=='否')throw Error('请填写AI创作声明。')
+  if(!submission.current){if(!viewerUid)throw Error('请先登录后投稿。');if(!title.trim()||title.trim()==='未命名头像框')throw Error('请为作品填写明确的名称。');const png=await makePng();const saved=await saveCloud();if(!saved)throw Error('请先保存云草稿');const finalAssetId=await uploadAsset(png,'FINAL');submission.current={projectId:saved.id,expectedVersion:saved.version,finalAssetId,copyrightDeclaration:declaration,aiDeclaration:answer}}
+  const intent={...submission.current,aiDeclaration:answer}
+  submission.current=intent
+  await writeStudioDraft(localKey,snapshot({cloud:{id:intent.projectId,version:intent.expectedVersion},submission:intent,submitted:false}))
+  const result=await jsonRequest('/api/studio/avatar-frame/submit',intent)
   setSubmitted(true);setReviewStatus(result.submission.status);await persist(localKey,snapshot({cloud:{id:submission.current.projectId,version:submission.current.expectedVersion},submitted:true}));setMessage(`已提交审核，状态：${result.submission.status==='APPROVED'?'审核通过':'待审核'}。可在我的创作查看进度。`)
  })}
  const accountDraftFingerprint=()=>accountFingerprintFor(snapshot())
@@ -94,5 +99,5 @@ export function useFrameCloudDraft(input:{viewerUid?:number;projectId?:string;fr
   }
   router.push('/studio/avatar-frame?fresh='+crypto.randomUUID())
  }
- return {ready,busy,startFresh,accountDraftFingerprint,accountDraftPersisted,discardAccountChanges,title,setTitle,description,setDescription,cloud,accepted,setAccepted,submitted,declaration,savedAt,operation,reviewStatus,pendingSubmission:Boolean(submission.current&&!submitted),saveLocal,submit,saveCloud:()=>act('save',async()=>{await saveCloud();setMessage('云草稿已保存，可在我的创作继续编辑。')}),newCopy:()=>{void act('copy',async()=>{const key=crypto.randomUUID();if(viewerUid){const saved=await persist(`avatar-frame:${viewerUid}:fresh-${key}`,snapshot({cloud:undefined,requestKey:key,submission:undefined,submitted:false}),false);if(!saved)throw Error('当前浏览器无法安全另存，请先下载PNG保留作品。');router.push('/studio/avatar-frame?fresh='+key);return}submission.current=undefined;requestKey.current=key;setCloud(undefined);setReviewStatus(undefined);setSubmitted(false);setMessage('当前内容已保留为新草稿，请保存到云端。')})}}
+ return {ready,busy,startFresh,accountDraftFingerprint,accountDraftPersisted,discardAccountChanges,title,setTitle,description,setDescription,cloud,accepted,setAccepted,submitted,declaration,savedAt,operation,reviewStatus,retryDeclared:Boolean(submission.current?.aiDeclaration&&!submitted),pendingSubmission:Boolean(submission.current&&!submitted),saveLocal,submit,saveCloud:()=>act('save',async()=>{await saveCloud();setMessage('云草稿已保存，可在我的创作继续编辑。')}),newCopy:()=>{void act('copy',async()=>{const key=crypto.randomUUID();if(viewerUid){const saved=await persist(`avatar-frame:${viewerUid}:fresh-${key}`,snapshot({cloud:undefined,requestKey:key,submission:undefined,submitted:false}),false);if(!saved)throw Error('当前浏览器无法安全另存，请先下载PNG保留作品。');router.push('/studio/avatar-frame?fresh='+key);return}submission.current=undefined;requestKey.current=key;setCloud(undefined);setReviewStatus(undefined);setSubmitted(false);setMessage('当前内容已保留为新草稿，请保存到云端。')})}}
 }
