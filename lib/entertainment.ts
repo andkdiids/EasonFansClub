@@ -389,12 +389,15 @@ export async function issueEntertainmentDailyDraw(userId: string, now = new Date
       return { created: true, draw: await createDrawTransaction(userId, dateKey, now, reservation) }
     } catch (error) {
       if (error instanceof Error && error.message === 'SPECIAL_PRESCRIPTION_REVISION_CHANGED') continue
-      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || (specialPrescriptionEnabled() && error.code === 'P2034'))) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034')) {
         const concurrentDraw = await findExistingDraw(userId, dateKey)
         if (concurrentDraw) {
           const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true } })
           return { created: false, draw: serializeDailyDraw(concurrentDraw, user.points) }
         }
+        // Only confirmed rollback conflicts and the existing unique-key race
+        // reach here; preserve the claim date and reservation on retry.
+        if (error.code === 'P2034') await new Promise<void>(resolve => setTimeout(resolve, 30 * (attempt + 1) + Math.floor(Math.random() * 40)))
         continue
       }
       throw error

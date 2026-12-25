@@ -9,7 +9,7 @@ import { CUSTOM_MOOD_BANNED_WORD_MESSAGE, CUSTOM_MOOD_INVALID_MESSAGE, CUSTOM_MO
 import { getCheckInMessage, invalidateCheckInMessagesCache } from '@/lib/checkin-messages'
 import { getTodayCheckInCount, invalidateCheckInStatsCache } from '@/lib/checkin-stats'
 import { getMood, getStreakBonus } from '@/lib/daily'
-import { dailyMutationAdmission } from '@/lib/daily-mutation-admission'
+import { dailyMutationAdmission, retryDailyTransactionConflict } from '@/lib/daily-mutation-admission'
 import { safeDb, withDbTimeout } from '@/lib/db-timeout'
 import { awardExperience, EXPERIENCE_REWARD_SOURCES, getRandomCheckInExperience } from '@/lib/growth'
 import { getRandomCheckInPoints } from '@/lib/points'
@@ -389,7 +389,7 @@ export async function POST(request: Request) {
   const transactionStartedAt = Date.now()
   let result
   try {
-    result = await prisma.$transaction(async (tx) => {
+    result = await retryDailyTransactionConflict(() => prisma.$transaction(async (tx) => {
     // 不再链式读取昨日记录的连签数加一;按全部签到记录(含今日)统一重算
     const existingKeys = await tx.checkIn.findMany({
       where: { userId: user.id },
@@ -509,7 +509,7 @@ export async function POST(request: Request) {
       weeklyMilestoneRewards: weeklyMilestones.rewards,
       weeklyCompletedDays: weeklyMilestones.days,
     }
-    })
+    }))
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const [todayCheckIn, profile, history] = await Promise.all([

@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client'
+
 /** Per-process FIFO admission for the midnight check-in and prescription
  * mutation paths. Acquire before touching mutable business state. Never
  * release an admitted operation on client abort; the DB may still commit.
@@ -58,3 +60,18 @@ export function createDailyMutationAdmission(maxActive:number,maxWaiting:number,
 const key=Symbol.for('ecfc.daily-mutation-admission-v1')
 const processGlobal=globalThis as typeof globalThis&{[key]?:ReturnType<typeof createDailyMutationAdmission>}
 export const dailyMutationAdmission=processGlobal[key]??=createDailyMutationAdmission(3,24,2000)
+
+/** Retry only Prisma's explicit write-conflict/deadlock rollback signal.
+ * Never retry an ambiguous timeout, disconnect, or uniqueness violation.
+ * The caller keeps the admission slot and original server-side date.
+ */
+export async function retryDailyTransactionConflict<T>(work:()=>Promise<T>):Promise<T>{
+  for(let attempt=0;attempt<3;attempt++){
+    try{return await work()}
+    catch(error){
+      if(!(error instanceof Prisma.PrismaClientKnownRequestError)||error.code!=='P2034'||attempt===2)throw error
+      await new Promise<void>(resolve=>setTimeout(resolve,30*(attempt+1)+Math.floor(Math.random()*40)))
+    }
+  }
+  throw new Error('DAILY_TRANSACTION_RETRY_EXHAUSTED')
+}

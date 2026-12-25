@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createDailyMutationAdmission} from '../lib/daily-mutation-admission'
+import {Prisma} from '@prisma/client'
+import {createDailyMutationAdmission,retryDailyTransactionConflict} from '../lib/daily-mutation-admission'
 
 test('shared admission is FIFO, rejects saturation and never frees an admitted aborted operation',async()=>{
   const gate=createDailyMutationAdmission(2,2,500)
@@ -38,4 +39,26 @@ test('timed out and disconnected waiters never acquire later or touch business s
   held()
   const fresh=await gate.acquire();assert.ok(fresh);fresh()
   assert.deepEqual(gate.snapshot(),{active:0,waiting:0})
+})
+
+test('only confirmed rolled-back deadlocks retry; timeouts and duplicate keys never retry',async()=>{
+  const error=(code:string)=>new Prisma.PrismaClientKnownRequestError('isolated fixture',{code,clientVersion:'6'})
+  let attempts=0
+  assert.equal(await retryDailyTransactionConflict(async()=>{
+    if(++attempts<3)throw error('P2034')
+    return 'committed'
+  }),'committed')
+  assert.equal(attempts,3)
+  for(const code of ['P2028','P2024','P2002','P1017']){
+    attempts=0
+    await assert.rejects(retryDailyTransactionConflict(async()=>{
+      attempts++;throw error(code)
+    }),{code})
+    assert.equal(attempts,1)
+  }
+  attempts=0
+  await assert.rejects(retryDailyTransactionConflict(async()=>{
+    attempts++;throw error('P2034')
+  }),{code:'P2034'})
+  assert.equal(attempts,3)
 })
