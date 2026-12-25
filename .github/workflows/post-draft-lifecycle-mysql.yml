@@ -19,6 +19,8 @@ on:
       - lib/checkin-stats.ts
       - lib/auth-read-prisma.ts
       - lib/daily-mutation-admission.ts
+      - lib/daily-action-badge-event*.ts
+      - tests/daily-action-badge-event.mysql.integration.ts
       - app/api/checkin/route.ts
       - app/api/entertainment/daily-draw/route.ts
       - tests/daily-mutation-admission.http.qa.ts
@@ -95,7 +97,8 @@ jobs:
           docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci -e "CREATE DATABASE ecfc_web_account_qa"
           pnpm exec prisma db push --skip-generate
           pnpm exec playwright install --with-deps chromium
-          pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts tests/checkin-stats-coalesced.mysql.integration.ts
+          pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts tests/checkin-stats-coalesced.mysql.integration.ts tests/daily-action-badge-event.mysql.integration.ts | tee "$RUNNER_TEMP/daily-action-badge-mysql-qa.log"
+          grep -F 'REAL_DAILY_BADGE_EVENT_ATOMIC_RETRY_RECOVERY_IDENTITY=PASS' "$RUNNER_TEMP/daily-action-badge-mysql-qa.log"
           pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts | tee "$RUNNER_TEMP/real-daily-mutation-qa.log"
           grep -F 'REAL_DAILY_MUTATION_SHARED_ADMISSION_BUSY_NO_WRITES_RETRY_IDEMPOTENCY=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
 

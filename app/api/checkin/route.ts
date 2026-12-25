@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { syncUserAchievements } from '@/lib/achievements'
-import { triggerBadgeEvaluation } from '@/lib/badge-rule-engine'
+import { enqueueDailyActionBadgeEvent } from '@/lib/daily-action-badge-event-store'
+import { kickDailyActionBadgeSweep } from '@/lib/daily-action-badge-event'
 import { calculateCheckinStreaks, formatBeijingDate, getShanghaiDateKey, startOfLocalDay } from '@/lib/checkin'
 import { logCheckInBackgroundTask, logSlowCheckInRequest, safeErrorCode } from '@/lib/checkin-observability'
 import { CUSTOM_MOOD_BANNED_WORD_MESSAGE, CUSTOM_MOOD_INVALID_MESSAGE, CUSTOM_MOOD_TYPE, PRESET_MOOD_TYPE, normalizeCustomMoodText, validateCustomMoodInput } from '@/lib/checkin-mood'
@@ -74,7 +75,8 @@ async function runCheckInPostProcess(input: {
   // These tasks are intentionally outside the response path. DailyTaskProgress
   // and achievements are derived from the CheckIn fact and can be repaired by
   // scripts/reconcile-checkin-derived-state.ts if a process exits mid-flight.
-  // FriendActivity, DailyMessage region attribution and badge evaluation are independent projections.
+  // FriendActivity and DailyMessage region attribution remain independent projections.
+  // Badge evaluation has its own durable, bounded worker.
   const jobs: Array<{ phase: string; run: () => Promise<unknown> | unknown }> = [
     {
       phase: 'dailyMessageIpRegion',
@@ -141,15 +143,6 @@ async function runCheckInPostProcess(input: {
             completedAt: new Date(),
           },
         })
-      },
-    },
-    {
-      phase: 'badgeEvaluation',
-      run: async () => {
-        // Include the server-created CheckIn id so event-only rules can
-        // distinguish a normal check-in from makeup/reconciliation events.
-        const completed = await triggerBadgeEvaluation(input.userId, 'CHECKIN_CREATED', `normal:${input.checkInId}`, 'LIVE_CHECKIN')
-        if (!completed) throw new Error('BADGE_EVALUATION_FAILED')
       },
     },
   ]
@@ -495,6 +488,7 @@ export async function POST(request: Request) {
       select: { points: true, exp: true, experience: true, consecutiveDays: true, level: true },
     })
     const weeklyMilestones = await resolveAndGrantWeeklyMilestonesInTransaction(tx, user.id, checkedAt)
+    await enqueueDailyActionBadgeEvent(tx,{kind:'CHECKIN',sourceId:checkIn.id,userId:user.id,dateKey:todayKey})
 
     return {
       user: { ...updatedUser, points: weeklyMilestones.balance },
@@ -539,6 +533,7 @@ export async function POST(request: Request) {
   }
 
   const transactionMs = Date.now() - transactionStartedAt
+  kickDailyActionBadgeSweep()
   const postCriticalStartedAt = Date.now()
   invalidateCheckInMessagesCache()
   invalidateCheckInStatsCache(todayKey)

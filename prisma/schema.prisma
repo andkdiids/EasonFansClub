@@ -5336,6 +5336,7 @@ model Task {
 }
 
 model User {
+  DailyActionBadgeEvents DailyActionBadgeEvent[]
   webAccountSlots WebAccountSlot[]
   PostDraftLifecycle PostDraftLifecycle[]
   PostDraftLifecycleEnrollment PostDraftLifecycleEnrollment?
@@ -8706,4 +8707,27 @@ model PostDraftLifecycleEnrollment {
   userId String @id
   enrolledAt DateTime @default(now())
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Durable, new-action-only badge evaluation. A source is verified again at
+/// delivery; the original source id and date survive a process restart.
+model DailyActionBadgeEvent {
+  id String @id @default(cuid())
+  kind String @db.VarChar(24)
+  sourceId String
+  userId String
+  dateKey String @db.VarChar(10)
+  status String @default("PENDING") @db.VarChar(24)
+  attempts Int @default(0)
+  availableAt DateTime @default(now())
+  lockedAt DateTime?
+  lockToken String? @db.VarChar(64)
+  lastErrorCode String? @db.VarChar(64)
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([kind, sourceId])
+  @@index([status, availableAt, lockedAt], map: "DailyActionBadgeEvent_retry_idx")
+  @@index([userId])
 }
