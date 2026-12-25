@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'lib/entertainment.ts'
+      - 'lib/daily-action-badge-event-store.ts'
+      - 'prisma/migrations/*daily_action_badge_event*/migration.sql'
       - 'lib/special-prescription*.ts'
       - 'app/admin/entertainment/lyrics/**'
       - 'app/api/admin/entertainment/special-prescriptions/**'
@@ -60,7 +62,7 @@ jobs:
           pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/prescription-baseline/schema.prisma"
           qa=(mysql --protocol=TCP -h 127.0.0.1 -P 56193 -uroot ecfc_special_prescription_qa)
           test "$("${qa[@]}" -N -e 'SELECT DATABASE()')" = ecfc_special_prescription_qa
-          for migration in 20261219141500_special_daily_prescription 20261219141600_preserve_special_prescription_rolls 20261219183000_special_prescription_lyric_selections; do
+          for migration in 20261219141500_special_daily_prescription 20261219141600_preserve_special_prescription_rolls 20261219183000_special_prescription_lyric_selections 20261226100000_daily_action_badge_event; do
             path="prisma/migrations/$migration/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then "${qa[@]}" < "$path"; fi
           done

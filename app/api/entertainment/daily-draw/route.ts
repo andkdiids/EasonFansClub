@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { triggerBadgeEvaluation } from '@/lib/badge-rule-engine'
+import { kickDailyActionBadgeSweep } from '@/lib/daily-action-badge-event'
 import { dailyMutationAdmission } from '@/lib/daily-mutation-admission'
 import { NextResponse } from 'next/server'
 import { isAuthServiceUnavailableError } from '@/lib/auth'
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     if(!releaseAdmission) return NextResponse.json({ok:false,data:null,error:'当前领取人数较多，请稍后再试',code:'DAILY_MUTATION_BUSY'},{status:503,headers:{'Retry-After':'2','Cache-Control':'no-store'}})
     try {
     const result = await issueEntertainmentDailyDraw(user.id,requestedAt)
-    if (result.created) after(async () => { await triggerBadgeEvaluation(user.id, 'DAILY_PRESCRIPTION_CLAIMED', result.draw.id) })
+    if (result.created) after(kickDailyActionBadgeSweep)
     return NextResponse.json({
       ok: true,
       data: {

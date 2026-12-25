@@ -106,7 +106,8 @@ test('event grants require a new event key and birthday grants use stable qualif
 test('automatic event callers pass stable source event identities', () => {
   assert.match(read('app/api/posts/route.ts'), /postId: post\.id[\s\S]*POST_CREATED[\s\S]*POST_APPROVED/)
   assert.match(read('lib/post-publication.ts'), /triggerBadgeEvaluation\(post\.userId, badgeEvent, post\.postId\)/)
-  assert.match(read('app/api/checkin/route.ts'), /triggerBadgeEvaluation\(input\.userId, 'CHECKIN_CREATED', `normal:\$\{input\.checkInId\}`, 'LIVE_CHECKIN'\)/)
+  assert.match(read('app/api/checkin/route.ts'), /enqueueDailyActionBadgeEvent\(tx,\{kind:'CHECKIN',sourceId:checkIn\.id/)
+  assert.match(read('lib/daily-action-badge-event.ts'), /'CHECKIN_CREATED','normal:'\+source\.id,'LIVE_CHECKIN'/)
   assert.match(read('lib/guess-song-session.ts'), /triggerBadgeEvaluation\(input\.userId, 'GUESS_SONG_SESSION_FINISHED', input\.sessionId\)/)
   assert.match(read('lib/concert-badge.ts'), /grantKey: `concert:\$\{award\.sourceType\}:\$\{award\.sourceId\}`/)
 })

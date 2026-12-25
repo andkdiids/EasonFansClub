@@ -17,6 +17,7 @@ import { hasValidRequestOrigin } from './lib/security'
 import { ensureRuntimeObservability } from './lib/runtime-observability'
 import { startGlobalPointsGrantWorker } from './lib/global-points-grant-worker'
 import { startShunNotifyWorker } from './lib/shun-notify-worker'
+import { startDailyActionBadgeWorker } from './lib/daily-action-badge-event'
 import { startMobilePushWorker } from './lib/mobile-push-sender'
 import { isDbMaintenanceAllowed, isDeploymentDbMaintenanceHeld } from './lib/deployment-db-maintenance-hold'
 import { realtimeHub, realtimePublisher } from './lib/realtime'
@@ -358,6 +359,9 @@ async function start() {
   const stopShunNotifyWorker = process.env.NODE_ENV === 'production'
     ? startShunNotifyWorker()
     : null
+  const stopDailyActionBadgeWorker = process.env.NODE_ENV === 'production'
+    ? startDailyActionBadgeWorker()
+    : null
   // Queued mobile push deliveries drain through the guarded Expo sender; a
   // missing EXPO_ACCESS_TOKEN holds the queue instead of failing deliveries.
   const stopMobilePushWorker = process.env.NODE_ENV === 'production'
@@ -614,6 +618,7 @@ async function start() {
     if (productionActivityAutoCheckInHeartbeat) clearInterval(productionActivityAutoCheckInHeartbeat)
     stopGlobalPointsGrantWorker?.()
     stopShunNotifyWorker?.()
+    stopDailyActionBadgeWorker?.()
     stopMobilePushWorker?.()
     for (const socket of realtimeSockets) socket.close(1001, 'server shutdown')
     websocketServer.close()
