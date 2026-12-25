@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { getCheckInPublicStats, resetCheckInStatsCacheForTests } from '../lib/checkin-stats'
+import { getCheckInPublicStats, getTodayCheckInCount, invalidateCheckInStatsCache, resetCheckInStatsCacheForTests } from '../lib/checkin-stats'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 
@@ -127,4 +127,37 @@ test('POST 核心事务只保留签到与必要奖励写入，并把非核心写
   assert.match(route, /phase: 'friendActivity'/)
   assert.match(route, /phase: 'dailyTaskProgress'/)
   assert.match(route, /phase: 'achievements'/)
+})
+
+test('concurrent committed invalidations share one fresh read behind the old read',async()=>{
+  resetCheckInStatsCacheForTests()
+  const dateKey='2026-12-26'
+  let count=100,calls=0,active=0,peak=0
+  let enter!:()=>void,release!:()=>void
+  const entered=new Promise<void>(resolve=>{enter=resolve})
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  const db={checkIn:{count:async()=>{
+    const snapshot=count
+    calls++;active++;peak=Math.max(peak,active)
+    if(calls===1){enter();await gate}
+    active--
+    return snapshot
+  }}}
+  try{
+    const original=getTodayCheckInCount(dateKey,db as never)
+    await entered
+    const requests=Array.from({length:100},()=>{
+      count++
+      invalidateCheckInStatsCache(dateKey)
+      return getTodayCheckInCount(dateKey,db as never)
+    })
+    assert.equal(calls,1)
+    release()
+    assert.equal(await original,100)
+    assert.deepEqual(await Promise.all(requests),Array(100).fill(200))
+    assert.equal(calls,2)
+    assert.equal(peak,1)
+    assert.equal(await getTodayCheckInCount(dateKey,db as never),200)
+    assert.equal(calls,2)
+  }finally{release();resetCheckInStatsCacheForTests()}
 })
