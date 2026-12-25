@@ -1,0 +1,54 @@
+name: Media object inventory isolated MySQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/media-object-inventory.ts'
+      - 'lib/site-media-storage.ts'
+      - 'app/api/uploads/content-image/route.ts'
+      - 'tests/media-object-inventory*'
+      - 'prisma/migrations/*media_object_inventory/**'
+      - '.github/workflows/media-object-inventory-isolated.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-inventory-ci-only
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_media_inventory_qa
+        ports: ['127.0.0.1:33691:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      MEDIA_INVENTORY_MYSQL_FIXTURE_URL: mysql://fixture:isolated-fixture-only@127.0.0.1:33691/ecfc_media_inventory_qa
+      DATABASE_URL: mysql://fixture:isolated-fixture-only@127.0.0.1:33691/ecfc_media_inventory_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply exact additive inventory DDL to isolated blank database
+        env:
+          CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$CONTAINER" mysql -uroot -pisolated-inventory-ci-only -e "CREATE USER 'fixture'@'%' IDENTIFIED BY 'isolated-fixture-only'; GRANT ALL PRIVILEGES ON ecfc_media_inventory_qa.* TO 'fixture'@'%';"
+          docker exec -i "$CONTAINER" mysql -uroot -pisolated-inventory-ci-only ecfc_media_inventory_qa < prisma/migrations/20261226130000_media_object_inventory/migration.sql
+          pnpm exec prisma generate
+      - name: Exact row identities, immutable concurrency, and rollback proof
+        run: |
+          set -euo pipefail
+          pnpm exec tsx --test tests/media-object-inventory.test.ts tests/media-object-inventory-route.test.ts tests/media-object-inventory-storage.test.ts tests/media-object-inventory.mysql.integration.ts | tee "$RUNNER_TEMP/media-inventory.log"
+          grep -F 'REAL_MEDIA_INVENTORY_ATOMIC_IMMUTABLE_FAMILY=PASS' "$RUNNER_TEMP/media-inventory.log"
+          grep -F 'REAL_MEDIA_INVENTORY_BUSY_BOUNDED_NO_MUTATION=PASS' "$RUNNER_TEMP/media-inventory.log"
+          grep -Fx '# fail 0' "$RUNNER_TEMP/media-inventory.log"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/media-inventory.log"

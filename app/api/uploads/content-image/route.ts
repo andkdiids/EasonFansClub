@@ -6,6 +6,8 @@ import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { uploadSiteImage } from '@/lib/site-media-storage'
 import { createImageVariants, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
+import { observeContentImageInventory, type MediaUploadObservation } from '@/lib/media-object-inventory'
+import { prisma } from '@/lib/prisma'
 import { authorizeDynamicImageUpload, withOriginalDynamicGif, DynamicUploadBoundaryError } from '@/lib/dynamic-image-upload-boundary'
 import { dynamicUploadMessage } from '@/lib/dynamic-image-original-validation'
 import { deleteFromCos } from '@/lib/tencent-cos'
@@ -212,7 +214,11 @@ export async function POST(request: Request) {
       return failureResponse(traceId, 'sharp.transform', code, CONTENT_IMAGE_ERROR_MESSAGES[code], 400, { ...fileDetails, format })
     }
 
-    const objectPath = `content/${guard.user.id}/${randomUUID()}/source.webp`
+    const familyId = randomUUID()
+    const objectPath = `content/${guard.user.id}/${familyId}/source.webp`
+    const observations:MediaUploadObservation[] = []
+    const observe = process.env.MEDIA_OBJECT_INVENTORY_V1 === '1'
+      ? (receipt:MediaUploadObservation)=>{ observations.push(receipt) } : undefined
     try {
       const uploadResult = await uploadImageVariantFamily({
         sourceObjectPath: objectPath,
@@ -222,9 +228,15 @@ export async function POST(request: Request) {
         preserveOriginal: false,
         originalContentType: imageContentType(detectedFormat),
         generated,
-        upload: ({ key, body, contentType }) => uploadSiteImage({ key, body, contentType }),
+        upload: ({ key, body, contentType }) => uploadSiteImage({ key, body, contentType, ...(observe?{observe}:{}) }),
         remove: deleteFromCos,
       })
+      if(observe){
+        // Register the whole successful family atomically; inventory is never
+        // deletion authority. Failure cannot block existing media publishing.
+        const result=await observeContentImageInventory(prisma,guard.user.id,familyId,observations)
+        if(result!=='recorded')console.warn('[content-media.inventory]',result)
+      }
       const url = publicImageUrl(uploadResult.sourceUrl)
       return NextResponse.json({ url, mimeType: 'image/webp' }, { headers: { [CONTENT_IMAGE_TRACE_HEADER]: traceId } })
     } catch {
