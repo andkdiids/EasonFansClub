@@ -520,7 +520,8 @@ jobs:
             20261222122000_badge_cd_clip_authorization \
             20261223090000_post_draft_lifecycle_enrollment \
             20261225073000_web_post_video_selected_cover \
-            20261226090000_frame_ai_declaration; do
+            20261226090000_frame_ai_declaration \
+            20261226100000_daily_action_badge_event; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
