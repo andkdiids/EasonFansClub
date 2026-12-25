@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.44",
+  "versionCode": 57,
+  "mobileCommit": "057cbe76ed0d68d921cdaa5683e7c1a16e84c6a6",
+  "builtSource": "56a7dd53f398aa8dee56763f2ebbf65fbe316b0d",
+  "sha256": "4B332C3D49F23F74356EB6771E2ACBF0BB19D69E81CF3F0F84F2136FA4A70F1D",
+  "size": 185525181,
+  "sourceFile": "ECFC-1.0.0-beta.44-production-post-draft-057cbe7.apk",
+  "releaseNotes": [
+    "新增草稿箱管理入口。",
+    "支持單選、批量選擇及刪除草稿。",
+    "完善草稿刪除確認及失效提示。",
+    "保留原有帳號隔離及草稿保存機制。",
+    "跨端草稿同步能力待服務端逐步開放。",
+    "Beta.44 内测版本"
+  ],
+  "rollback": {
+    "sha256": "0345026ACC12B761836572120A6916C6FA44DFF3151A4FC8DE59DCD75E9AF486",
+    "size": 185633532,
+    "versionCode": 56,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.43-internal-code56-4a5294c735de2c335d3d2f79cb0d569376453d1b-run51078192314-attempt1.apk"
+  }
+}
