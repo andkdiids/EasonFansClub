@@ -433,6 +433,11 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     }finally{await db.webAccountSlot.update({where:{id:activeSlot.id},data:{expiresAt:activeSlot.expiresAt}})}
     console.info('[isolated account recovery] expired administrator slot retained beside valid member; no business actor admitted')
 
+    if(process.env.DAILY_MUTATION_ADMISSION_QA==='1'){
+      const {exerciseDailyMutationAdmission}=await import('./daily-mutation-admission.http.qa')
+      await exerciseDailyMutationAdmission(db,backendOrigin)
+    }
+
     if(draftLifecycleQa){
       const view=state.body.data.view
       const ownHeaders={...lifecycleHeaders,cookie:syntheticCookie,'x-ecfc-account-container':view.containerId,'x-ecfc-account-generation':view.generation,origin}
