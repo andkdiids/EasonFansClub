@@ -342,7 +342,7 @@ async function start() {
     const packet=createPacketHttpServer(dispatch,releaseSha(),isDeploymentDbMaintenanceHeld)
     for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>{
       void packet.drain().then(drained=>{
-        if(!drained)console.error('[packet-http] drain timed out before all dispatches settled')
+        if(!drained)console.error('[packet-http] drain timed out before all dispatches and sockets settled',packet.drainDiagnostics())
         process.exit(drained?0:1)
       })
     })
