@@ -8,6 +8,7 @@ import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { profileImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { awardRegistrationFee } from '@/lib/registration-fee'
+import { enqueueDailyActionBadgeEvent } from '@/lib/daily-action-badge-event-store'
 import { completeTask, resolveAndGrantWeeklyMilestonesInTransaction } from '@/lib/growth-tasks/service'
 import {
   buildLyricMatchSnippet,
@@ -366,6 +367,7 @@ async function createDrawTransaction(userId: string, dateKey: string, now: Date,
       })
     }
     const weeklyMilestones = await resolveAndGrantWeeklyMilestonesInTransaction(tx, userId, now)
+    await enqueueDailyActionBadgeEvent(tx,{kind:'PRESCRIPTION',sourceId:draw.id,userId,dateKey})
 
     return {
       ...serializeDailyDraw(draw, weeklyMilestones.balance),

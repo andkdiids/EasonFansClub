@@ -75,6 +75,7 @@ test('仅明确标记的实时正常挂号事件可触发指定日期规则', ()
 test('自动授予只从正常挂号路由发出的服务端事件触发', () => {
   const engine = read('lib/badge-rule-engine.ts')
   const normalRoute = read('app/api/checkin/route.ts')
+  const outbox = read('lib/daily-action-badge-event.ts')
   const reconcile = read('lib/checkin-derived-reconcile.ts')
   const adminBackfill = read('app/api/admin/badges/[badgeId]/backfill/route.ts')
   const makeupRoutes = [
@@ -82,10 +83,11 @@ test('自动授予只从正常挂号路由发出的服务端事件触发', () =>
     read('app/api/checkin/makeup/challenge/[challengeId]/answer/route.ts'),
     read('app/api/admin/checkin-makeup/route.ts'),
   ]
-  assert.match(normalRoute, /CHECKIN_CREATED', `normal:\$\{input\.checkInId\}`/)
+  assert.match(normalRoute, /enqueueDailyActionBadgeEvent\(tx,\{kind:'CHECKIN',sourceId:checkIn\.id,userId:user\.id,dateKey:todayKey\}\)/)
+  assert.match(outbox, /'CHECKIN_CREATED','normal:'\+source\.id,'LIVE_CHECKIN'/)
   assert.match(normalRoute, /type: 'NORMAL',[\s\S]*isMakeUp: false/)
   assert.match(engine, /canEvaluateCheckinOnDate\(\{ source: evaluationSource, eventType: evaluationEventType, eventId \}\)/)
-  assert.match(normalRoute, /'LIVE_CHECKIN'\)/)
+  assert.match(outbox, /'LIVE_CHECKIN'/)
   assert.match(engine, /type: 'NORMAL', isMakeUp: false/)
   assert.match(engine, /isNormalCheckinOnConfiguredDate/)
   assert.match(reconcile, /'HISTORICAL_RECONCILE'\)/)
