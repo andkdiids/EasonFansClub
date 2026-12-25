@@ -214,9 +214,10 @@ export function PostEditForm({
       if(!draftReady||submitGuard.current||videosBusyRef.current||imagesUploading||workflowHasPendingImages||upload?.blocked||upload?.pendingCount||videosUploaderRef.current?.hasLocalOnlyVideo())return 'busy'
       return snapshot.current===lastPersisted.current||(snapshot.current===initialKey.current&&lastPersisted.current===null)?'clean':'unsaved'
     },
-    save:async()=>cacheEditDraft(),
+    save:async()=>recovery?saveRecoveryDraft():cacheEditDraft(),
     recoverLocal:async()=>{
-      if(accountEditCallbacks.current.status()!=='unsaved')return false
+      // Recovery scope is version-bound server data; never invent an offline save.
+      if(recovery||accountEditCallbacks.current.status()!=='unsaved')return false
       try{
         const raw=window.localStorage.getItem(draftKey)
         if(raw){const saved=JSON.stringify(JSON.parse(raw).data);if(saved!==lastPersisted.current&&saved!==snapshot.current)return false}
@@ -299,12 +300,12 @@ export function PostEditForm({
     setError(`最多只能添加 ${MAX_CONTENT_IMAGES} 张图片。`)
   }
 
-  async function saveRecoveryDraft() {
-    if (!recovery || !draftReady || submitGuard.current) return
+  async function saveRecoveryDraft(): Promise<boolean> {
+    if (!recovery || !draftReady || submitGuard.current) return false
     if (imagesUploading || videosBusyRef.current || imagesUploaderRef.current?.getUploadState().blocked ||
         addImageUrls.length || addVideoAssetIds.length || videosUploaderRef.current?.hasLocalOnlyVideo()) {
       setError('含新增媒体的修改请直接提交复审，恢复草稿暂不能保存新增媒体。')
-      return
+      return false
     }
     submitGuard.current = true
     setSubmitting(true)
@@ -333,13 +334,18 @@ export function PostEditForm({
         setRecoveryVersion(response.version)
         initialKey.current = payloadKey
         setDraftStatus('草稿已保存在服务器，重新打开本轮通知可继续编辑。')
+        return true
       } else if (res.ok && response?.status === 'unchanged') {
+        initialKey.current = payloadKey
         setDraftStatus('没有新的修改，未保存草稿。')
+        return true
       } else if (res.status === 409) setError('草稿或审核状态已更新。请重新打开本轮通知；当前编辑没有被覆盖。')
       else if (res.status === 410) setError('本轮保存草稿期限已到。')
       else setError('无法保存本轮草稿。修改仍保留在当前页面。')
+      return false
     } catch {
       setError('无法保存本轮草稿。修改仍保留在当前页面。')
+      return false
     } finally {
       submitGuard.current = false
       setSubmitting(false)

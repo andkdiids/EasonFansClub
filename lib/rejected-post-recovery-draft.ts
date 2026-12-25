@@ -90,7 +90,9 @@ function decodeDraft(row:DraftRow|undefined,source:RejectedRecoverySource):Recov
   // The board was authorized when saving. A later deactivation shouldn't erase
   // a private draft; the ordinary publish/review path must validate again.
   const validated=validateRejectedRecoverySnapshot(draftInput(saved),source,new Set([saved.boardId]))
-  if(validated.status!=='valid'||!validated.changed)return null
+  // Version 1 must contain a real change; an explicit later revision may
+  // intentionally restore the original content without losing draft protection.
+  if(validated.status!=='valid'||(!validated.changed&&row.version<2))return null
   return {...row,snapshot:validated.snapshot}
 }
 
@@ -166,7 +168,7 @@ export async function saveRejectedPostRecoveryDraft(db:RecoveryDb,edit:RecoveryE
     }
     const result=validateRejectedRecoverySnapshot(edit.snapshot,source,allowed)
     if(result.status!=='valid')return result
-    if(!result.changed)return {status:'unchanged'}
+    if(!result.changed&&!current)return edit.expectedVersion===null?{status:'unchanged'}:{status:'conflict'}
     if(current&&sameJson(current.snapshot,result.snapshot))return {status:'saved',draft:current}
     if(edit.expectedVersion!==(current?.version??null))return {status:'conflict'}
     const draft:RecoveryDraft={rejectedAt:retention.rejectedAt,noticeCommittedAt:edit.expectedNoticeCommittedAt,

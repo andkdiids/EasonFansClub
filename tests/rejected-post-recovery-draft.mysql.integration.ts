@@ -98,6 +98,17 @@ test('MySQL: complete owner recovery is durable and atomically cancels only its 
     assert.equal((await saveRejectedPostRecoveryDraft(db,{...edit,snapshot:{...snapshot,title:'concurrent edit'}})).status,'conflict')
     assert.equal((await saveRejectedPostRecoveryDraft(db,{...edit,expectedVersion:1,snapshot:{...snapshot,title:'incremented'}})).status,'saved')
     assert.equal((await getRejectedPostRecoveryDraft(db,owner))?.version,2)
+    // Explicitly restoring the original content over a prior saved draft is
+    // a new durable version, not an unchanged reply leaving stale edits.
+    const originalSnapshot={...snapshot,title:original.title,content:original.content,richContent:original.richContent,
+      boardId:original.boardId,topicNames:original.topicNames,attachmentIds:original.media.map(m=>m.id),removedAttachmentIds:[]}
+    assert.equal((await saveRejectedPostRecoveryDraft(db,{...edit,expectedVersion:1,snapshot:originalSnapshot})).status,'conflict')
+    const reverted=await saveRejectedPostRecoveryDraft(db,{...edit,expectedVersion:2,snapshot:originalSnapshot})
+    assert.equal(reverted.status,'saved')
+    assert.equal((await getRejectedPostRecoveryDraft(db,owner))?.version,3)
+    assert.equal((await getRejectedPostRecoveryDraft(db,owner))?.snapshot.title,original.title)
+    assert.equal(await eligible('post'),null)
+    assert.deepEqual(await originals(),before)
 
     const staleEdit={...edit,postId:'stale',snapshot:await input('stale')}
     await db.$executeRaw`UPDATE PostMedia SET type='IMAGE',livePhotoId=NULL WHERE id='stale-live'`
