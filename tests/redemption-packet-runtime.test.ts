@@ -83,7 +83,12 @@ test('graceful drain waits for an abandoned request to finish the original dispa
     // The client has abandoned its response but its dispatch remains active.
     await new Promise(r=>setTimeout(r,50))
     assert.equal(drained,false)
+    const snapshot=runtime.drainDiagnostics()
+    assert.equal(snapshot.activeDispatches,1)
+    assert.equal(snapshot.disconnectedButActive,1)
+    assert.equal(snapshot.draining,true)
     release();assert.equal(await stopping,true)
+    assert.equal(runtime.drainDiagnostics().activeDispatches,0)
   }finally{release();runtime.closeAllConnections()}
 })
 test('drain timeout is an explicit failure while dispatch is unresolved',async()=>{
@@ -97,5 +102,34 @@ test('drain timeout is an explicit failure while dispatch is unresolved',async()
   try{
     await inside;c.abort();await call
     assert.equal(await runtime.drain(20),false)
+    const snapshot=runtime.drainDiagnostics()
+    assert.equal(snapshot.activeDispatches,1)
+    assert.equal(snapshot.disconnectedButActive,1)
+    assert.ok(snapshot.oldestDispatchMs>=0)
+  }finally{release();runtime.closeAllConnections()}
+})
+
+test('finished HTTP response cannot release an unresolved dispatch during drain',async()=>{
+  let entered!:()=>void,release!:()=>void
+  const inside=new Promise<void>(r=>{entered=r}),gate=new Promise<void>(r=>{release=r})
+  const runtime=createPacketHttpServer(async(_req,res)=>{res.end('receipt');entered();await gate},'4'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  try{
+    const receipt=await fetch('http://127.0.0.1:'+addr.port+packetHttpPath,{method:'POST',body:'private-payload'})
+    assert.equal(await receipt.text(),'receipt')
+    await inside
+    let finished=false
+    const stopping=runtime.drain(3000).then(result=>{finished=result;return result})
+    await new Promise(r=>setTimeout(r,50))
+    const snapshot=runtime.drainDiagnostics()
+    assert.equal(finished,false)
+    assert.equal(snapshot.activeDispatches,1)
+    assert.equal(snapshot.finishedResponseButActive,1)
+    assert.equal(snapshot.disconnectedButActive,0)
+    assert.doesNotMatch(JSON.stringify(snapshot),/private-payload|127\.0\.0\.1|\/api\//)
+    release()
+    assert.equal(await stopping,true)
+    assert.equal(runtime.drainDiagnostics().activeDispatches,0)
   }finally{release();runtime.closeAllConnections()}
 })
