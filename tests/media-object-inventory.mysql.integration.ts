@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 import { recordContentImageInventory, createContentImageInventoryObserver, type MediaUploadObservation } from '../lib/media-object-inventory'
 
 const url=process.env.MEDIA_INVENTORY_MYSQL_FIXTURE_URL
@@ -44,11 +44,27 @@ test('real MySQL records one complete immutable family across concurrent replays
       await release
     },{timeout:10000})
     await acquired
+    // Explicitly observe the underlying transaction's settlement. The
+    // caller deadline deliberately precedes DB/driver cleanup, and releasing
+    // the external lock does not by itself prove that cleanup has completed.
+    let settled!:()=>void
+    const transactionSettled=new Promise<void>(r=>{settled=r})
+    const trackedDb={
+      $transaction:async (op:(tx:Prisma.TransactionClient)=>Promise<unknown>,options:{maxWait?:number;timeout?:number})=>{
+        try{return await db.$transaction(op,options)}
+        finally{settled()}
+      }
+    } as unknown as Parameters<typeof observe>[0]
     const start=Date.now()
     try{
-      assert.equal(await observe(db,owner,family,first),'unavailable')
+      assert.equal(await observe(trackedDb,owner,family,first),'unavailable')
       assert.ok(Date.now()-start<3000,'observer exceeded its bounded budget')
     }finally{unlock();await holder}
+    await transactionSettled
+    // Real, same-family retry after the underlying aborted operation settles.
+    // Direct helper assertion exposes any hidden error rather than allowing
+    // a best-effort observer to mask a broken DB recovery path.
+    assert.equal(await recordContentImageInventory(db,owner,family,first),4)
     assert.equal(await observe(db,owner,family,first),'recorded')
     assert.deepEqual(await db.mediaObjectInventory.findMany({orderBy:{id:'asc'}}),original)
     console.info('REAL_MEDIA_INVENTORY_BUSY_BOUNDED_NO_MUTATION=PASS')
