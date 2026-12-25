@@ -1050,12 +1050,13 @@ export async function getRecentUserBadges(userId: string, viewerId?: string | nu
  * ownership records are loaded in bounded queries, then joined in memory so a
  * feed with many authors never creates one query per nickname.
  */
-export async function getEquippedBadgesForUsers(userIds: Iterable<string>, now = new Date(), viewerId?: string | null) {
+export async function getEquippedBadgesForUsers(userIds: Iterable<string>, now = new Date(), viewerId?: string | null,
+  database: Pick<Prisma.TransactionClient, 'userEquippedBadge' | 'userBadge'> = prisma) {
   const ids = [...new Set([...userIds].filter(Boolean))]
   const result = new Map<string, EquippedBadgeView[]>(ids.map((id) => [id, []]))
   if (!ids.length) return result
 
-  const rows = await prisma.userEquippedBadge.findMany({
+  const rows = await database.userEquippedBadge.findMany({
     where: {
       userId: { in: ids },
       Badge: { isEnabled: true, isActive: true, isWearable: true },
@@ -1067,7 +1068,7 @@ export async function getEquippedBadgesForUsers(userIds: Iterable<string>, now =
 
   const visibleRows = rows
 
-  const records = await prisma.userBadge.findMany({
+  const records = await database.userBadge.findMany({
     where: {
       userId: { in: ids },
       badgeId: { in: [...new Set(visibleRows.map((row) => row.badgeId))] },
@@ -1139,11 +1140,12 @@ export async function getFirstEquippedBadgeForUsers(userIds: Iterable<string>, n
   return result
 }
 
-export async function getEquippedBadgesForUser(userId: string, viewerId?: string | null): Promise<EquippedBadgeView[]> {
+export async function getEquippedBadgesForUser(userId: string, viewerId?: string | null,
+  database: Pick<Prisma.TransactionClient, 'userEquippedBadge' | 'userBadge'> = prisma): Promise<EquippedBadgeView[]> {
   // Preserve the legacy one-argument self-view contract while treating an
   // explicit undefined viewer as anonymous on public target surfaces.
   const effectiveViewerId = arguments.length < 2 ? userId : viewerId
-  return (await getEquippedBadgesForUsers([userId], new Date(), effectiveViewerId)).get(userId) || []
+  return (await getEquippedBadgesForUsers([userId], new Date(), effectiveViewerId, database)).get(userId) || []
 }
 
 /**

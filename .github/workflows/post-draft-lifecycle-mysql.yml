@@ -14,6 +14,15 @@ on:
       - lib/post-draft-lifecycle-client.ts
       - tests/post-draft-lifecycle-web-browser.test.ts
       - tests/web-account-app.mysql.browser.integration.ts
+      - tests/web-auth-read-pool.mysql.integration.ts
+      - lib/auth-read-prisma.ts
+      - lib/auth.ts
+      - lib/web-account-runtime.ts
+      - lib/web-account-store.ts
+      - lib/web-account-ingress.ts
+      - lib/badge-service.ts
+      - app/api/auth/web-accounts/route.ts
+      - ecosystem.config.js
       - lib/post-draft-lifecycle-v2.ts
       - lib/live-photo-service.ts
       - lib/web-post-video-cleanup.ts
@@ -73,11 +82,13 @@ jobs:
           WEB_ACCOUNT_TEST_DATABASE_URL: mysql://root:isolated-post-draft-ci@127.0.0.1:3306/ecfc_web_account_qa
           WEB_ACCOUNT_REAL_APP_QA: '1'
           WEB_ACCOUNT_DRAFT_LIFECYCLE_QA: '1'
+          WEB_AUTH_READ_POOL_QA: '1'
         run: |
           set -euo pipefail
           docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci -e "CREATE DATABASE ecfc_web_account_qa"
           pnpm exec prisma db push --skip-generate
           pnpm exec playwright install --with-deps chromium
+          pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts
           pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts
 
   web-draft-browser:
