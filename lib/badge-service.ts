@@ -1051,7 +1051,7 @@ export async function getRecentUserBadges(userId: string, viewerId?: string | nu
  * feed with many authors never creates one query per nickname.
  */
 export async function getEquippedBadgesForUsers(userIds: Iterable<string>, now = new Date(), viewerId?: string | null,
-  database: Pick<Prisma.TransactionClient, 'userEquippedBadge' | 'userBadge'> = prisma) {
+  database: typeof prisma = prisma) {
   const ids = [...new Set([...userIds].filter(Boolean))]
   const result = new Map<string, EquippedBadgeView[]>(ids.map((id) => [id, []]))
   if (!ids.length) return result
@@ -1141,7 +1141,7 @@ export async function getFirstEquippedBadgeForUsers(userIds: Iterable<string>, n
 }
 
 export async function getEquippedBadgesForUser(userId: string, viewerId?: string | null,
-  database: Pick<Prisma.TransactionClient, 'userEquippedBadge' | 'userBadge'> = prisma): Promise<EquippedBadgeView[]> {
+  database: typeof prisma = prisma): Promise<EquippedBadgeView[]> {
   // Preserve the legacy one-argument self-view contract while treating an
   // explicit undefined viewer as anonymous on public target surfaces.
   const effectiveViewerId = arguments.length < 2 ? userId : viewerId
