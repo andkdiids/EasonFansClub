@@ -66,6 +66,11 @@ test('real durable daily badge event rolls back atomically, retries and reclaims
       assert.deepEqual([userId,type,id],[other,'DAILY_PRESCRIPTION_CLAIMED',drawId])
       return true
     }),'COMPLETE')
+    // A prior worker may still run during rollback or rolling deployment;
+    // unknown future kinds must stay pending for the newer worker.
+    const future=await db.dailyActionBadgeEvent.create({data:{kind:'FUTURE_PROJECTION',sourceId:sourceId,userId:owner,dateKey}})
+    assert.equal(await processDailyActionBadgeEvent(future.id,db,async()=>{throw Error('unknown event must not be evaluated')}),'SKIPPED')
+    assert.equal((await db.dailyActionBadgeEvent.findUniqueOrThrow({where:{id:future.id}})).status,'PENDING')
     console.info('REAL_DAILY_BADGE_EVENT_ATOMIC_RETRY_RECOVERY_IDENTITY=PASS')
   }finally{
     await db.user.deleteMany({where:{id:{in:[owner,other]}}})
