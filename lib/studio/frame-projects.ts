@@ -38,7 +38,9 @@ export async function saveFrameDraft(ownerId:string,input:{projectId?:string;req
  },{timeout:20000,maxWait:15000}))
 }
 
-export async function submitFrameProject(ownerId:string,input:{projectId:string;expectedVersion:number;finalAssetId:string;copyrightDeclaration:string},db:PrismaClient=prisma){
+export async function submitFrameProject(ownerId:string,input:{projectId:string;expectedVersion:number;finalAssetId:string;copyrightDeclaration:string;aiDeclaration:unknown},db:PrismaClient=prisma){
+ const aiDeclaration=typeof input.aiDeclaration==='string'?input.aiDeclaration.trim():''
+ if(aiDeclaration!=='是'&&aiDeclaration!=='否')throw new FrameMarketError('AI_DECLARATION_REQUIRED',400)
  if(typeof input.copyrightDeclaration!=='string'||!input.copyrightDeclaration.trim()||input.copyrightDeclaration.length>1000)throw new FrameMarketError('COPYRIGHT_DECLARATION_REQUIRED',400)
  return withFrameTransactionRetry(()=>db.$transaction(async tx=>{
   await tx.$queryRaw`SELECT id FROM User WHERE id=${ownerId} FOR UPDATE`
@@ -46,7 +48,7 @@ export async function submitFrameProject(ownerId:string,input:{projectId:string;
   if(!project||project.userId!==ownerId||project.toolSlug!=='avatar-frame')throw new FrameMarketError('PROJECT_NOT_FOUND',404)
   if(project.version!==input.expectedVersion)throw new FrameMarketError('DRAFT_VERSION_CHANGED')
   const previous=await tx.frameSubmission.findUnique({where:{projectId_version:{projectId:project.id,version:project.version}}})
-  if(previous){if(previous.finalAssetId!==input.finalAssetId||previous.copyrightDeclaration!==input.copyrightDeclaration)throw new FrameMarketError('SUBMISSION_IDEMPOTENCY_CONFLICT');return previous}
+  if(previous){if(previous.aiDeclaration!==aiDeclaration||previous.finalAssetId!==input.finalAssetId||previous.copyrightDeclaration!==input.copyrightDeclaration)throw new FrameMarketError('SUBMISSION_IDEMPOTENCY_CONFLICT');return previous}
   const doc=parseFrameDocument(project.data);if(!doc||!doc.layers.length)throw new FrameMarketError('EMPTY_FRAME_DOCUMENT',400)
   if(doc.mode==='AUTO_CROP'&&!doc.cropEnabled)throw new FrameMarketError('CROP_NOT_APPLIED',400)
   const sourceIds=[...new Set(doc.layers.map(l=>l.assetId))]
@@ -54,7 +56,7 @@ export async function submitFrameProject(ownerId:string,input:{projectId:string;
   for(const id of allIds)await tx.$queryRaw`SELECT id FROM FrameMarketAsset WHERE id=${id} FOR UPDATE`
   const owned=await tx.frameMarketAsset.findMany({where:{id:{in:allIds},ownerId,purpose:{in:['ORIGINAL','DECORATION','FINAL']}}})
   if(owned.length!==allIds.length||owned.find(a=>a.id===input.finalAssetId)?.purpose!=='FINAL')throw new FrameMarketError('ASSET_OWNERSHIP_INVALID',403)
-  const submission=await tx.frameSubmission.create({data:{projectId:project.id,creatorId:ownerId,version:project.version,finalAssetId:input.finalAssetId,name:project.title,description:project.description||'',copyrightDeclaration:input.copyrightDeclaration,document:project.data as Prisma.InputJsonValue,sourceAssetIds:sourceIds,status:'PENDING'}})
+  const submission=await tx.frameSubmission.create({data:{projectId:project.id,creatorId:ownerId,version:project.version,finalAssetId:input.finalAssetId,name:project.title,description:project.description||'',copyrightDeclaration:input.copyrightDeclaration,aiDeclaration,aiDeclaredAt:new Date(),document:project.data as Prisma.InputJsonValue,sourceAssetIds:sourceIds,status:'PENDING'}})
   await tx.studioProject.update({where:{id:project.id},data:{reviewStatus:'PENDING'}})
   for(const assetId of allIds){const id=createHash('sha256').update(`submission:${submission.id}:${assetId}`).digest('hex');await tx.frameAssetReference.create({data:{id,assetId,projectId:project.id,submissionId:submission.id}})}
   return submission
