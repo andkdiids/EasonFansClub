@@ -8,7 +8,7 @@ import {
 import { runShunNotifySweepOnce } from '../lib/shun-notify-worker'
 import { defaultShunConfig } from '../lib/shun-master-rules'
 import { getUserBadgeMetric } from '../lib/badge-metrics'
-import { backfillBadgeRule, evaluateUserAutoBadges } from '../lib/badge-rule-engine'
+import { backfillBadgeRule, evaluateUserAutoBadges, getBatchBadgeMetrics } from '../lib/badge-rule-engine'
 import { CAPTURE_RESULT_NOTIFICATION, captureInvestigationLink, captureNotifyKey } from '../lib/shun-capture-letter'
 
 /**
@@ -396,3 +396,71 @@ async function shunAttempt(...args: Parameters<typeof attemptAny>) {
   assert.ok(!('outcome' in result), 'expected an ordinary take')
   return result
 }
+
+
+// Historical rows are written directly in the isolated fixture to model
+// pre-release settled challenges, not to replay their monetary transfers.
+shunTests('historical exclusive challenge badge progress excludes bonus, holds, ties and cancelled rows', async () => {
+  const actor = await createUser(0)
+  const target = await createUser(0)
+  const outsider = await createUser(0)
+  const now = new Date()
+  const day = '2026-12-20'
+  await prisma.shunMasterRound.create({ data: {
+    actorId: actor.id, victimId: target.id, requestId: randomUUID(), day,
+    rolled: 9, amount: 9, createdAt: now, goldenUntil: now, candidates: [],
+  } })
+  const seed = (kind: 'TRUST' | 'GUESS_AFFECTION', status: 'SETTLED' | 'TIMED_OUT' | 'WAITING' | 'CANCELLED',
+    actorDelta: number | null, targetDelta: number | null, subsidy: number | null, attemptRefunded = false) =>
+    prisma.shunExclusiveChallenge.create({ data: {
+      actorId: actor.id, targetId: target.id, requestKey: randomUUID(), kind, status, day,
+      initialChoice: kind === 'TRUST' ? 'KEEP' : 'ROCK', actorHold: kind === 'TRUST' ? 7 : 4, targetHold: 7,
+      actorDelta, targetDelta, subsidy, attemptRefunded, createdAt: now, expiresAt: now,
+      retryAvailableAt: now, settledAt: status === 'WAITING' ? null : now,
+    } })
+  await seed('TRUST', 'SETTLED', 7, -7, 0)
+  await seed('GUESS_AFFECTION', 'TIMED_OUT', 14, -7, 7)
+  await seed('GUESS_AFFECTION', 'SETTLED', -4, 7, 3)
+  await seed('TRUST', 'SETTLED', 7, 7, 14)
+  await seed('TRUST', 'SETTLED', 0, 0, 0)
+  await seed('TRUST', 'WAITING', null, null, null)
+  await seed('GUESS_AFFECTION', 'CANCELLED', 0, 0, 0, true)
+  // A corrupt non-conserving historic row must not inflate either badge.
+  await seed('GUESS_AFFECTION', 'SETTLED', 14, -7, 0)
+  const users = [actor, target, outsider]
+  for (const [rule, expected] of [
+    ['SHUN_STOLEN_TOTAL', [23, 4, 0]],
+    ['SHUN_VICTIM_TOTAL', [4, 23, 0]],
+    ['SHUN_RECOVERED_TOTAL', [0, 0, 0]],
+  ] as const) {
+    const batch = await getBatchBadgeMetrics(users, rule)
+    for (const [i, user] of users.entries()) {
+      assert.equal(await getUserBadgeMetric(user.id, rule), expected[i])
+      assert.equal(batch.get(user.id), expected[i])
+    }
+  }
+  const code = 'shun-challenge-hist-' + randomUUID()
+  const badge = await prisma.badge.create({ data: {
+    name: code, slug: code, code, grantType: 'AUTO', isActive: true, isEnabled: true,
+    BadgeRule: { create: { ruleType: 'SHUN_STOLEN_TOTAL', threshold: 23, isEnabled: true } },
+  } })
+  const run = async () => {
+    let cursor: string | null = null
+    for (let page = 0; page < 100; page++) {
+      const result = await backfillBadgeRule({ badgeId: badge.id, cursor, batchSize: 100 })
+      assert.equal(result.failed, 0)
+      if (result.done) return
+      cursor = result.nextCursor
+      assert.ok(cursor)
+    }
+    assert.fail('backfill did not finish')
+  }
+  const ledgerBefore = await prisma.pointLog.count({ where: { userId: { in: users.map(user => user.id) } } })
+  await run()
+  await run()
+  assert.equal(await prisma.userBadge.count({ where: { userId: actor.id, badgeId: badge.id } }), 1)
+  assert.equal(await prisma.userBadge.count({ where: { userId: target.id, badgeId: badge.id } }), 0)
+  assert.equal(await prisma.userBadge.count({ where: { userId: outsider.id, badgeId: badge.id } }), 0)
+  assert.equal(await prisma.pointLog.count({ where: { userId: { in: users.map(user => user.id) } } }), ledgerBefore)
+  for (const user of users) assert.equal(await pointsOf(user.id), 0)
+})

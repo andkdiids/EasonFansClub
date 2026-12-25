@@ -1,3 +1,4 @@
+import { getShunTransferBadgeMetrics } from '../lib/shun-badge-progress'
 import { listMyShunChallenges } from '../lib/shun-challenge-history'
 import { shunIncomingWebPage, shunOutgoingWebDay } from '../lib/shun-web-records'
 import { execFileSync } from 'node:child_process'
@@ -229,10 +230,23 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
         await db.$executeRaw`SET SESSION sql_mode = ${mode}`
       }
     })
-    const submitted = await Promise.all([1, 2, 3].map(() => tx(db => advanceShunExclusiveChallenge(
-      db, challengeId, new Date(started.getTime() + 1), { viewerId: challengeTarget, choice: 'SPLIT', round: 1 },
-      async () => { throw new Error('Unexpected extra refund') },
-    ))))
+    const committedTransfers: string[][] = []
+    const submitted = await Promise.all([1, 2, 3].map(async () => {
+      const { result, participants } = await tx(async db => {
+        const participants: string[][] = []
+        const result = await advanceShunExclusiveChallenge(
+          db, challengeId, new Date(started.getTime() + 1), { viewerId: challengeTarget, choice: 'SPLIT', round: 1 },
+          async () => { throw new Error('Unexpected extra refund') }, undefined,
+          (actorId, targetId) => participants.push([actorId, targetId]),
+        )
+        return { result, participants }
+      })
+      committedTransfers.push(...participants)
+      return result
+    }))
+    assert.deepEqual(committedTransfers, [[challenger, challengeTarget]])
+    assert.equal((await getShunTransferBadgeMetrics(prisma, [challenger], 'SHUN_STOLEN_TOTAL')).get(challenger), 7)
+    assert.equal((await getShunTransferBadgeMetrics(prisma, [challengeTarget], 'SHUN_VICTIM_TOTAL')).get(challengeTarget), 7)
     assert.ok(submitted.every(row => row.status === 'SETTLED' && row.ownDelta === -7 && row.peerChoice === 'KEEP'))
     assert.equal(await spendable(challenger), 32)
     assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: challenger } })).shunEscrowHeadroom, 0)

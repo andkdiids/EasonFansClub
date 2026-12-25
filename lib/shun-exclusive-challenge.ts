@@ -7,6 +7,7 @@ import { shunDay } from './shun-master-rules'
 import { SHUN_EXCLUSIVE_RULES } from './shun-pack-rules'
 import { shunEscrowMovement, shunEscrowSnapshot } from './shun-escrow-movement'
 import { createNotificationWithDb } from './notification-write'
+import { shunChallengeTransferredAmount } from './shun-badge-progress'
 
 type Tx = Prisma.TransactionClient
 const maxBalance = 2_147_483_647
@@ -134,7 +135,8 @@ type MutableAction = { viewerId: string; choice: unknown; round: number; receive
 /** Caller uses the same outer settings lock as open and existing Shun writes. */
 export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Date, action: MutableAction,
   refundExtra: (actorId: string, originalDay: string) => Promise<void>,
-  canChargeTarget?: (targetId: string, originalDay: string) => Promise<boolean>) {
+  canChargeTarget?: (targetId: string, originalDay: string) => Promise<boolean>,
+  onTransferSettled?: (actorId: string, targetId: string) => void) {
   const first = await tx.shunExclusiveChallenge.findFirst({ where: {
     id, ...(action ? { OR: [{ actorId: action.viewerId }, { targetId: action.viewerId }] } : {}),
   } })
@@ -216,6 +218,10 @@ export async function advanceShunExclusiveChallenge(tx: Tx, id: string, now: Dat
   for (const recipientId of [row.actorId, row.targetId]) {
     if (recipientId === action?.viewerId && resolution.status !== 'TIMED_OUT') continue
     await sendChallengeLetter(tx, updated, recipientId, 'RESULT')
+  }
+  if ((updated.status === 'SETTLED' || updated.status === 'TIMED_OUT') &&
+      !updated.attemptRefunded && shunChallengeTransferredAmount(updated) > 0) {
+    onTransferSettled?.(updated.actorId, updated.targetId)
   }
   return asViewer(tx, updated, viewerId)
 }

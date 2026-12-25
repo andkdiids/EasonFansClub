@@ -262,12 +262,20 @@ test('the three cumulative rules ship with 727 and stay independent', () => {
   assert.match(schema, /model BadgeRule \{[\s\S]{0,600}?ruleType\s+BadgeRuleType/)
 })
 
-test('cumulative metrics read the authoritative rounds and exclude the bonus', () => {
+test('cumulative metrics share the settled transfer calculation and exclude the bonus', () => {
   const metrics = read('lib/badge-metrics.ts')
-  assert.match(metrics, /SHUN_STOLEN_TOTAL: async \(userId\) => safeMetric\(\(await prisma\.shunMasterRound\.aggregate\(\{\s*where: \{ actorId: userId \}, _sum: \{ amount: true \}/)
-  assert.match(metrics, /SHUN_VICTIM_TOTAL: async \(userId\) => safeMetric\(\(await prisma\.shunMasterRound\.aggregate\(\{\s*where: \{ victimId: userId \}, _sum: \{ amount: true \}/)
+  const engine = read('lib/badge-rule-engine.ts')
+  const transfers = read('lib/shun-badge-progress.ts')
+  assert.ok(metrics.includes("getShunTransferBadgeMetrics(prisma, [userId], 'SHUN_STOLEN_TOTAL')"))
+  assert.ok(metrics.includes("getShunTransferBadgeMetrics(prisma, [userId], 'SHUN_VICTIM_TOTAL')"))
+  assert.ok(engine.includes('getShunTransferBadgeMetrics(prisma, userIds, ruleType)'))
+  assert.match(transfers, /FROM ShunMasterRound/)
+  assert.match(transfers, /FROM ShunExclusiveChallenge/)
+  assert.match(transfers, /-targetDelta AS amount/)
+  assert.match(transfers, /-actorDelta AS amount/)
+  assert.match(transfers, /status IN \('SETTLED', 'TIMED_OUT'\)/)
+  assert.match(transfers, /attemptRefunded = false/)
   assert.match(metrics, /SHUN_RECOVERED_TOTAL: async \(userId\) => safeMetric\(\(await prisma\.shunMasterRound\.aggregate\(\{\s*where: \{ victimId: userId, result: 'SUCCESS' \}, _sum: \{ recovered: true \}/)
-  // The bonus column is never summed into the badge metric.
   assert.doesNotMatch(metrics, /_sum: \{ bonusAwarded: true \}/)
 })
 

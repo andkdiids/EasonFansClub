@@ -2,6 +2,7 @@ import { prescriptionAmountDrawWhere, prescriptionAmountMetricKey, readPrescript
 import { calculateCheckinStreaks, getShanghaiDateKey } from '@/lib/checkin'
 import { GUESS_SONG_RISK_THRESHOLD } from '@/lib/guess-song-constants'
 import { prisma } from '@/lib/prisma'
+import { getShunTransferBadgeMetrics } from '@/lib/shun-badge-progress'
 import { grantBadge, getSustainedBadgeOwnership } from '@/lib/badge-service'
 import { badgeAvailabilityWhere, getBadgeAvailability } from '@/lib/badge-phase2'
 import { ACTIVE_RELATION_USER_WHERE, accountAgeDays, getUserBadgeMetric, safeMetric, VALID_POST_WHERE } from '@/lib/badge-metrics'
@@ -912,23 +913,10 @@ export async function getBatchBadgeMetrics(users: BadgeMetricUser[], ruleType: S
       rows.forEach((row) => metrics.set(row.userId, (metrics.get(row.userId) || 0) + 1))
       return metrics
     }
-    // Shun Master cumulative amounts, batched for historical backfill. The
-    // single-user loaders in badge-metrics.ts stay authoritative for the normal
-    // event path; both read the same round table so they can never disagree.
-    case 'SHUN_STOLEN_TOTAL': {
-      const rows = await prisma.shunMasterRound.groupBy({
-        by: ['actorId'], where: { actorId: { in: userIds } }, _sum: { amount: true },
-      })
-      rows.forEach((row) => metrics.set(row.actorId, Math.max(0, row._sum.amount ?? 0)))
-      return metrics
-    }
-    case 'SHUN_VICTIM_TOTAL': {
-      const rows = await prisma.shunMasterRound.groupBy({
-        by: ['victimId'], where: { victimId: { in: userIds } }, _sum: { amount: true },
-      })
-      rows.forEach((row) => metrics.set(row.victimId, Math.max(0, row._sum.amount ?? 0)))
-      return metrics
-    }
+    // Exactly the same settlement calculation as the live metric.
+    case 'SHUN_STOLEN_TOTAL':
+    case 'SHUN_VICTIM_TOTAL':
+      return getShunTransferBadgeMetrics(prisma, userIds, ruleType)
     case 'SHUN_RECOVERED_TOTAL': {
       // `recovered` only: the platform bonus is stored separately and must never
       // inflate a badge.

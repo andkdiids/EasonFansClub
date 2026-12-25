@@ -2,6 +2,7 @@ import { prescriptionAmountDrawWhere, readPrescriptionAmountBadgeConfig } from '
 import { calculateCheckinStreaks, getShanghaiDateKey, parseBeijingDate } from '@/lib/checkin'
 import { GUESS_SONG_RISK_THRESHOLD } from '@/lib/guess-song-constants'
 import { prisma } from '@/lib/prisma'
+import { getShunTransferBadgeMetrics } from '@/lib/shun-badge-progress'
 import { BADGE_RULE_REGISTRY, type SupportedBadgeRuleType } from '@/lib/badge-rules'
 
 export const VALID_POST_WHERE = {
@@ -109,17 +110,10 @@ const BADGE_RULE_METRIC_LOADERS: Partial<Record<SupportedBadgeRuleType, BadgeMet
   // evaluateBadgeRule; these scalar loaders are intentionally inert.
   BIRTHDAY_ZODIAC: async () => 0,
   BIRTHDAY_TODAY: async () => 0,
-  // Shun Master cumulative amounts. All three read the authoritative round
-  // table, so pre-release history counts without replaying any transfer:
-  // - stolen: fees this user took (kept even if later recovered);
-  // - victim: fees taken away from this user (kept even if later recovered);
-  // - recovered: `recovered` only, so the platform bonus can never inflate it.
-  SHUN_STOLEN_TOTAL: async (userId) => safeMetric((await prisma.shunMasterRound.aggregate({
-    where: { actorId: userId }, _sum: { amount: true },
-  }))._sum.amount),
-  SHUN_VICTIM_TOTAL: async (userId) => safeMetric((await prisma.shunMasterRound.aggregate({
-    where: { victimId: userId }, _sum: { amount: true },
-  }))._sum.amount),
+  // Real opponent-funded transfers in ordinary rounds and settled challenges.
+  // Recovery remains separate and reads successful captures only.
+  SHUN_STOLEN_TOTAL: async (userId) => (await getShunTransferBadgeMetrics(prisma, [userId], 'SHUN_STOLEN_TOTAL')).get(userId) ?? 0,
+  SHUN_VICTIM_TOTAL: async (userId) => (await getShunTransferBadgeMetrics(prisma, [userId], 'SHUN_VICTIM_TOTAL')).get(userId) ?? 0,
   PRESCRIPTION_AMOUNT_DRAW_COUNT: async (userId, configJson) => {
     const config = readPrescriptionAmountBadgeConfig(configJson)
     return config ? prisma.entertainmentDailyDraw.count({ where: prescriptionAmountDrawWhere(userId, config) }) : 0
