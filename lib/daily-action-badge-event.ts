@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {Prisma, PrismaClient} from '@prisma/client'
 import {triggerBadgeEvaluation} from '@/lib/badge-rule-engine'
+import {syncCheckInDerivedProjection} from '@/lib/checkin-derived-projection'
 import {isDeploymentDbMaintenanceHeld} from '@/lib/deployment-db-maintenance-hold'
 import {prisma} from '@/lib/prisma'
 
@@ -13,7 +14,7 @@ type Evaluate=typeof triggerBadgeEvaluation
 function claimable(now:Date):Prisma.DailyActionBadgeEventWhereInput{
   return {
     // A rollback to this worker must never claim or cancel future kinds.
-    kind:{in:['CHECKIN','PRESCRIPTION']},
+    kind:{in:['CHECKIN','PRESCRIPTION','CHECKIN_DERIVED']},
     availableAt:{lte:now},
     OR:[
       {status:'PENDING'},
@@ -58,6 +59,9 @@ export async function processDailyActionBadgeEvent(id:string,db:PrismaClient=pri
       if(!source)return await finish('CANCELLED','SOURCE_MISSING_OR_INVALID')
       if(lost)return 'SKIPPED' as const
       if(!await evaluate(row.userId,'CHECKIN_CREATED','normal:'+source.id,'LIVE_CHECKIN'))throw Error('BADGE_EVALUATION_FAILED')
+    }else if(row.kind==='CHECKIN_DERIVED'){
+      if(lost)return 'SKIPPED' as const
+      if(!await syncCheckInDerivedProjection(row,db))return await finish('CANCELLED','SOURCE_MISSING_OR_INVALID')
     }else if(row.kind==='PRESCRIPTION'){
       const source=await db.entertainmentDailyDraw.findFirst({where:{id:row.sourceId,userId:row.userId,dateKey:row.dateKey},select:{id:true}})
       if(!source)return await finish('CANCELLED','SOURCE_MISSING_OR_INVALID')

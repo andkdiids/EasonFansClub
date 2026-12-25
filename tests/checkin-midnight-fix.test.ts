@@ -91,9 +91,10 @@ test('生日任务脱离首页并使用受保护 endpoint 与数据库级运行�
 
 test('签到后处理失败不会影响主响应，且性能日志不包含敏感请求字段', () => {
   const route = read('app/api/checkin/route.ts')
-  assert.match(route, /Promise\.allSettled/)
-  assert.match(route, /phase: 'friendActivity'/)
-  assert.match(route, /phase: 'dailyTaskProgress'/)
+  assert.match(route, /locationReservation\.submit\(/)
+  assert.match(route, /enqueueDailyActionBadgeEvent\(tx,\{kind:'CHECKIN_DERIVED'/)
+  assert.match(read('lib/checkin-derived-projection.ts'), /tx\.friendActivity\.create/)
+  assert.match(read('lib/checkin-derived-projection.ts'), /db\.dailyTaskProgress\.upsert/)
   assert.match(route, /enqueueDailyActionBadgeEvent\(tx,\{kind:'CHECKIN'/)
   assert.match(read('lib/daily-action-badge-event.ts'), /'CHECKIN_CREATED','normal:'\+source\.id,'LIVE_CHECKIN'/)
   assert.match(route, /checkin\.post_process\.performance/)
@@ -106,10 +107,10 @@ test('签到后处理失败不会影响主响应，且性能日志不包含敏�
 test('签到只为每日留言保存内容属地，不写 User.ipRegion', () => {
   const route = read('app/api/checkin/route.ts')
   assert.doesNotMatch(route, /resolveIpLocation\(request\)/)
-  assert.match(route, /phase: 'dailyMessageIpRegion'/)
-  assert.match(route, /prisma\.dailyMessage\.update\([\s\S]*data: \{ ipRegion: region \}/)
+  assert.match(route, /backgroundTask:'dailyMessageIpRegion'/)
+  assert.match(route, /prisma\.dailyMessage\.updateMany\([\s\S]*where:\{id:input\.dailyMessageId,userId:input\.userId,isDeleted:false\}[\s\S]*data:\{ipRegion:region\}/)
   assert.doesNotMatch(route, /updateUserIpRegion/)
-  assert.match(route, /ipSource: request/)
+  assert.match(route, /ipSource:\s*request/)
 })
 
 test('POST 核心事务只保留签到与必要奖励写入，并把非核心写入移到事务后', () => {
@@ -125,9 +126,9 @@ test('POST 核心事务只保留签到与必要奖励写入，并把非核心写
   assert.equal(count(/tx\.user\.update/g), 1)
   assert.doesNotMatch(transaction, /tx\.friendActivity\.create/)
   assert.doesNotMatch(route, /checkinApi\.postVerify|verifyCheckIn|verifyUser/)
-  assert.match(route, /phase: 'friendActivity'/)
-  assert.match(route, /phase: 'dailyTaskProgress'/)
-  assert.match(route, /phase: 'achievements'/)
+  assert.match(read('lib/checkin-derived-projection.ts'), /tx\.friendActivity\.create/)
+  assert.match(read('lib/checkin-derived-projection.ts'), /db\.dailyTaskProgress\.upsert/)
+  assert.match(read('lib/checkin-derived-projection.ts'), /sync\(input\.userId,\['CHECKIN_STREAK','CHECKIN_TOTAL'\]\)/)
 })
 
 test('concurrent committed invalidations share one fresh read behind the old read',async()=>{
