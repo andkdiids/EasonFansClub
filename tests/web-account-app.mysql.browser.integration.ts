@@ -433,6 +433,11 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     }finally{await db.webAccountSlot.update({where:{id:activeSlot.id},data:{expiresAt:activeSlot.expiresAt}})}
     console.info('[isolated account recovery] expired administrator slot retained beside valid member; no business actor admitted')
 
+    if(process.env.DAILY_MUTATION_ADMISSION_QA==='1'){
+      const {exerciseDailyMutationAdmission}=await import('./daily-mutation-admission.http.qa')
+      await exerciseDailyMutationAdmission(db,backendOrigin)
+    }
+
     if(draftLifecycleQa){
       const view=state.body.data.view
       const ownHeaders={...lifecycleHeaders,cookie:syntheticCookie,'x-ecfc-account-container':view.containerId,'x-ecfc-account-generation':view.generation,origin}
@@ -574,10 +579,6 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const saved=await call(restored,endpoint);assert.equal(saved.status,200);assert.equal(saved.body?.data?.accounts?.length,2)
     console.info('[isolated '+engine.name()+' restart] durable disk profile restored current account and both verified slots')
     await reopened.close();browserContext=undefined
-    if(process.env.DAILY_MUTATION_ADMISSION_QA==='1'){
-      const {exerciseDailyMutationAdmission}=await import('./daily-mutation-admission.http.qa')
-      await exerciseDailyMutationAdmission(db,backendOrigin)
-    }
   }catch(error){
     // Only synthetic isolated app logs, never cookie/token or database URL.
     console.error('[isolated app] '+logs.replace(/mysql:\/\/[^\s]+/g,'[isolated-db]').replace(/eyJ[A-Za-z0-9_.-]+/g,'[redacted]'))

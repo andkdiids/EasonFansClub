@@ -94,7 +94,8 @@ jobs:
           pnpm exec prisma db push --skip-generate
           pnpm exec playwright install --with-deps chromium
           pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts
-          pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts
+          pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts | tee "$RUNNER_TEMP/real-daily-mutation-qa.log"
+          grep -F 'REAL_DAILY_MUTATION_SHARED_ADMISSION_BUSY_NO_WRITES_RETRY_IDEMPOTENCY=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
 
   web-draft-browser:
     runs-on: ubuntu-latest
