@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
-import { syncUserAchievements } from '@/lib/achievements'
 import { enqueueDailyActionBadgeEvent } from '@/lib/daily-action-badge-event-store'
 import { kickDailyActionBadgeSweep } from '@/lib/daily-action-badge-event'
+import { checkInLocationProjectionQueue } from '@/lib/checkin-location-projection-queue'
 import { calculateCheckinStreaks, formatBeijingDate, getShanghaiDateKey, startOfLocalDay } from '@/lib/checkin'
 import { logCheckInBackgroundTask, logSlowCheckInRequest, safeErrorCode } from '@/lib/checkin-observability'
 import { CUSTOM_MOOD_BANNED_WORD_MESSAGE, CUSTOM_MOOD_INVALID_MESSAGE, CUSTOM_MOOD_TYPE, PRESET_MOOD_TYPE, normalizeCustomMoodText, validateCustomMoodInput } from '@/lib/checkin-mood'
@@ -61,126 +61,24 @@ function serializeTodayCheckIn<T extends { DailyMessage: { id: string; createdAt
 async function runCheckInPostProcess(input: {
   requestId: string
   userId: string
-  checkInId: string
-  dailyMessageId: string | null
-  todayKey: string
-  today: Date
+  dailyMessageId: string
   ipSource: Request
-  mood: string | null
-  moodType: string | null
-  moodEmoji: string | null
-  moodText: string | null
-  message: string
 }) {
-  // These tasks are intentionally outside the response path. DailyTaskProgress
-  // and achievements are derived from the CheckIn fact and can be repaired by
-  // scripts/reconcile-checkin-derived-state.ts if a process exits mid-flight.
-  // FriendActivity and DailyMessage region attribution remain independent projections.
-  // Badge evaluation has its own durable, bounded worker.
-  const jobs: Array<{ phase: string; run: () => Promise<unknown> | unknown }> = [
-    {
-      phase: 'dailyMessageIpRegion',
-      run: async () => {
-        const location = await resolveIpLocation(input.ipSource).catch(() => null)
-        const region = location?.label || null
-        if (input.dailyMessageId && region) {
-          await prisma.dailyMessage.update({
-            where: { id: input.dailyMessageId },
-            data: { ipRegion: region },
-          })
-        }
-        return region
-      },
-    },
-    {
-      phase: 'friendActivity',
-      run: () => prisma.friendActivity.create({
-        data: {
-          actorId: input.userId,
-          type: 'CHECKIN',
-          checkInId: input.checkInId,
-          dailyMessageId: input.dailyMessageId,
-          mood: input.mood,
-          moodType: input.moodType,
-          moodEmoji: input.moodEmoji,
-          moodText: input.moodText,
-          content: input.message || null,
-          targetUrl: `/checkin?date=${input.todayKey}${input.dailyMessageId ? `&message=${input.dailyMessageId}` : ''}`,
-        },
-      }),
-    },
-    {
-      phase: 'achievements',
-      run: () => syncUserAchievements(input.userId, ['CHECKIN_STREAK', 'CHECKIN_TOTAL']),
-    },
-    {
-      phase: 'dailyTaskProgress',
-      run: async () => {
-        const signTask = await prisma.dailyTaskTemplate.findUnique({
-          where: { key: 'daily-checkin' },
-          select: { id: true },
-        })
-        if (!signTask) return null
-        return prisma.dailyTaskProgress.upsert({
-          where: {
-            userId_templateId_taskDate: {
-              userId: input.userId,
-              templateId: signTask.id,
-              taskDate: input.today,
-            },
-          },
-          update: {
-            progress: 1,
-            isCompleted: true,
-            completedAt: new Date(),
-          },
-          create: {
-            userId: input.userId,
-            templateId: signTask.id,
-            taskDate: input.today,
-            progress: 1,
-            isCompleted: true,
-            completedAt: new Date(),
-          },
-        })
-      },
-    },
-  ]
-
-  const results = await Promise.allSettled(jobs.map(async (job) => {
-    const startedAt = Date.now()
-    try {
-      const value = await job.run()
-      logCheckInBackgroundTask({
-        requestId: input.requestId,
-        userId: input.userId,
-        backgroundTask: job.phase,
-        durationMs: Date.now() - startedAt,
-        success: true,
-      })
-      return value
-    } catch (error) {
-      logCheckInBackgroundTask({
-        requestId: input.requestId,
-        userId: input.userId,
-        backgroundTask: job.phase,
-        durationMs: Date.now() - startedAt,
-        success: false,
-        errorCode: safeErrorCode(error),
-      })
-      throw error
-    }
-  }))
-  results.forEach((result, index) => {
-    if (result.status === 'rejected') {
-      logCheckInPostProcessError({
-        requestId: input.requestId,
-        userId: input.userId,
-        phase: jobs[index].phase,
-        error: result.reason,
-      })
-    }
-  })
+  // Only optional location metadata uses the original request. Core friend
+  // activity, achievements and task progress have durable source events.
+  const startedAt=Date.now()
+  try {
+    const location=await resolveIpLocation(input.ipSource).catch(()=>null)
+    const region=location?.label||null
+    if(region)await prisma.dailyMessage.updateMany({
+      where:{id:input.dailyMessageId,userId:input.userId,isDeleted:false},
+      data:{ipRegion:region},
+    })
+    logCheckInBackgroundTask({requestId:input.requestId,userId:input.userId,backgroundTask:'dailyMessageIpRegion',durationMs:Date.now()-startedAt,success:true})
+  }catch(error){
+    logCheckInBackgroundTask({requestId:input.requestId,userId:input.userId,backgroundTask:'dailyMessageIpRegion',durationMs:Date.now()-startedAt,success:false,errorCode:safeErrorCode(error)})
+    throw error
+  }
 }
 
 function logSlowCheckInPostProcess(input: { requestId: string; userId: string; postProcessMs: number }) {
@@ -341,6 +239,7 @@ export async function POST(request: Request) {
     return NextResponse.json({message:'当前挂号人数较多，请稍后再试',code:'DAILY_MUTATION_BUSY'},{status:503,headers:{'Retry-After':'2','Cache-Control':'no-store'}})
   }
 
+  let locationReservation:ReturnType<typeof checkInLocationProjectionQueue.reserve>=null
   try {
   const existing = await prisma.checkIn.findUnique({
     where: { userId_checkinDateKey: { userId: user.id, checkinDateKey: todayKey } },
@@ -378,6 +277,12 @@ export async function POST(request: Request) {
     return response
   }
 
+  if(message){
+    locationReservation=checkInLocationProjectionQueue.reserve()
+    if(!locationReservation){
+      return NextResponse.json({message:'当前挂号人数较多，请稍后再试',code:'DAILY_PROJECTION_BUSY'},{status:503,headers:{'Retry-After':'2','Cache-Control':'no-store'}})
+    }
+  }
   const precheckMs = Date.now() - precheckStartedAt
   const transactionStartedAt = Date.now()
   let result
@@ -489,6 +394,7 @@ export async function POST(request: Request) {
     })
     const weeklyMilestones = await resolveAndGrantWeeklyMilestonesInTransaction(tx, user.id, checkedAt)
     await enqueueDailyActionBadgeEvent(tx,{kind:'CHECKIN',sourceId:checkIn.id,userId:user.id,dateKey:todayKey})
+    await enqueueDailyActionBadgeEvent(tx,{kind:'CHECKIN_DERIVED',sourceId:checkIn.id,userId:user.id,dateKey:todayKey})
 
     return {
       user: { ...updatedUser, points: weeklyMilestones.balance },
@@ -533,6 +439,15 @@ export async function POST(request: Request) {
   }
 
   const transactionMs = Date.now() - transactionStartedAt
+  // Reserve before the write; do not evict a committed lookup. No raw IP
+  // or Request is persisted. The remaining projections are durable.
+  if(locationReservation&&result.dailyMessageId){
+    const dailyMessageId=result.dailyMessageId
+    const startedAt=Date.now()
+    void locationReservation.submit(()=>runCheckInPostProcess({requestId,userId:user.id,dailyMessageId,ipSource:request}))
+      .catch(error=>logCheckInPostProcessError({requestId,userId:user.id,phase:'dailyMessageIpRegion',error}))
+      .finally(()=>logSlowCheckInPostProcess({requestId,userId:user.id,postProcessMs:Date.now()-startedAt}))
+  }
   kickDailyActionBadgeSweep()
   const postCriticalStartedAt = Date.now()
   invalidateCheckInMessagesCache()
@@ -552,30 +467,6 @@ export async function POST(request: Request) {
       })
     : null
   const postCriticalMs = Date.now() - postCriticalStartedAt
-
-  const backgroundPostProcessStartedAt = Date.now()
-  void runCheckInPostProcess({
-    requestId,
-    userId: user.id,
-    checkInId: result.checkIn.id,
-    dailyMessageId: result.dailyMessageId,
-    todayKey,
-    today,
-    ipSource: request,
-    mood: mood?.key ?? null,
-    moodType: mood ? PRESET_MOOD_TYPE : customMood ? CUSTOM_MOOD_TYPE : null,
-    moodEmoji: customMood?.emoji ?? null,
-    moodText: customMood?.text ?? null,
-    message,
-  }).catch((error) => {
-    logCheckInPostProcessError({ requestId, userId: user.id, phase: 'postProcessCoordinator', error })
-  }).finally(() => {
-    logSlowCheckInPostProcess({
-      requestId,
-      userId: user.id,
-      postProcessMs: Date.now() - backgroundPostProcessStartedAt,
-    })
-  })
 
   const responseBuildStartedAt = Date.now()
   const response = NextResponse.json({
@@ -606,5 +497,5 @@ export async function POST(request: Request) {
   const responseBuildMs = Date.now() - responseBuildStartedAt
   logSlowCheckInRequest({ requestId, method: 'POST', userId: user.id, totalMs: Date.now() - routeStartedAt, authMs, rateLimitMs, precheckMs, transactionMs, postCriticalMs, responseBuildMs, dateKey: todayKey, success: true })
   return response
-  } finally { releaseAdmission() }
+  } finally { locationReservation?.cancel(); releaseAdmission() }
 }
