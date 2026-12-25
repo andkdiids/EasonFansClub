@@ -9,6 +9,7 @@ import { CUSTOM_MOOD_BANNED_WORD_MESSAGE, CUSTOM_MOOD_INVALID_MESSAGE, CUSTOM_MO
 import { getCheckInMessage, invalidateCheckInMessagesCache } from '@/lib/checkin-messages'
 import { getTodayCheckInCount, invalidateCheckInStatsCache } from '@/lib/checkin-stats'
 import { getMood, getStreakBonus } from '@/lib/daily'
+import { dailyMutationAdmission } from '@/lib/daily-mutation-admission'
 import { safeDb, withDbTimeout } from '@/lib/db-timeout'
 import { awardExperience, EXPERIENCE_REWARD_SOURCES, getRandomCheckInExperience } from '@/lib/growth'
 import { getRandomCheckInPoints } from '@/lib/points'
@@ -341,7 +342,13 @@ export async function POST(request: Request) {
   const checkedAt = new Date()
   const today = startOfLocalDay(checkedAt)
   const todayKey = getShanghaiDateKey(checkedAt)
+  const releaseAdmission=await dailyMutationAdmission.acquire(request.signal)
+  if(!releaseAdmission) {
+    logSlowCheckInRequest({requestId,method:'POST',userId:user.id,totalMs:Date.now()-routeStartedAt,authMs,rateLimitMs,dateKey:todayKey,success:false,errorCode:'DAILY_MUTATION_BUSY'})
+    return NextResponse.json({message:'当前挂号人数较多，请稍后再试',code:'DAILY_MUTATION_BUSY'},{status:503,headers:{'Retry-After':'2','Cache-Control':'no-store'}})
+  }
 
+  try {
   const existing = await prisma.checkIn.findUnique({
     where: { userId_checkinDateKey: { userId: user.id, checkinDateKey: todayKey } },
     select: { checkDate: true, points: true, exp: true, mood: true, moodType: true, moodEmoji: true, moodText: true, message: true, streakDay: true, createdAt: true, type: true, isMakeUp: true, DailyMessage: { select: { id: true, createdAt: true, editedAt: true, isDeleted: true } } },
@@ -604,4 +611,5 @@ export async function POST(request: Request) {
   const responseBuildMs = Date.now() - responseBuildStartedAt
   logSlowCheckInRequest({ requestId, method: 'POST', userId: user.id, totalMs: Date.now() - routeStartedAt, authMs, rateLimitMs, precheckMs, transactionMs, postCriticalMs, responseBuildMs, dateKey: todayKey, success: true })
   return response
+  } finally { releaseAdmission() }
 }

@@ -16,6 +16,10 @@ on:
       - tests/web-account-app.mysql.browser.integration.ts
       - tests/web-auth-read-pool.mysql.integration.ts
       - lib/auth-read-prisma.ts
+      - lib/daily-mutation-admission.ts
+      - app/api/checkin/route.ts
+      - app/api/entertainment/daily-draw/route.ts
+      - tests/daily-mutation-admission.http.qa.ts
       - lib/auth.ts
       - lib/web-account-runtime.ts
       - lib/web-account-store.ts
@@ -83,6 +87,7 @@ jobs:
           WEB_ACCOUNT_REAL_APP_QA: '1'
           WEB_ACCOUNT_DRAFT_LIFECYCLE_QA: '1'
           WEB_AUTH_READ_POOL_QA: '1'
+          DAILY_MUTATION_ADMISSION_QA: '1'
         run: |
           set -euo pipefail
           docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci -e "CREATE DATABASE ecfc_web_account_qa"
