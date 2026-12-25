@@ -15,6 +15,8 @@ on:
       - tests/post-draft-lifecycle-web-browser.test.ts
       - tests/web-account-app.mysql.browser.integration.ts
       - tests/web-auth-read-pool.mysql.integration.ts
+      - tests/checkin-stats-coalesced.mysql.integration.ts
+      - lib/checkin-stats.ts
       - lib/auth-read-prisma.ts
       - lib/auth.ts
       - lib/web-account-runtime.ts
@@ -88,7 +90,7 @@ jobs:
           docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci -e "CREATE DATABASE ecfc_web_account_qa"
           pnpm exec prisma db push --skip-generate
           pnpm exec playwright install --with-deps chromium
-          pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts
+          pnpm exec tsx --test --test-concurrency=1 tests/web-auth-read-pool.mysql.integration.ts tests/web-account-store.mysql.integration.ts tests/checkin-stats-coalesced.mysql.integration.ts
           pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts
 
   web-draft-browser:
