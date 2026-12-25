@@ -7,7 +7,7 @@ const base = {
   postId: 'synthetic-post',
   moderationStatus: 'REJECTED',
   postStatus: 'DRAFT',
-  isDeleted: 0n,
+  isDeleted: BigInt(0),
   reviewedAt: new Date('2026-12-16T00:00:00.000Z'),
   rejectedAt: new Date('2026-12-16T00:00:00.000Z'),
   recoverableUntil: new Date('2026-12-17T00:00:00.000Z'),
@@ -35,7 +35,7 @@ test('approval, resubmission, cycle drift, missing notice, soft deletes, and dra
     { noticeCommittedAt: new Date(base.rejectedAt.getTime() - 1) },
     { noticeCommittedAt: base.recoverableUntil },
     { recoveryDraftId: 'earlier-cycle-draft' },
-    { isDeleted: 1n },
+    { isDeleted: BigInt(1) },
     { postStatus: 'DELETED' },
   ]
   for (const fields of cases) assert.equal(classifyRejectedPostShadow({ ...base, ...fields }), 'protected')

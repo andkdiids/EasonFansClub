@@ -47,7 +47,7 @@ const rejectionDeadlineFormatter = new Intl.DateTimeFormat('zh-CN', {
 })
 
 export function rejectedPostNoticeSuffix(deadline: Date) {
-  return `\n请在24小时内重新编辑您的帖子。\n有效期截止：${rejectionDeadlineFormatter.format(deadline)}（北京时间）。`
+  return `\n您可在24小时内首次保存本次拒审的恢复草稿。\n首次保存恢复草稿截止：${rejectionDeadlineFormatter.format(deadline)}（北京时间）。\n已保存的草稿可继续编辑，逾期仍可按原流程编辑原帖。`
 }
 
 export function rejectedPostOwnerDeadlinePreview(

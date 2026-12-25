@@ -141,8 +141,8 @@ export default async function EditPostPage({ params, searchParams }: Readonly<{ 
     <main className="site-page-main flat-page post-composer-page mx-auto w-full max-w-4xl px-2 pt-3 sm:px-5 sm:pt-8">
       <div>
         {rejectionWindow ? <aside aria-label="重新编辑期限" className="mb-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-200">
-          <p>{saved ? '已恢复已保存草稿。' : remainingMinutes > 0 ? '请在剩余' + remainingText + '内完成编辑。' : '本次重新编辑期限已到。'}{' '}
-          截止时间：<time dateTime={rejectionWindow.expiresAt}>{rejectionWindow.deadlineBeijing}（北京时间）</time></p>
+          <p>{saved ? '已恢复已保存草稿，可继续编辑。' : remainingMinutes > 0 ? '可在剩余' + remainingText + '内首次保存恢复草稿。' : '首次保存期限已到，仍可按原流程编辑原帖。'}{' '}
+          首次保存截止：<time dateTime={rejectionWindow.expiresAt}>{rejectionWindow.deadlineBeijing}（北京时间）</time></p>
           {post.rejectionReason ? <p className="whitespace-pre-wrap">未通过原因：{post.rejectionReason}</p> : null}
         </aside> : null}
         <PostEditForm

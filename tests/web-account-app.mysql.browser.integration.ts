@@ -369,6 +369,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const recoveryPath='/posts/'+recoveryId+'/edit?rejectionCycle='+rejectedAt.getTime()
     const originalTitle='Synthetic rejected original',savedTitle='Synthetic private recovery draft'
     let recoveryPayload:Record<string,unknown>|undefined
+    let reviewedRecoveryPath:string|undefined
     if(rejectedRecoveryQa){
       const board=await db.board.create({data:{name:'Synthetic recovery board',slug:'synthetic-recovery-board'}})
       const due=new Date(rejectedAt.getTime()+24*3600_000)
@@ -398,6 +399,26 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       const payload=recoveryPayload as {scope:unknown;snapshot:Record<string,unknown>}
       const stale=await call(page,recoveryEndpoint,{method:'PUT',body:{scope:payload.scope,snapshot:{...payload.snapshot,title:'Stale synthetic save'}}})
       assert.equal(stale.status,409)
+      // Verify a fresh rejection through the real authenticated review route.
+      const reviewedId='synthetic-reviewed-recovery-b'
+      await db.post.create({data:{id:reviewedId,authorId:b.id,boardId:board.id,title:'Synthetic fresh review',
+        content:'Synthetic post awaiting review',visibility:'PRIVATE',moderationStatus:'PENDING',publishedAt:null}})
+      const review=await call(page,'/api/admin/posts/review',{method:'PATCH',body:{postId:reviewedId,status:'REJECTED',rejectionReason:'Synthetic rejection'}})
+      assert.equal(review.status,200,JSON.stringify(review.body))
+      const reviewed=await db.post.findUniqueOrThrow({where:{id:reviewedId}})
+      assert.equal(reviewed.moderationStatus,'REJECTED')
+      assert.ok(reviewed.reviewedAt)
+      const cycle=await db.postRejectionRetention.findUniqueOrThrow({where:{postId:reviewedId}})
+      assert.equal(cycle.rejectedAt.getTime(),reviewed.reviewedAt.getTime())
+      assert.equal(cycle.recoverableUntil.getTime()-cycle.rejectedAt.getTime(),24*3600_000)
+      assert.ok(cycle.noticeCommittedAt)
+      const key='post-review-result:'+reviewedId+':REJECTED:'+reviewed.reviewedAt.getTime()
+      const notices=await db.notification.findMany({where:{recipientId:b.id,key}})
+      assert.equal(notices.length,1)
+      assert.match(notices[0].content??'',/\u9996\u6b21\u4fdd\u5b58\u6062\u590d\u8349\u7a3f\u622a\u6b62/)
+      assert.match(notices[0].content??'',/\u903e\u671f\u4ecd\u53ef\u6309\u539f\u6d41\u7a0b\u7f16\u8f91\u539f\u5e16/)
+      reviewedRecoveryPath='/posts/'+reviewedId+'/edit?rejectionCycle='+reviewed.reviewedAt.getTime()
+      assert.equal(notices[0].link,reviewedRecoveryPath)
       await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
       await waitIdentity(page,a.id)
       await page.setViewportSize({width:390,height:844})
@@ -438,6 +459,16 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       await page.goto(origin+recoveryPath,{waitUntil:'domcontentloaded',timeout:120000})
       await page.waitForURL(u=>u.pathname==='/notifications',{timeout:120000})
       assert.equal(await page.getByPlaceholder(/\u6807\u9898/).count(),0)
+      assert.ok(reviewedRecoveryPath)
+      await page.setViewportSize({width:1280,height:900})
+      await page.goto(origin+reviewedRecoveryPath,{waitUntil:'domcontentloaded',timeout:120000})
+      await waitIdentity(page,b.id)
+      const reviewedTitle=page.getByPlaceholder(/\u6807\u9898/).first()
+      await reviewedTitle.waitFor({timeout:30000})
+      assert.equal(await reviewedTitle.inputValue(),'Synthetic fresh review')
+      await page.getByRole('button',{name:/\u6062\u590d\u8349\u7a3f/}).waitFor({timeout:30000})
+      console.info('REAL_REJECTED_RECOVERY_NEW_REVIEW_NOTICE=PASS')
+      await page.setViewportSize({width:390,height:844})
       await page.goto(origin+'/settings/accounts',{waitUntil:'domcontentloaded',timeout:120000})
       await waitIdentity(page,b.id)
     }

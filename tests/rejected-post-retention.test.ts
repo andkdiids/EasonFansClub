@@ -53,6 +53,8 @@ test('a recent verified edit gets one short lease without moving the rejection d
 
 test('notice includes exact Beijing cutoff without promising irreversible deletion', () => {
   const notice = rejectedPostNoticeSuffix(until)
+  assert.match(notice, /首次保存恢复草稿截止/)
+  assert.match(notice, /逾期仍可按原流程编辑原帖/)
   assert.match(notice, /2026\/12\/17 19:00:00/)
   assert.doesNotMatch(notice, /\u81ea\u52a8\u5220\u9664|\u65e0\u6cd5\u6062\u590d/)
 })
