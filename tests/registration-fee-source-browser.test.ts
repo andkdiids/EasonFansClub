@@ -3,7 +3,7 @@ import test from 'node:test'
 import {chromium,webkit} from 'playwright'
 import {buildFixtureBundle,productionCss,serveShell} from './fixtures/post-detail-harness'
 const summary={"asOf":"2026-12-26T18:12:00.000Z","total":{"count":30,"income":23500,"expense":2200,"net":21300},"sources":[{"category":"checkin","count":25,"income":17900,"expense":700,"net":17200},{"category":"prescription","count":1,"income":700,"expense":0,"net":700},{"category":"shun","count":2,"income":1400,"expense":1000,"net":400},{"category":"dailyActivity","count":0,"income":0,"expense":0,"net":0},{"category":"event","count":2,"income":3500,"expense":500,"net":3000},{"category":"packet","count":0,"income":0,"expense":0,"net":0},{"category":"creator","count":0,"income":0,"expense":0,"net":0},{"category":"pharmacy","count":0,"income":0,"expense":0,"net":0},{"category":"market","count":0,"income":0,"expense":0,"net":0},{"category":"growth","count":0,"income":0,"expense":0,"net":0},{"category":"leaderboard","count":0,"income":0,"expense":0,"net":0},{"category":"entertainment","count":0,"income":0,"expense":0,"net":0},{"category":"redemption","count":0,"income":0,"expense":0,"net":0},{"category":"system","count":0,"income":0,"expense":0,"net":0},{"category":"other","count":0,"income":0,"expense":0,"net":0}]}
-const fixture="import {createRoot} from 'react-dom/client'\nimport {RegistrationFeeHistoryClient} from './app/registration-fee/RegistrationFeeHistoryClient'\nimport {GrowthPanel} from './components/GrowthPanel'\nimport {buildGrowthDockCache} from './lib/activity-dock-warm'\nconst summary={\"asOf\":\"2026-12-26T18:12:00.000Z\",\"total\":{\"count\":30,\"income\":23500,\"expense\":2200,\"net\":21300},\"sources\":[{\"category\":\"checkin\",\"count\":25,\"income\":17900,\"expense\":700,\"net\":17200},{\"category\":\"prescription\",\"count\":1,\"income\":700,\"expense\":0,\"net\":700},{\"category\":\"shun\",\"count\":2,\"income\":1400,\"expense\":1000,\"net\":400},{\"category\":\"dailyActivity\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"event\",\"count\":2,\"income\":3500,\"expense\":500,\"net\":3000},{\"category\":\"packet\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"creator\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"pharmacy\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"market\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"growth\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"leaderboard\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"entertainment\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"redemption\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"system\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"other\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0}]}\nconst row=(id)=>({id,amount:7,sourceType:'DAILY_CHECK_IN',sourceLabel:'合成挂号 '+id,description:'隔离测试流水说明',relatedId:null,createdAt:'2026-12-26T18:01:00.000Z',displayTime:'02:01'})\nconst initialData={currentBalance:501,records:Array.from({length:20},(_,i)=>row('initial-'+i)),page:1,pageSize:20,total:30,totalPages:2,summary,snapshotAt:summary.asOf,filter:{range:'all',category:'all',dateKey:null}}\nconst cache=buildGrowthDockCache()\ncache.overview={points:501,todayEarned:7,today:{complete:false,items:[],dateKey:'2026-12-27',total:0,completed:0,coreTotal:0,coreCompleted:0,bonusTotal:0,bonusCompleted:0,listTotal:0,listCompleted:0},passive:{items:[]},week:{completedDays:0,totalDays:7,milestones:[]},newLife:{items:[],completedCount:0,total:0},rewardRules:[]}\ncache.freshUntil=Date.now()+600000\ncreateRoot(document.getElementById('root')).render(globalThis.__feeHistoryFixtureMode==='dialog'?<GrowthPanel view=\"today\" cache={cache}/>:<RegistrationFeeHistoryClient initialData={initialData}/>)"
+const fixture="import {createRoot} from 'react-dom/client'\nimport {RegistrationFeeHistoryClient} from './app/registration-fee/RegistrationFeeHistoryClient'\nimport {GrowthPanel} from './components/GrowthPanel'\nimport {buildGrowthDockCache} from './lib/activity-dock-warm'\nconst summary={\"asOf\":\"2026-12-26T18:12:00.000Z\",\"total\":{\"count\":30,\"income\":23500,\"expense\":2200,\"net\":21300},\"sources\":[{\"category\":\"checkin\",\"count\":25,\"income\":17900,\"expense\":700,\"net\":17200},{\"category\":\"prescription\",\"count\":1,\"income\":700,\"expense\":0,\"net\":700},{\"category\":\"shun\",\"count\":2,\"income\":1400,\"expense\":1000,\"net\":400},{\"category\":\"dailyActivity\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"event\",\"count\":2,\"income\":3500,\"expense\":500,\"net\":3000},{\"category\":\"packet\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"creator\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"pharmacy\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"market\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"growth\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"leaderboard\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"entertainment\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"redemption\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"system\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"other\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0}]}\nconst row=(id)=>({id,amount:7,sourceType:'DAILY_CHECK_IN',sourceLabel:'合成挂号 '+id,description:'隔离测试流水说明',relatedId:null,createdAt:'2026-12-26T18:01:00.000Z',displayTime:'02:01'})\nconst initialData={currentBalance:501,records:Array.from({length:20},(_,i)=>i===19?{...row('initial-'+i),description:'完整长说明'+ '长'.repeat(120)+' ABCDEFGHIJKLMNOPQRSTUVWXYZ'.repeat(6),amount:-123456789}:row('initial-'+i)),page:1,pageSize:20,total:30,totalPages:2,summary,snapshotAt:summary.asOf,filter:{range:'all',category:'all',dateKey:null}}\nconst cache=buildGrowthDockCache()\ncache.overview={points:501,todayEarned:7,today:{complete:false,items:[],dateKey:'2026-12-27',total:0,completed:0,coreTotal:0,coreCompleted:0,bonusTotal:0,bonusCompleted:0,listTotal:0,listCompleted:0},passive:{items:[]},week:{completedDays:0,totalDays:7,milestones:[]},newLife:{items:[],completedCount:0,total:0},rewardRules:[]}\ncache.freshUntil=Date.now()+600000\ncreateRoot(document.getElementById('root')).render(globalThis.__feeHistoryFixtureMode==='dialog'?<GrowthPanel view=\"today\" cache={cache}/>:<RegistrationFeeHistoryClient initialData={initialData}/>)"
 
 test('both actual history entries share all-time source totals and combine date/category; paging keeps snapshot', {
   skip:process.env.REGISTRATION_FEE_BROWSER_QA!=='1',timeout:180_000,
@@ -12,7 +12,7 @@ test('both actual history entries share all-time source totals and combine date/
   for(const engine of [chromium,webkit]){
     const browser=await engine.launch()
     try{
-      for(const [width,height,theme] of [[320,568,'light'],[320,568,'dark'],[390,760,'light'],[390,760,'dark'],[430,831,'light'],[430,831,'dark'],[1280,760,'light'],[1280,760,'dark']] as const){
+      for(const [width,height,theme] of [[320,568,'light'],[320,568,'dark'],[390,760,'light'],[390,760,'dark'],[430,831,'light'],[430,831,'dark'],[1280,760,'light'],[1280,760,'dark'],[1920,900,'light'],[1920,900,'dark']] as const){
         const ctx=await browser.newContext({viewport:{width,height},colorScheme:theme,reducedMotion:theme==='dark'?'reduce':'no-preference'})
         try{
           await serveShell(ctx,css)
@@ -53,6 +53,41 @@ test('both actual history entries share all-time source totals and combine date/
           assert.equal(await page.locator('.growth-fee-history-backdrop').count(),0)
           const panel=page.getByRole('region',{name:'挂号费来源统计'})
           await panel.waitFor()
+          const pageGeometry=await page.evaluate(()=>{
+            const root=document.querySelector('main.site-page-main')!,shell=root.querySelector('section')!,stats=root.querySelector('.fee-source-summary')!,filters=root.querySelector('.fee-history-filters')!,items=root.querySelector('.fee-history-items')!,row=items.querySelector('.fee-ledger-entry')!
+            return {root:Math.round(root.getBoundingClientRect().width),shell:Math.round(shell.getBoundingClientRect().width),summary:Math.round(stats.getBoundingClientRect().width),filters:Math.round(filters.getBoundingClientRect().width),list:Math.round(items.getBoundingClientRect().width),rowHeight:Math.round(row.getBoundingClientRect().height),visible:[...items.querySelectorAll('.fee-ledger-entry')].filter(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight}).length}
+          })
+          console.log('FEE_PAGE_GEOMETRY',engine.name(),width,theme,JSON.stringify(pageGeometry))
+          assert(pageGeometry.root<=1080&&pageGeometry.root<=width)
+          assert(Math.abs(pageGeometry.summary-pageGeometry.list)<=1&&Math.abs(pageGeometry.filters-pageGeometry.list)<=1,JSON.stringify(pageGeometry))
+          assert(pageGeometry.rowHeight<(width>=768?44:77),JSON.stringify(pageGeometry))
+          assert(pageGeometry.visible>=(width>=1920?12:width>=768?10:width===320?3:5),JSON.stringify(pageGeometry))
+          const topLink=page.getByRole('link',{name:'返回每日挂号',exact:true})
+          assert.equal(await topLink.count(),1)
+          assert.equal(await topLink.getAttribute('href'),'/checkin')
+          const topBox=await topLink.boundingBox(),statsBox=await panel.boundingBox()
+          assert(topBox&&statsBox&&topBox.y<statsBox.y&&topBox.height>=36)
+          const table=page.getByRole('table',{name:'挂号费流水'})
+          const firstEntry=table.locator('.fee-ledger-entry').first()
+          assert.equal(await firstEntry.locator('time').innerText(),'2026-12-27 02:01')
+          const rowLayout=await firstEntry.evaluate(el=>{
+            const copy=el.querySelector('.fee-ledger-copy')!,label=copy.querySelector('strong')!.getBoundingClientRect(),description=copy.querySelector('span')!.getBoundingClientRect(),time=el.querySelector('time')!.getBoundingClientRect(),amount=el.querySelector('.fee-ledger-amount')!.getBoundingClientRect()
+            return {labelY:label.y,descY:description.y,timeX:time.x,amountX:amount.x,copyRight:copy.getBoundingClientRect().right}
+          })
+          if(width>=768){
+            assert(Math.abs(rowLayout.labelY-rowLayout.descY)<4&&rowLayout.timeX>rowLayout.copyRight&&rowLayout.amountX>rowLayout.timeX,JSON.stringify(rowLayout))
+            const primaryColumns=await panel.locator('.fee-source-summary-primary').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length)
+            assert.equal(primaryColumns,4)
+          }
+          const lastEntry=table.locator('.fee-ledger-entry').last()
+          assert.match(await lastEntry.locator('.fee-ledger-copy').innerText(),/完整长说明长{120}/)
+          assert.equal(await lastEntry.locator('.fee-ledger-amount').innerText(),'-123,456,789')
+          assert.equal(await lastEntry.evaluate(el=>[...el.querySelectorAll('.fee-ledger-copy,.fee-ledger-copy span,.fee-ledger-amount')].every(node=>node.scrollWidth<=node.clientWidth+1)),true)
+          if(process.env.FEE_UI_EVIDENCE&&engine===chromium&&(width===390||width===1920))await page.screenshot({path:process.env.FEE_UI_EVIDENCE+'/fee-page-'+width+'-'+theme+'.png'})
+          await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight))
+          assert(await page.evaluate(()=>window.scrollY>100))
+          await page.getByRole('button',{name:'返回顶部'}).click()
+          await page.waitForFunction(()=>window.scrollY<30)
           assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+23,500/)
           const dateFilters=page.getByRole('combobox',{name:'挂号费记录日期'})
           const select=page.getByRole('combobox',{name:'挂号费来源类型'})
@@ -107,6 +142,14 @@ test('both actual history entries share all-time source totals and combine date/
           assert.equal(requests.at(-1)?.get('category'),'checkin')
           assert.equal(requests.at(-1)?.get('range'),'today')
           assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+17,900/)
+          await page.getByRole('spinbutton',{name:'页码'}).fill('1')
+          await page.getByRole('button',{name:'跳转',exact:true}).click()
+          await page.getByText('合成挂号 today-checkin-1-0',{exact:true}).waitFor()
+          assert.equal(requests.at(-1)?.get('page'),'1')
+          assert.equal(requests.at(-1)?.get('asOf'),summary.asOf)
+          assert.equal(requests.at(-1)?.get('summary'),'0')
+          await page.getByRole('button',{name:'下一页',exact:true}).click()
+          await page.getByText('合成挂号 today-checkin-2-0',{exact:true}).waitFor()
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
           if(width===390&&theme==='light'){
             let release!:()=>void,startedResolve!:()=>void
