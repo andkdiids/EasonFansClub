@@ -1,10 +1,14 @@
 'use client'
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { PublicFrameProduct } from '@/lib/frame-market-catalog'
 import { formatUid } from '@/lib/uid'
 import { FrameMarketPreview } from './FrameMarketPreview'
 import { FramePurchasePanel } from './FramePurchasePanel'
+import { UiIcon } from '@/components/UiIcon'
+import styles from './FrameProductDetails.module.css'
+
+const desktopZoomQuery = '(min-width: 1024px) and (any-pointer: fine)'
 
 type LiveState = {product: PublicFrameProduct; balance: number}
 
@@ -14,6 +18,11 @@ export function FrameProductDetails({product: initial, viewerUid, avatar, nickna
   const [state, setState] = useState<LiveState | null>(null)
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [desktopZoom, setDesktopZoom] = useState(false)
+  const [zoomed, setZoomed] = useState(false)
+  const previewId = useId()
+  const previewRef = useRef<HTMLDivElement>(null)
+  const zoomButtonRef = useRef<HTMLButtonElement>(null)
   const request = useRef<AbortController | null>(null)
   const live = useRef(true)
   const loadingRef = useRef(false)
@@ -46,6 +55,39 @@ export function FrameProductDetails({product: initial, viewerUid, avatar, nickna
     return () => { live.current = false; window.removeEventListener('focus', focus); request.current?.abort() }
   }, [refresh])
   const product = state?.product ?? initial
+  const canZoom = Boolean(onClose && desktopZoom && product.frame)
+  const expanded = canZoom && zoomed
+  useEffect(() => {
+    if (!onClose) return
+    const media = window.matchMedia(desktopZoomQuery)
+    const update = () => {
+      setDesktopZoom(media.matches)
+      if (!media.matches) setZoomed(false)
+    }
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [onClose])
+  useEffect(() => { if (!canZoom) setZoomed(false) }, [canZoom])
+  useEffect(() => {
+    if (!expanded) return
+    const dialog = previewRef.current?.closest('dialog')
+    if (!dialog?.open) return
+    const collapse = () => { setZoomed(false); zoomButtonRef.current?.focus() }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      collapse()
+    }
+    const handleCancel = (event: Event) => { event.preventDefault(); collapse() }
+    dialog.addEventListener('keydown', handleKey, true)
+    dialog.addEventListener('cancel', handleCancel)
+    return () => {
+      dialog.removeEventListener('keydown', handleKey, true)
+      dialog.removeEventListener('cancel', handleCancel)
+    }
+  }, [expanded])
   const expires = product.ownership.expiresAt
   const expired = product.ownership.state === 'EXPIRED'
   useEffect(() => {
@@ -61,8 +103,15 @@ export function FrameProductDetails({product: initial, viewerUid, avatar, nickna
       {onClose && <button autoFocus type="button" className="size-10 shrink-0 text-xl" aria-label="关闭试戴" onClick={onClose}>×</button>}
     </header>
     <div className="min-h-0 flex-auto space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
-      <div className="grid min-h-28 place-items-center">
-        <FrameMarketPreview frame={product.frame} avatar={avatar} nickname={nickname} size="size-20" outset={24}/>
+      <div ref={previewRef} id={previewId} data-market-frame-preview={expanded ? 'expanded' : 'compact'}
+        className={`grid min-h-28 place-items-center ${styles.preview}${expanded ? ` ${styles.previewExpanded}` : ''}`}>
+        <FrameMarketPreview frame={product.frame} avatar={avatar} nickname={nickname}
+          size={expanded ? 'size-48' : 'size-20'} outset={expanded ? 58 : 24} preferOriginalAvatar={expanded}/>
+        {canZoom ? <button ref={zoomButtonRef} type="button" className={styles.zoomButton}
+          aria-label={expanded ? '缩小试戴预览' : '放大试戴预览'} title={expanded ? '缩小试戴预览' : '放大试戴预览'}
+          aria-controls={previewId} aria-expanded={expanded} onClick={() => setZoomed(value => !value)}>
+          <UiIcon name={expanded ? 'zoom-out' : 'zoom-in'} className="size-5" />
+        </button> : null}
       </div>
       <div className="space-y-1 text-sm">
         {product.description && (product.description.length > 120

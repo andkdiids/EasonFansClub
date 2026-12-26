@@ -14,6 +14,7 @@ export function SafeAvatar({
   className = 'h-full w-full',
   textClassName = 'text-sm',
   variant = 'avatar-md',
+  preferOriginal = false,
   frame,
   showFrame = true,
   frameOutset,
@@ -25,6 +26,8 @@ export function SafeAvatar({
   className?: string
   textClassName?: string
   variant?: ImageVariant
+  /** Large try-on previews can use the public source image instead of a small avatar variant. */
+  preferOriginal?: boolean
   /** 明确指定头像框（服务端已知时直接传入）；不传则按 uid 批量读取佩戴状态。 */
   frame?: AvatarFramePublicInfo | null
   /** 极少数场景（如背景图内的装饰头像）可关闭头像框渲染。 */
@@ -34,8 +37,10 @@ export function SafeAvatar({
   scene?: AvatarFrameEffectScene
 }) {
   const [failed, setFailed] = useState(false)
+  const [failedOriginal, setFailedOriginal] = useState<string | null>(null)
   const originalUrl = profileImageUrl(src)
-  const url = failed ? null : publicImageVariantUrl(originalUrl, variant)
+  const usingOriginal = preferOriginal && originalUrl !== null && failedOriginal !== originalUrl
+  const url = usingOriginal ? originalUrl : failed ? null : publicImageVariantUrl(originalUrl, variant)
   const fallback = uid !== undefined && uid !== null
     ? String(uid).padStart(5, '0').slice(0, 1)
     : 'E'
@@ -49,7 +54,7 @@ export function SafeAvatar({
         src={url}
         alt={name}
         className={`object-cover ${className}`}
-        onError={() => setFailed(true)}
+        onError={() => { if (usingOriginal) setFailedOriginal(originalUrl); else setFailed(true) }}
         loading="lazy"
       />
     )
