@@ -720,6 +720,7 @@ model MaterialReminderExposure {
   redemptionDate String   @db.Char(10)
   claimNonce     String   @db.VarChar(64)
   claimedAt      DateTime @default(now())
+  exchangeEndAt  DateTime
   shownAt        DateTime?
   clickedAt      DateTime?
   dismissedAt    DateTime?
