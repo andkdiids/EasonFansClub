@@ -4,7 +4,7 @@ import { getAdminMaterialReminder, endAdminMaterialReminder, MaterialReminderErr
 
 export const dynamic='force-dynamic'
 type Context={params:Promise<{materialId:string}>}
-const headers={'Cache-Control':'private, no-store'}
+const headers={'Cache-Control':'private, no-store, max-age=0',Vary:'Cookie, Authorization'}
 function errorResponse(error:unknown){
   if(error instanceof MaterialReminderError)return NextResponse.json({ok:false,code:error.code,message:error.message},{status:error.status,headers})
   console.error('[admin.material-reminder]',error instanceof Error?error.name:'unknown')
