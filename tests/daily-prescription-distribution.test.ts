@@ -61,7 +61,7 @@ test('only authenticated stats GET is independent of the daily claim and check-i
   const screen=readFileSync('components/games/DailyPrescriptionDetail.tsx','utf8')
   assert.match(screen,/<DailyPrescriptionDistribution refreshKey=\{shelfVersion\}/)
 })
-test('small distribution displays true percentages, outside note, empty and unavailable independently', {skip:process.env.PRESCRIPTION_DISTRIBUTION_BROWSER_QA!=='1',timeout:60000},async()=>{
+test('centered distribution maintains accurate percentages and conditional notices without a regular footer', {skip:process.env.PRESCRIPTION_DISTRIBUTION_BROWSER_QA!=='1',timeout:60000},async()=>{
   const bundle=await buildFixtureBundle(`
     import {createRoot} from 'react-dom/client'
     import {DailyPrescriptionDistribution} from './components/games/DailyPrescriptionDistribution'
@@ -72,15 +72,31 @@ test('small distribution displays true percentages, outside note, empty and unav
   for(const engine of [chromium,webkit]){
     const browser=await engine.launch()
     try{
-      for(const theme of ['day','midnight']){
-        const context=await browser.newContext({viewport:{width:engine===chromium?1280:390,height:844}})
+      for(const theme of ['day','midnight'])for(const width of [320,390,1280]){
+        const context=await browser.newContext({viewport:{width,height:844}})
         try{
           await serveShell(context,css+bundle.css)
-          let mode='paid'
-          await context.route('**/api/entertainment/daily-draw/distribution',route=>mode==='error'?route.fulfill({status:503,json:{ok:false}}):route.fulfill({json:{ok:true,data:mode==='paid'?data:summarizeDailyPrescriptionDistribution('2026-12-26',date,{totalDraws:0,low:0,middle:0,high:0,outside:0})}}))
+          let mode='regular'
+          const regular=summarizeDailyPrescriptionDistribution('2026-12-26',date,{totalDraws:1443,low:728,middle:452,high:263,outside:0})
+          await context.route('**/api/entertainment/daily-draw/distribution',route=>mode==='error'?route.fulfill({status:503,json:{ok:false}}):route.fulfill({json:{ok:true,data:mode==='regular'?regular:mode==='paid'?data:summarizeDailyPrescriptionDistribution('2026-12-26',date,{totalDraws:0,low:0,middle:0,high:0,outside:0})}}))
           const page=await context.newPage()
           async function mount(){await page.goto('http://post-qa.test/');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.addScriptTag({content:'window.__name = fn => fn'});await page.addScriptTag({content:bundle.js})}
           await mount()
+          await page.getByText('1443 \u4eba\u5df2\u9886\u53d6').waitFor()
+          assert.deepEqual(await page.locator('.rx-distribution-cell strong').allTextContents(),['50.5%','31.3%','18.2%'])
+          assert.equal(await page.locator('.rx-distribution-note').count(),0)
+          assert.ok(await page.evaluate(()=>{
+            const card=document.querySelector('.rx-distribution')!.getBoundingClientRect()
+            const mid=(el:Element)=>{const r=el.getBoundingClientRect();return r.x+r.width/2}
+            const title=document.querySelector('.rx-distribution-head h3')!
+            const total=document.querySelector('.rx-distribution-head span')!
+            const cells=[...document.querySelectorAll('.rx-distribution-cell')]
+            return Math.abs(mid(title)-(card.x+card.width/2))<1&&Math.abs(mid(total)-(card.x+card.width/2))<1&&
+              cells.length===3&&cells.every(cell=>Math.abs(mid(cell.querySelector('strong')!)-mid(cell))<1.5&&Math.abs(mid(cell.querySelector('.rx-distribution-track')!)-mid(cell))<1.5)&&
+              document.documentElement.scrollWidth<=innerWidth
+          }))
+          if(process.env.PRESCRIPTION_LAYOUT_SCREENSHOT_DIR&&width===390&&engine===webkit)await page.locator('.rx-distribution').screenshot({path:process.env.PRESCRIPTION_LAYOUT_SCREENSHOT_DIR+'/prescription-'+theme+'.png'})
+          mode='paid';await mount()
           await page.getByText('4 人已领取').waitFor()
           assert.equal(await page.locator('.rx-distribution-cell strong').allTextContents().then(a=>a.join(',')),'25.0%,25.0%,25.0%')
           await page.getByText(/常规区间外：1 人/).waitFor()
@@ -91,7 +107,7 @@ test('small distribution displays true percentages, outside note, empty and unav
           assert.deepEqual(await page.locator('.rx-distribution-cell strong').allTextContents(),['—','—','—'])
           mode='error';await mount()
           await page.getByText('统计暂不可用，不影响领取处方').waitFor()
-          console.info('PRESCRIPTION_DISTRIBUTION_REAL_BROWSER',engine.name(),theme)
+          console.info('PRESCRIPTION_DISTRIBUTION_REAL_BROWSER',engine.name(),theme,width)
         }finally{await context.close()}
       }
     }finally{await browser.close()}

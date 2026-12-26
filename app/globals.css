@@ -4037,16 +4037,18 @@ body:has(.game-detail-page) .site-footer-info { color:rgba(226,232,240,.62); bor
 .daily-prescription-panel .prescription-artwork { width:100%; max-width:var(--rx-preview-width); margin:10px auto 0; box-shadow:0 8px 24px rgba(15,23,42,.14); }
 .daily-prescription-panel>button { align-self:center; min-height:40px; margin-top:14px; border:1px solid var(--primary); border-radius:2px; padding:0 18px; color:var(--primary-foreground); background:var(--primary); font-size:12px; font-weight:900; cursor:pointer; }
 .daily-prescription-panel>button:disabled { cursor:wait; opacity:.62; }
-.rx-distribution { margin:14px auto 0; padding:12px 14px; width:100%; max-width:460px; box-sizing:border-box; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--foreground); }
-.rx-distribution-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
-.rx-distribution-head h3 { margin:0; font-size:13px; line-height:1.4; font-weight:800; }
+.rx-distribution { margin:14px auto 0; padding:13px 12px 14px; width:100%; max-width:460px; box-sizing:border-box; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--foreground); text-align:center; }
+.rx-distribution-head { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; margin-bottom:12px; }
+.rx-distribution-head h3 { margin:0; font-size:14px; line-height:1.35; font-weight:800; }
 .rx-distribution-head span,.rx-distribution-count,.rx-distribution-note { color:var(--foreground-muted); font-size:11px; }
-.rx-distribution-columns { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
-.rx-distribution-cell { min-width:0; display:grid; gap:3px; font-size:12px; }
-.rx-distribution-cell strong { font-size:17px; font-weight:800; font-variant-numeric:tabular-nums; }
-.rx-distribution-track { display:block; height:4px; border-radius:4px; overflow:hidden; background:var(--surface-subtle); }
+.rx-distribution-head span,.rx-distribution-count { font-variant-numeric:tabular-nums; }
+.rx-distribution-columns { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; align-items:stretch; }
+.rx-distribution-cell { min-width:0; display:grid; justify-items:center; align-content:center; gap:3px; padding:0 5px; font-size:12px; line-height:1.4; }
+.rx-distribution-cell+.rx-distribution-cell { border-left:1px solid var(--border); }
+.rx-distribution-cell strong { font-size:19px; line-height:1.2; font-weight:800; font-variant-numeric:tabular-nums; }
+.rx-distribution-track { display:block; width:82%; max-width:88px; height:4px; margin-top:3px; border-radius:4px; overflow:hidden; background:var(--surface-subtle); }
 .rx-distribution-track>span { display:block; height:100%; border-radius:4px; background:var(--primary); }
-.rx-distribution-note { margin:8px 0 0; line-height:1.4; }
+.rx-distribution-note { margin:8px 0 0; line-height:1.4; text-align:center; }
 .daily-prescription-theme-hint { margin:8px auto 0; max-width:var(--rx-preview-width); color:var(--foreground-muted); font-size:11px; font-weight:700; text-align:center; }
 .daily-prescription-error { margin:10px 0 0; border-left:3px solid var(--danger); padding:10px 12px; color:var(--danger); background:var(--surface-subtle); font-size:12px; font-weight:800; }
 
