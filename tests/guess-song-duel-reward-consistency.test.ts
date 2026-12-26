@@ -87,7 +87,9 @@ test('奖励明细沿用现有 GUESS_SONG_DUEL_WIN 流水类型且接口动态�
   const registrationFee = source('lib/registration-fee.ts')
   const historyRoute = source('app/api/points/history/route.ts')
   assert.match(registrationFee, /GUESS_SONG_DUEL_WIN: '听听·对决获胜'/)
-  assert.match(registrationFee, /where = \{ userId, points: \{ not: 0 \} \}/)
+  // Source-filtered pagination keeps both signed legs and the owner predicate in bound SQL.
+  assert.match(registrationFee, /userId = \$\{userId\} AND points <> 0/)
+  assert.match(registrationFee, /FROM PointLog[\s\S]*WHERE \$\{filteredScope\}/)
   assert.match(historyRoute, /dynamic = 'force-dynamic'/)
 })
 

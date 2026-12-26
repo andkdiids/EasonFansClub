@@ -3,9 +3,10 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { formatBeijingDateTimeMinute, getBeijingDateKey } from '@/lib/beijing-time'
-import { REGISTRATION_FEE_HISTORY_PAGE_SIZE } from '@/lib/registration-fee-constants'
+import { RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
+import { REGISTRATION_FEE_HISTORY_PAGE_SIZE, REGISTRATION_FEE_DATE_OPTIONS, type RegistrationFeeBreakdown, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange } from '@/lib/registration-fee-constants'
 
-type HistoryRange = 'today' | 'yesterday' | 'week' | 'date'
+type HistoryRange = RegistrationFeeHistoryRange
 
 type RegistrationFeeRecord = {
   id: string
@@ -22,13 +23,11 @@ type HistoryData = {
   records: RegistrationFeeRecord[]
   page: number
   totalPages: number
+  summary?: RegistrationFeeBreakdown|null
+  snapshotAt?: string
 }
 
-const filters: Array<{ value: Exclude<HistoryRange, 'date'>; label: string }> = [
-  { value: 'today', label: '今日' },
-  { value: 'yesterday', label: '昨日' },
-  { value: 'week', label: '本周' },
-]
+const filters = REGISTRATION_FEE_DATE_OPTIONS
 
 function getMonthKey(dateKey: string) {
   return dateKey.slice(0, 7)
@@ -61,7 +60,9 @@ function formatRecordDateTime(record: RegistrationFeeRecord) {
 
 export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }: { open: boolean; onClose: () => void; recordId?:string|null }) {
   const todayKey = useMemo(() => getBeijingDateKey(), [])
-  const [range, setRange] = useState<HistoryRange>('today')
+  const [range, setRange] = useState<HistoryRange>('all')
+  const [category,setCategory]=useState<RegistrationFeeCategoryFilter>('all')
+  const [summary,setSummary]=useState<RegistrationFeeBreakdown|null>(null)
   const [customDate, setCustomDate] = useState('')
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [calendarMonth, setCalendarMonth] = useState(() => getMonthKey(todayKey))
@@ -79,8 +80,10 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
   const controller = useRef<AbortController|null>(null)
   const requestedRecordRef=useRef<string|null>(null)
   const requestIdRef = useRef(0)
-  const rangeRef = useRef<HistoryRange>('today')
+  const rangeRef = useRef<HistoryRange>('all')
   const customDateRef = useRef('')
+  const categoryRef=useRef<RegistrationFeeCategoryFilter>('all')
+  const snapshotRef=useRef<string|null>(null)
 
   const loadPage = useCallback(async (
     nextPage: number,
@@ -88,13 +91,20 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
     nextRange: HistoryRange = rangeRef.current,
     nextDate = customDateRef.current,
     requestedRecord:string|null=null,
+    nextCategory:RegistrationFeeCategoryFilter=categoryRef.current,
+    reuseSummary=false,
   ) => {
     const requestId = ++requestIdRef.current
     controller.current?.abort()
     const active = new AbortController()
     controller.current = active
+    const keepSummary=replace&&reuseSummary&&Boolean(snapshotRef.current)
     if (replace) {
       requestedRecordRef.current=requestedRecord
+      if(!keepSummary){
+        snapshotRef.current=null
+        setSummary(null)
+      }
       setFocus(null)
       setHighlight(null)
       setLoading(true)
@@ -111,7 +121,12 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       page: String(nextPage),
       pageSize: String(REGISTRATION_FEE_HISTORY_PAGE_SIZE),
       range: nextRange,
+      category: nextCategory,
     })
+    if ((!replace||keepSummary)&&snapshotRef.current){
+      params.set('asOf',snapshotRef.current)
+      params.set('summary','0')
+    }else params.set('summary','1')
     if (requestedRecord) params.set('record',requestedRecord)
     if (nextRange === 'date' && nextDate) params.set('date', nextDate)
 
@@ -126,7 +141,11 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       if (!response.ok || !payload?.ok || !payload.data) throw new Error(payload?.message || '挂号费记录加载失败')
       if (requestId !== requestIdRef.current) return
 
-      if (replace) setFocus(payload.data.focusRecordId || null)
+      if (replace) {
+        setFocus(payload.data.focusRecordId || null)
+        if(!keepSummary)setSummary(payload.data.summary??null)
+        snapshotRef.current=payload.data.snapshotAt??null
+      }
       setBalance(payload.data.currentBalance)
       setPage(payload.data.page)
       setTotalPages(payload.data.totalPages)
@@ -151,14 +170,16 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       requestIdRef.current += 1
       return
     }
-    rangeRef.current = 'today'
+    rangeRef.current = 'all'
+    categoryRef.current='all'
+    setCategory('all')
     customDateRef.current = ''
-    setRange('today')
+    setRange('all')
     setCustomDate('')
     setCalendarOpen(false)
     setCalendarMonth(getMonthKey(todayKey))
     setBalance(null)
-    void loadPage(1, true, 'today', '',recordId)
+    void loadPage(1, true, 'all', '',recordId,'all')
     return () => { requestIdRef.current += 1; controller.current?.abort() }
   }, [loadPage, open, todayKey, recordId])
 
@@ -206,6 +227,12 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
     setCalendarMonth(getMonthKey(dateKey))
     setCalendarOpen(false)
     void loadPage(1, true, 'date', dateKey)
+  }
+
+  function selectCategory(value:RegistrationFeeCategoryFilter){
+    categoryRef.current=value
+    setCategory(value)
+    void loadPage(1,true,rangeRef.current,customDateRef.current,null,value,Boolean(summary))
   }
 
   function openCalendar() {
@@ -296,6 +323,8 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
           </div>
         ) : null}
 
+        {!calendarOpen&&<RegistrationFeeSourceSummary category={category} summary={summary} range={range} dateKey={customDate}
+          onCategoryChange={selectCategory} loading={loading}/>}
         <div ref={listRef} className="growth-fee-history-list" role="list" aria-busy={loading || loadingMore} onScroll={handleListScroll}>
           {loading ? <p className="growth-fee-history-status">加载中…</p> : null}
           {!loading && !records.length && !error ? <p className="growth-fee-history-status">暂无挂号费记录</p> : null}
@@ -311,7 +340,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
           ))}
           {error ? <p className="growth-fee-history-error" role="alert">{error} <button type="button" onClick={()=>void loadPage(1,true,rangeRef.current,customDateRef.current,requestedRecordRef.current)}>重试</button></p> : null}
           {loadingMore ? <p className="growth-fee-history-status">加载更多…</p> : null}
-          {!loading && !loadingMore && !error && records.length && page < totalPages ? <p className="growth-fee-history-status">上拉加载更多</p> : null}
+          {!loading && !loadingMore && !error && records.length && page < totalPages ? <p className="growth-fee-history-status"><button type="button" onClick={()=>void loadPage(page+1,false)}>加载更多（也可上拉）</button></p> : null}
         </div>
       </section>
     </div>,

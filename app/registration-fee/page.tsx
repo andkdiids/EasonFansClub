@@ -13,7 +13,7 @@ export default async function RegistrationFeeHistoryPage({searchParams}:{searchP
 
   return (
     <main className="site-page-main flat-page mx-auto max-w-4xl px-4 py-6 sm:px-5 sm:py-8">
-      <RegistrationFeeHistoryClient initialData={data} />
+      <RegistrationFeeHistoryClient key={user.id} initialData={data} />
     </main>
   )
 }

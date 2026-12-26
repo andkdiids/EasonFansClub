@@ -1,0 +1,109 @@
+name: Registration fee source history isolated QA
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/registration-fee*.ts'
+      - 'app/api/points/history/**'
+      - 'app/registration-fee/**'
+      - 'components/RegistrationFee*.tsx'
+      - 'tests/registration-fee-history.http.integration.ts'
+      - 'tests/registration-fee-source-browser.test.ts'
+      - 'prisma/schema.prisma'
+      - '.github/workflows/registration-fee-history-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-mysql-http:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_fee_history_qa
+        ports:
+          - '127.0.0.1:33397:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33397/ecfc_fee_history_qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare fresh isolated schema and private test configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DATABASE_URL" == 'mysql://root@127.0.0.1:33397/ecfc_fee_history_qa' ]]
+          pnpm exec prisma generate
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/fee-schema.sql"
+          pnpm exec prisma db execute --file "$RUNNER_TEMP/fee-schema.sql" --schema prisma/schema.prisma
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),path=require('node:path')
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'fee-history-qa.json'),JSON.stringify({
+            databaseUrl:process.env.DATABASE_URL,baseUrl:'http://127.0.0.1:32197',
+            jwtSecret:crypto.randomBytes(32).toString('hex'),mobileSecret:crypto.randomBytes(32).toString('hex')
+          }),{mode:0o600})
+          NODE
+      - name: Execute actual authenticated history HTTP requests against MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          export FEE_HISTORY_QA_SECRET_FILE="$RUNNER_TEMP/fee-history-qa.json"
+          node <<'NODE'
+          const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process')
+          const config=JSON.parse(fs.readFileSync(process.env.FEE_HISTORY_QA_SECRET_FILE,'utf8'))
+          if(config.databaseUrl!=='mysql://root@127.0.0.1:33397/ecfc_fee_history_qa'||config.baseUrl!=='http://127.0.0.1:32197')throw Error('ISOLATED_QA_ONLY')
+          const log=fs.openSync(path.join(process.env.RUNNER_TEMP,'fee-history-api.log'),'a')
+          const child=spawn(process.execPath,['--max-old-space-size=1536','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32197'],{
+            detached:true,stdio:['ignore',log,log],env:{...process.env,NODE_ENV:'development',DATABASE_URL:config.databaseUrl,
+              JWT_SECRET:config.jwtSecret,MOBILE_ACCESS_TOKEN_SECRET:config.mobileSecret}
+          })
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'fee-history-api.pid'),String(child.pid));child.unref()
+          NODE
+          node <<'NODE'
+          ;(async()=>{for(let i=0;i<90;i++){try{const r=await fetch('http://127.0.0.1:32197/api/points/history',{signal:AbortSignal.timeout(5000)});if(r.status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error('ISOLATED_HTTP_NOT_READY')})().catch(e=>{console.error(e.name);process.exitCode=1})
+          NODE
+          pnpm exec tsx tests/registration-fee-history.http.integration.ts
+      - name: Stop only this job's isolated API
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/fee-history-api.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/fee-history-api.pid")" || true
+          fi
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      REGISTRATION_FEE_BROWSER_QA: '1'
+      REWARD_NOTICE_BROWSER_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/registration-fee-source-browser.test.ts tests/reward-notice-deep-link-browser.test.ts
