@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {chromium,webkit} from 'playwright'
 import {buildFixtureBundle,productionCss,serveShell} from './fixtures/post-detail-harness'
-const summary={"asOf":"2026-12-26T18:12:00.000Z","total":{"count":28,"income":200,"expense":17,"net":183},"sources":[{"category":"checkin","count":25,"income":179,"expense":7,"net":172},{"category":"prescription","count":1,"income":7,"expense":0,"net":7},{"category":"shun","count":2,"income":14,"expense":10,"net":4},{"category":"dailyActivity","count":0,"income":0,"expense":0,"net":0}]}
-const fixture="import {createRoot} from 'react-dom/client'\nimport {RegistrationFeeHistoryClient} from './app/registration-fee/RegistrationFeeHistoryClient'\nimport {GrowthPanel} from './components/GrowthPanel'\nimport {buildGrowthDockCache} from './lib/activity-dock-warm'\nconst summary={\"asOf\":\"2026-12-26T18:12:00.000Z\",\"total\":{\"count\":28,\"income\":200,\"expense\":17,\"net\":183},\"sources\":[{\"category\":\"checkin\",\"count\":25,\"income\":179,\"expense\":7,\"net\":172},{\"category\":\"prescription\",\"count\":1,\"income\":7,\"expense\":0,\"net\":7},{\"category\":\"shun\",\"count\":2,\"income\":14,\"expense\":10,\"net\":4},{\"category\":\"dailyActivity\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0}]}\nconst row=(id)=>({id,amount:7,sourceType:'DAILY_CHECK_IN',sourceLabel:'合成挂号 '+id,description:null,relatedId:null,createdAt:'2026-12-26T18:01:00.000Z',displayTime:'02:01'})\nconst initialData={currentBalance:501,records:Array.from({length:20},(_,i)=>row('initial-'+i)),page:1,pageSize:20,total:28,totalPages:2,summary,snapshotAt:summary.asOf,filter:{range:'all',category:'all',dateKey:null}}\nconst cache=buildGrowthDockCache()\ncache.overview={points:501,todayEarned:7,today:{complete:false,items:[],dateKey:'2026-12-27',total:0,completed:0,coreTotal:0,coreCompleted:0,bonusTotal:0,bonusCompleted:0,listTotal:0,listCompleted:0},passive:{items:[]},week:{completedDays:0,totalDays:7,milestones:[]},newLife:{items:[],completedCount:0,total:0},rewardRules:[]}\ncache.freshUntil=Date.now()+600000\ncreateRoot(document.getElementById('root')).render(globalThis.__feeHistoryFixtureMode==='dialog'?<GrowthPanel view=\"today\" cache={cache}/>:<RegistrationFeeHistoryClient initialData={initialData}/>)"
+const summary={"asOf":"2026-12-26T18:12:00.000Z","total":{"count":30,"income":23500,"expense":2200,"net":21300},"sources":[{"category":"checkin","count":25,"income":17900,"expense":700,"net":17200},{"category":"prescription","count":1,"income":700,"expense":0,"net":700},{"category":"shun","count":2,"income":1400,"expense":1000,"net":400},{"category":"dailyActivity","count":0,"income":0,"expense":0,"net":0},{"category":"event","count":2,"income":3500,"expense":500,"net":3000},{"category":"packet","count":0,"income":0,"expense":0,"net":0},{"category":"creator","count":0,"income":0,"expense":0,"net":0},{"category":"pharmacy","count":0,"income":0,"expense":0,"net":0},{"category":"market","count":0,"income":0,"expense":0,"net":0},{"category":"growth","count":0,"income":0,"expense":0,"net":0},{"category":"leaderboard","count":0,"income":0,"expense":0,"net":0},{"category":"entertainment","count":0,"income":0,"expense":0,"net":0},{"category":"redemption","count":0,"income":0,"expense":0,"net":0},{"category":"system","count":0,"income":0,"expense":0,"net":0},{"category":"other","count":0,"income":0,"expense":0,"net":0}]}
+const fixture="import {createRoot} from 'react-dom/client'\nimport {RegistrationFeeHistoryClient} from './app/registration-fee/RegistrationFeeHistoryClient'\nimport {GrowthPanel} from './components/GrowthPanel'\nimport {buildGrowthDockCache} from './lib/activity-dock-warm'\nconst summary={\"asOf\":\"2026-12-26T18:12:00.000Z\",\"total\":{\"count\":30,\"income\":23500,\"expense\":2200,\"net\":21300},\"sources\":[{\"category\":\"checkin\",\"count\":25,\"income\":17900,\"expense\":700,\"net\":17200},{\"category\":\"prescription\",\"count\":1,\"income\":700,\"expense\":0,\"net\":700},{\"category\":\"shun\",\"count\":2,\"income\":1400,\"expense\":1000,\"net\":400},{\"category\":\"dailyActivity\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"event\",\"count\":2,\"income\":3500,\"expense\":500,\"net\":3000},{\"category\":\"packet\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"creator\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"pharmacy\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"market\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"growth\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"leaderboard\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"entertainment\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"redemption\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"system\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0},{\"category\":\"other\",\"count\":0,\"income\":0,\"expense\":0,\"net\":0}]}\nconst row=(id)=>({id,amount:7,sourceType:'DAILY_CHECK_IN',sourceLabel:'合成挂号 '+id,description:'隔离测试流水说明',relatedId:null,createdAt:'2026-12-26T18:01:00.000Z',displayTime:'02:01'})\nconst initialData={currentBalance:501,records:Array.from({length:20},(_,i)=>row('initial-'+i)),page:1,pageSize:20,total:30,totalPages:2,summary,snapshotAt:summary.asOf,filter:{range:'all',category:'all',dateKey:null}}\nconst cache=buildGrowthDockCache()\ncache.overview={points:501,todayEarned:7,today:{complete:false,items:[],dateKey:'2026-12-27',total:0,completed:0,coreTotal:0,coreCompleted:0,bonusTotal:0,bonusCompleted:0,listTotal:0,listCompleted:0},passive:{items:[]},week:{completedDays:0,totalDays:7,milestones:[]},newLife:{items:[],completedCount:0,total:0},rewardRules:[]}\ncache.freshUntil=Date.now()+600000\ncreateRoot(document.getElementById('root')).render(globalThis.__feeHistoryFixtureMode==='dialog'?<GrowthPanel view=\"today\" cache={cache}/>:<RegistrationFeeHistoryClient initialData={initialData}/>)"
 
 test('both actual history entries share all-time source totals and combine date/category; paging keeps snapshot', {
   skip:process.env.REGISTRATION_FEE_BROWSER_QA!=='1',timeout:180_000,
@@ -12,7 +12,7 @@ test('both actual history entries share all-time source totals and combine date/
   for(const engine of [chromium,webkit]){
     const browser=await engine.launch()
     try{
-      for(const [width,theme] of [[320,'dark'],[390,'light'],[1280,'dark'],[1280,'light']] as const){
+      for(const [width,theme] of [[320,'light'],[320,'dark'],[390,'light'],[390,'dark'],[430,'light'],[430,'dark'],[1280,'light'],[1280,'dark']] as const){
         const ctx=await browser.newContext({viewport:{width,height:760},colorScheme:theme})
         try{
           await serveShell(ctx,css)
@@ -23,8 +23,8 @@ test('both actual history entries share all-time source totals and combine date/
             assert.equal(route.request().method(),'GET')
             requests.push(params)
             const cat=params.get('category')??'all',range=params.get('range')??'all',page=Number(params.get('page')??1)
-            const row=(id:string)=>({id,amount:7,sourceType:'DAILY_CHECK_IN',sourceLabel:'合成挂号 '+id,description:null,relatedId:null,createdAt:'2026-12-26T18:01:00.000Z'})
-            const total=cat==='checkin'?25:cat==='shun'?2:28
+            const row=(id:string)=>({id,amount:7,sourceType:'DAILY_CHECK_IN',sourceLabel:'合成挂号 '+id,description:'隔离测试流水说明',relatedId:null,createdAt:'2026-12-26T18:01:00.000Z'})
+            const total=cat==='checkin'?25:cat==='shun'?2:cat==='event'?2:30
             return route.fulfill({json:{ok:true,data:{currentBalance:501,records:Array.from({length:Math.min(20,total-(page-1)*20)},(_,i)=>row(range+'-'+cat+'-'+page+'-'+i)),
               total,page,pageSize:20,totalPages:Math.ceil(total/20),summary:params.get('summary')==='0'?null:summary,
               snapshotAt:summary.asOf,filter:{range,category:cat,dateKey:params.get('date')}}}})
@@ -36,26 +36,58 @@ test('both actual history entries share all-time source totals and combine date/
             await page.goto('http://post-qa.test/')
             await page.evaluate(({dark,dialog})=>{
               Reflect.set(globalThis,'__feeHistoryFixtureMode',dialog?'dialog':'page')
-              document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.theme=dark?'dark':'light'
+              document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.theme=dark?'midnight':'day';document.documentElement.style.colorScheme=dark?'dark':'light'
             },{dark:theme==='dark',dialog:mode==='?dialog'})
             await page.addScriptTag({content:js})
+            assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--surface-elevated').trim()),theme==='dark'?'#171f2a':'#fff')
           }
           await load('')
           await page.getByRole('heading',{name:'挂号费记录'}).waitFor()
           const panel=page.getByRole('region',{name:'挂号费来源统计'})
           await panel.waitFor()
-          assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+200/)
-          const dateFilters=page.getByRole('group',{name:'记录日期筛选'}).or(page.locator('.fee-history-page-dates'))
+          assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+23,500/)
+          const dateFilters=page.getByRole('combobox',{name:'挂号费记录日期'})
           const select=page.getByRole('combobox',{name:'挂号费来源类型'})
           assert.equal(await select.inputValue(),'all')
+          const assertCompact=async(scope:typeof page|ReturnType<typeof page.getByRole>)=>{
+            const filters=scope.getByRole('group',{name:'记录日期筛选'})
+            const dateBox=await filters.getByRole('combobox',{name:'挂号费记录日期'}).boundingBox()
+            const sourceBox=await filters.getByRole('combobox',{name:'挂号费来源类型'}).boundingBox()
+            assert(dateBox&&sourceBox&&Math.abs(dateBox.y-sourceBox.y)<2&&dateBox.height>=36&&sourceBox.height>=36)
+            const stats=scope.getByRole('region',{name:'挂号费来源统计'})
+            const measured=await stats.evaluate(el=>({overflow:el.scrollWidth>el.clientWidth+1,rows:[...el.querySelectorAll('.fee-source-summary-primary button')].map(node=>node.getBoundingClientRect().height)}))
+            assert.equal(measured.overflow,false)
+            assert.equal(measured.rows.length,4)
+            assert(measured.rows.every(height=>height>=36))
+            assert.equal(await filters.getByRole('combobox',{name:'挂号费来源类型'}).locator('option').count(),16)
+            const more=stats.getByRole('button',{name:'更多来源（11）'})
+            await more.click()
+            const extra=stats.locator('.fee-source-summary-more')
+            assert.equal(await extra.getByRole('button').count(),11)
+            assert.equal(await extra.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+            await extra.getByRole('button',{name:/活动中心/}).click()
+            assert.equal(await filters.getByRole('combobox',{name:'挂号费来源类型'}).inputValue(),'event')
+            assert.equal(await extra.getByRole('button',{name:/活动中心/}).getAttribute('aria-pressed'),'true')
+            assert.match(await stats.locator('.fee-source-summary-totals').innerText(),/\+3,500[\s\S]*-500[\s\S]*\+3,000/)
+            await stats.getByRole('button',{name:'收起来源'}).click()
+            assert.equal(await extra.count(),0)
+            const shun=stats.locator('.fee-source-summary-primary').getByRole('button',{name:/顺大师/})
+            await shun.click()
+            assert.equal(await shun.getAttribute('aria-pressed'),'true')
+            assert.equal(await filters.getByRole('combobox',{name:'挂号费来源类型'}).inputValue(),'shun')
+            assert.match(await stats.locator('.fee-source-summary-totals').innerText(),/\+1,400[\s\S]*-1,000[\s\S]*\+400/)
+            await filters.getByRole('combobox',{name:'挂号费来源类型'}).selectOption('all')
+          }
+          await assertCompact(page)
+          await page.getByText('合成挂号 all-all-1-0',{exact:true}).waitFor()
           await select.selectOption('shun')
           await page.getByText('合成挂号 all-shun-1-0',{exact:true}).waitFor()
-          assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+14[\s\S]*-10[\s\S]*\+4/)
+          assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+1,400[\s\S]*-1,000[\s\S]*\+400/)
           assert.equal(requests.at(-1)?.get('summary'),'0')
           assert.equal(requests.at(-1)?.get('asOf'),summary.asOf)
           await select.selectOption('checkin')
           await page.getByText('合成挂号 all-checkin-1-0',{exact:true}).waitFor()
-          await dateFilters.getByRole('button',{name:'今日',exact:true}).click()
+          await dateFilters.selectOption('today')
           await page.getByText('合成挂号 today-checkin-1-0',{exact:true}).waitFor()
           await page.getByRole('button',{name:'下一页',exact:true}).click()
           await page.getByText('合成挂号 today-checkin-2-0',{exact:true}).waitFor()
@@ -63,11 +95,27 @@ test('both actual history entries share all-time source totals and combine date/
           assert.equal(requests.at(-1)?.get('asOf'),summary.asOf)
           assert.equal(requests.at(-1)?.get('category'),'checkin')
           assert.equal(requests.at(-1)?.get('range'),'today')
-          assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+179/)
+          assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+17,900/)
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+          await dateFilters.selectOption('pick')
+          const pageDate=page.getByLabel('所选记录日期')
+          await pageDate.fill('2026-12-15')
+          await page.getByText('合成挂号 date-checkin-1-0',{exact:true}).waitFor()
+          assert.equal(requests.at(-1)?.get('date'),'2026-12-15')
+          assert.equal(requests.at(-1)?.get('category'),'checkin')
           await load('?dialog')
           await page.getByRole('button',{name:'挂号费记录'}).click()
           const dialog=page.getByRole('dialog',{name:'挂号费记录'})
+          await dialog.getByText('合成挂号 all-all-1-0',{exact:true}).waitFor()
+                    const baseline=await dialog.evaluate(el=>{
+            const shell=el.getBoundingClientRect(),header=el.querySelector('.growth-fee-history-header')!.getBoundingClientRect(),list=el.querySelector('.growth-fee-history-list')!.getBoundingClientRect()
+            return {top:Math.round(list.top-header.bottom),records:[...el.querySelectorAll('[role=listitem]')].filter(row=>{const r=row.getBoundingClientRect();return r.top>=list.top-.5&&r.bottom<=Math.min(list.bottom,shell.bottom)+.5}).length,visible:Math.round(list.height)}
+          })
+          console.log('FEE_HISTORY_GEOMETRY',engine.name(),width,theme,JSON.stringify(baseline))
+          if(process.env.FEE_UI_EVIDENCE&&engine===chromium&&(width===390||width===1280))await dialog.screenshot({path:process.env.FEE_UI_EVIDENCE+'/fee-'+width+'-'+theme+'.png'})
+          assert(baseline.top<=205,JSON.stringify(baseline))
+          assert(baseline.records>=5,JSON.stringify(baseline))
+          await assertCompact(dialog)
           await dialog.getByText('合成挂号 all-all-1-0',{exact:true}).waitFor()
           const modalSource=dialog.getByRole('combobox',{name:'挂号费来源类型'})
           assert.equal(await modalSource.inputValue(),'all')
@@ -75,7 +123,7 @@ test('both actual history entries share all-time source totals and combine date/
           await dialog.getByText('合成挂号 all-checkin-1-0',{exact:true}).waitFor()
           assert.equal(requests.at(-1)?.get('summary'),'0')
           assert.equal(requests.at(-1)?.get('asOf'),summary.asOf)
-          await dialog.getByRole('button',{name:'本周',exact:true}).click()
+          await dialog.getByRole('combobox',{name:'挂号费记录日期'}).selectOption('week')
           await dialog.getByText('合成挂号 week-checkin-1-0',{exact:true}).waitFor()
           const list=dialog.getByRole('list')
           await list.evaluate(el=>{el.scrollTop=el.scrollHeight})
@@ -85,8 +133,8 @@ test('both actual history entries share all-time source totals and combine date/
           assert.equal(requests.at(-1)?.get('category'),'checkin')
           assert.equal(requests.at(-1)?.get('range'),'week')
           assert.equal(await list.getByRole('listitem').count(),25)
-          assert.match(await dialog.locator('.fee-source-summary-totals').innerText(),/\+179/)
-          await dialog.getByRole('button',{name:'选择日期',exact:true}).click()
+          assert.match(await dialog.locator('.fee-source-summary-totals').innerText(),/\+17,900/)
+          await dialog.getByRole('combobox',{name:'挂号费记录日期'}).selectOption('pick')
           await dialog.getByRole('button',{name:'15',exact:true}).click()
           await dialog.getByText('合成挂号 date-checkin-1-0',{exact:true}).waitFor()
           assert.equal(requests.at(-1)?.get('range'),'date')
