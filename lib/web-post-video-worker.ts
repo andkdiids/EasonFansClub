@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {Transform, type Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
 import {makePostVideoCover} from './web-post-video-cover'
-import {withProcessedPostVideo, type VideoProcessingMetric} from './web-post-video-processor'
+import {MAX_VIDEO_ENCODE_WINDOW_MS, withProcessedPostVideo, type VideoProcessingMetric} from './web-post-video-processor'
 import type {Policy} from './web-post-video-policy'
 
 type Job = Readonly<{
@@ -22,6 +22,10 @@ type Tools = Parameters<typeof withProcessedPostVideo>[3]
 const idShape = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const safeRemainingMs = 180_000
 const networkDeadlineMs = 30_000
+// Reserve output probe/cover, provider writes and CAS time. The absolute job
+// encoding cutoff (210s) plus the tail window (90s) is below PM2's 360s
+// graceful shutdown. It is never extended by a retry inside this attempt.
+const encodeLeaseTailMs = 90_000
 const maxCoverSize = 512 * 1024
 
 /** Called one job at a time by the worker. All repository and storage writes use the claimed lease. */
@@ -39,6 +43,11 @@ export async function processClaimedPostVideo(job: Job, policy: Policy, tools: T
   if ((job.trimStartMs === null) !== (job.trimEndMs === null)) throw new Error('invalid_video_job_trim')
   const selection = job.trimStartMs !== null && job.trimEndMs !== null
     ? {startMs: job.trimStartMs, endMs: job.trimEndMs} : null
+  const startedAt = performance.now()
+  const remainingEncodeMs = () => Math.min(
+    MAX_VIDEO_ENCODE_WINDOW_MS - (performance.now() - startedAt),
+    job.leaseUntil.getTime() - now() - encodeLeaseTailMs,
+  )
   const temp = await mkdtemp(join(tmpdir(), 'ecfc-video-worker-'))
   const timeout = AbortSignal.timeout(networkDeadlineMs)
   let received = 0
@@ -55,7 +64,9 @@ export async function processClaimedPostVideo(job: Job, policy: Policy, tools: T
     }), createWriteStream(raw, {flags: 'wx', mode: 0o600}), {signal: timeout})
     })
     if (received !== job.reservedBytes) throw new Error('video_source_incomplete')
-    return await withProcessedPostVideo(raw, selection, policy, report ? {...tools, onTiming: report} : tools, async (output, measured) => {
+    return await withProcessedPostVideo(raw, selection, policy, {
+      ...tools, remainingEncodeMs, ...(report ? {onTiming: report} : {}),
+    }, async (output, measured) => {
       const prefix = 'web-post-video/ready/' + job.id + '/' + job.leaseToken + '/'
       const cover = join(temp, 'cover.webp')
       await timed('cover', () => makePostVideoCover(output, measured.durationMs, tools.ffmpeg, cover, job.coverTimeMs ?? null))

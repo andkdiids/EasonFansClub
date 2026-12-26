@@ -11,7 +11,33 @@ const exec = promisify(execFile)
 type Stream = Parameters<typeof canCopyCompatibleVideo>[0]['video'] & { codec_type?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; disposition?: { attached_pic?: number } }
 type Probe = { streams?: Stream[]; format?: { duration?: string; format_name?: string } }
 export type VideoProcessingMetric = 'sourceProbe' | 'outputProbe' | 'remux' | 'encode'
-type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number; compression?: VideoCompressionSettings; onTiming?: (stage: VideoProcessingMetric, milliseconds: number) => void }>
+type WorkerTools = Readonly<{ ffmpeg: string; ffprobe: string; timeoutMs: number; maxThreads: number; maxSourceDurationMs: number; compression?: VideoCompressionSettings; onTiming?: (stage: VideoProcessingMetric, milliseconds: number) => void; remainingEncodeMs?: () => number }>
+
+export const MAX_VIDEO_ENCODE_WINDOW_MS = 210_000
+
+/** Estimate only from server-verified source dimensions, frame rate and selected
+ * duration. Decoding high-resolution/high-frame-rate sources can dominate even
+ * when the final output is 1080p/30fps. No provider/client timeout is changed. */
+export function estimateVideoEncodeBudgetMs(source: {width: number; height: number; frameRate: number}, durationMs: number) {
+  if (![source.width, source.height, source.frameRate, durationMs].every(value => Number.isFinite(value) && value > 0)) {
+    throw new Error('invalid_video_encode_workload')
+  }
+  const complexity = Math.max(0.25, Math.min(8, source.width * source.height * source.frameRate / (1920 * 1080 * 30)))
+  return Math.min(MAX_VIDEO_ENCODE_WINDOW_MS, Math.ceil(30_000 + durationMs * (2 + 2 * complexity)))
+}
+
+/** The frame/audio overhang correction may render more than once: all renders
+ * share this monotonic budget and the worker's stricter lease/job deadline. */
+export function createVideoEncodeTimeout(source: {width: number; height: number; frameRate: number}, durationMs: number,
+  remainingWorkerMs: () => number, monotonicNow = () => performance.now()) {
+  const budgetMs = estimateVideoEncodeBudgetMs(source, durationMs)
+  const startedAt = monotonicNow()
+  return () => {
+    const remainingMs = Math.floor(Math.min(budgetMs - (monotonicNow() - startedAt), remainingWorkerMs()))
+    if (!Number.isSafeInteger(remainingMs) || remainingMs <= 0) throw new Error('video_encode_deadline')
+    return remainingMs
+  }
+}
 
 function rate(value: string | undefined) {
   const [n, d] = (value ?? '').split('/').map(Number)
@@ -79,7 +105,11 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       }
       if (copied) return await consume(output, copied.measured)
     }
+    const intendedDuration = trim.endMs - trim.startMs
+    const remainingEncodeTime = bin.remainingEncodeMs
+      ? createVideoEncodeTimeout(source.measured, intendedDuration, bin.remainingEncodeMs) : null
     async function render(durationMs: number) {
+      const timeoutMs = remainingEncodeTime?.() ?? bin.timeoutMs
       await timed('encode', () => exec(bin.ffmpeg, [
       '-y', '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
       '-threads', String(bin.maxThreads), '-ss', (trim.startMs / 1000).toFixed(3), '-i', inputPath,
@@ -89,9 +119,15 @@ export async function withProcessedPostVideo<T>(input: string, selection: { star
       '-c:v', 'libx264', '-threads', String(bin.maxThreads), '-preset', 'veryfast', '-crf', settings.enabled ? String(limits.crf) : '20',
       ...(settings.enabled ? ['-maxrate', String(limits.maxBitRate), '-bufsize', String(limits.maxBitRate * 2)] : []),
       '-pix_fmt', 'yuv420p', '-c:a', 'aac', ...(settings.enabled ? ['-b:a', String(limits.audioBitRate)] : []), '-movflags', '+faststart', '-fs', String(policy.maxBytes), output,
-    ], { windowsHide: true, timeout: bin.timeoutMs, maxBuffer: 256 * 1024 }))
+    ], {
+      windowsHide: true,
+      timeout: timeoutMs,
+      // A deadline aborts only this local, uncommitted rendition; never wait for
+      // a stuck encoder to flush partial output beyond the lease/job budget.
+      killSignal: 'SIGKILL',
+      maxBuffer: 256 * 1024,
+    }))
     }
-    const intendedDuration = trim.endMs - trim.startMs
     await render(intendedDuration)
     let result = await timed('outputProbe', () => probe(output, bin, true))
     const capMs = policy.maxDurationSeconds === null ? null : policy.maxDurationSeconds * 1_000
