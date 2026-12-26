@@ -27,7 +27,32 @@ import {
   type RenderedImageEditorCanvas,
 } from '@/lib/image-editor-browser'
 import { UiIcon } from '@/components/UiIcon'
-import editorStyles from './ImageEditor.module.css'
+// Globally loaded, uniquely scoped styles are also safe for SSR/Node imports.
+const editorStyles = {
+  iconButton: 'ecfc-image-editor-icon-button',
+  editor: 'ecfc-image-editor',
+  inline: 'ecfc-image-editor-inline',
+  overlay: 'ecfc-image-editor-overlay',
+  header: 'ecfc-image-editor-header',
+  cancel: 'ecfc-image-editor-cancel',
+  done: 'ecfc-image-editor-done',
+  canvasStage: 'ecfc-image-editor-canvas-stage',
+  historyControls: 'ecfc-image-editor-history-controls',
+  canvas: 'ecfc-image-editor-canvas',
+  strip: 'ecfc-image-editor-strip',
+  footer: 'ecfc-image-editor-footer',
+  tools: 'ecfc-image-editor-tools',
+  toolButton: 'ecfc-image-editor-tool-button',
+  toolIcon: 'ecfc-image-editor-tool-icon',
+  parameters: 'ecfc-image-editor-parameters',
+  selectInput: 'ecfc-image-editor-select-input',
+  parameterButton: 'ecfc-image-editor-parameter-button',
+  textField: 'ecfc-image-editor-text-field',
+  textInput: 'ecfc-image-editor-text-input',
+  swatch: 'ecfc-image-editor-swatch',
+  resetRow: 'ecfc-image-editor-reset-row',
+  reset: 'ecfc-image-editor-reset',
+} as const
 
 type ImageEditorProps = Readonly<{
   file: File
