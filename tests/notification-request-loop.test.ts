@@ -49,6 +49,6 @@ test('notification actions update local list and summary without forcing a route
   const client = read('app/notifications/NotificationsClient.tsx')
 
   assert.match(client, /setNotifications\(\(current\) => current\.map/)
-  assert.match(client, /await refreshUnreadSummary\(\)/)
+  assert.match(client, /await Promise\.all\(\[refreshNotifications\(\), refreshUnreadSummary\(\)\]\)/)
   assert.doesNotMatch(client, /router\.refresh\(\)/)
 })

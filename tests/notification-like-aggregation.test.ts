@@ -51,5 +51,6 @@ test('清除全部由服务端按当前用户全量删除，不依赖当前页 i
   assert.match(notificationsRoute, /EXPLICIT_CLEAR_INTENT_REQUIRED.*status: 400/)
   assert.match(notificationsRoute, /id: \{ in: ids \}, \.\.\.clearable/)
   assert.match(client, /body: JSON\.stringify\(\{ all: true \}\)/)
-  assert.match(client, /setPagination\(\(current\) => \(\{ \.\.\.current, page: 1, total: 0, totalPages: 1 \}\)\)/)
+  assert.match(client, /setNotifications\(\(current\) => current\.filter\(isPostReviewAggregate\)\)/)
+  assert.match(client, /await Promise\.all\(\[refreshNotifications\(\), refreshUnreadSummary\(\)\]\)/)
 })

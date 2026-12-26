@@ -19,10 +19,14 @@ test('post detail images use one stable horizontal carousel without enlarging sm
 test('notification cards use compact flow layout while retaining shared rendering', () => {
   const notifications = read('app/notifications/NotificationsClient.tsx')
 
-  assert.match(notifications, /notification-list-item group flex min-w-0 gap-2 rounded-sm border p-2\.5 transition sm:gap-2\.5 sm:p-3/)
-  assert.match(notifications, /<div className="mt-1 flex flex-wrap items-center justify-between gap-1\.5 pt-1">/)
+  const css = read('app/globals.css')
+  assert.match(notifications, /notification-list-item group min-w-0 transition/)
+  assert.match(css, /\.notification-center \.notification-list-item \{[^}]*grid-template-columns:36px minmax\(0,1fr\) auto;[^}]*min-height:64px/)
+  assert.match(notifications, /<div className="notification-meta">/)
+  assert.match(css, /\.notification-meta \{[^}]*flex-wrap:wrap/)
+  assert.match(css, /\.notification-center \.notification-icon-action \{ width:44px; height:44px;/)
   assert.doesNotMatch(notifications, /<div className="mt-auto flex flex-wrap items-center justify-between/)
-  assert.match(notifications, /<section className="notification-center space-y-3">/)
+  assert.match(notifications, /<section className="notification-center">/)
 })
 
 test('home module entry links share the >> label and no-movement hover rule', () => {

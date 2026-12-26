@@ -4,7 +4,7 @@ import { readRewardNoticeLink } from '@/lib/reward-notice-link'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { notificationNavigationMemory as listMemory, notificationReadMemory } from '@/lib/notification-navigation-memory'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SystemNotificationDialog } from '@/components/SystemNotificationDialog'
 import { NotificationReplyComposer, type NotificationReplyPayload } from '@/components/NotificationReplyComposer'
@@ -23,6 +23,7 @@ import { safeInternalPathOrNull } from '@/lib/url-safety'
 import { ANONYMOUS_LETTER_ENTRY_LABEL, CAPTURE_LETTER_ENTRY_LABEL, CAPTURE_RESULT_ENTRY_LABEL, isShunCaptureKind, isShunLetterNotification, SHUN_INVESTIGATE_ENTRY_LABEL, captureLetterHref, captureResultHref, shunInvestigationHref, shunLetterHref, shunRoundNotification } from '@/lib/shun-letter-notification'
 import type { FriendDockUser } from '@/lib/friend-types'
 import { getFriendDisplayName, normalizeFriendRemark } from '@/lib/friend-display-name'
+import { deriveFriendDockUnread } from '@/lib/friend-dock-unread'
 import { REPLY_MAX_LENGTH } from '@/lib/reply-length'
 
 // 系统类通知（使用网站 Logo 头像，而非用户头像或默认黑色方块）
@@ -51,7 +52,12 @@ function isBirthdayNotification(item: UnifiedNotification) {
  * - 返回 { label, action: 'dock' } 时渲染为打开好友/私信 Dock 的按钮；
  * - 返回 null 时该通知不展示智能入口（如无任何跳转目标的系统公告，仅可标记已读 / 清除）。
  */
+function isPostReviewAggregate(item: UnifiedNotification) {
+  return item.source === 'personal' && item.type === 'REVIEW' && (item.postReviewAggregate === true || item.key === 'post-review-aggregate:v2')
+}
+
 function getSmartEntry(item: UnifiedNotification): { label: string; href?: string; action?: 'dock' } | null {
+  if (isPostReviewAggregate(item)) return { label: '前往审核', href: '/admin/review?type=post' }
   if (item.source === 'personal' && readRewardNoticeLink(item.link)) return {label:'查看挂号费记录',href:item.link!}
   if (item.key?.startsWith('post-publication-failure:')) {
     const prefix = '/admin/posts/publication-events?postId='
@@ -146,18 +152,13 @@ const typeIcon: Record<string, string> = {
   review: '✓',
 }
 
+const notificationTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+})
+
 function formatTime(value: Date | string) {
-  const date = value instanceof Date ? value : new Date(value)
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date)
+  return notificationTimeFormatter.format(value instanceof Date ? value : new Date(value))
 }
-
-
 
 // 通知来源标签：基于真实 replyTarget.kind（由 lib/notifications 根据通知数据推导），
 // 不依赖文案猜测。需求要求展示的范围为「帖子回复 / 评论回复 / 留言墙」，
@@ -334,6 +335,23 @@ function incrementUnreadSummary(base: UnreadSummary, items: UnifiedNotification[
   return mergeUnreadSummary(base, items, 1)
 }
 
+type NoticeRowProps = {
+  item: UnifiedNotification
+  render: (item: UnifiedNotification) => ReactNode
+  updating: boolean
+  replying: boolean
+  sending: string | null
+  draft: string
+  replyStatus: string
+  likePending: boolean
+  category: NotificationCategory
+  siteLogoUrl?: string | null
+}
+
+const MemoizedNoticeRow = memo(function MemoizedNoticeRow({ item, render }: NoticeRowProps) {
+  return render(item)
+})
+
 export function NotificationsClient({
   viewerId,
   initialNotifications,
@@ -362,13 +380,19 @@ export function NotificationsClient({
   searchParamsStringRef.current = searchParamsString
   const { summary: sharedSummary, summaryAvailable, updateSummary, refresh: refreshUnreadSummary } = useNotificationSummary()
   const [notifications, setNotifications] = useState(initialNotifications)
+  const notificationsRef = useRef(notifications)
+  notificationsRef.current = notifications
+  const accountRetiredRef = useRef(false)
+  const [reviewDenied, setReviewDenied] = useState(false)
+  const reviewAllowed = canReview && !reviewDenied
   const [pagination, setPagination] = useState(initialPagination)
   const unreadSummary = sharedSummary
+  const dockUnread = deriveFriendDockUnread(sharedSummary, summaryAvailable, null).combined
   const visibleUnreadCount = notifications.filter((item) => !isNotificationRead(item)).length
   const unreadCount = summaryAvailable && unreadSummary.total >= visibleUnreadCount ? unreadSummary.total : null
   const initialVisibleCategory = initialCategory === 'review' && !canReview ? 'all' : initialCategory
   const parsedCategory = parseNotificationCategory(searchParams.get('category'))
-  const activeCategory = parsedCategory === 'review' && !canReview ? 'all' : parsedCategory
+  const activeCategory = parsedCategory === 'review' && !reviewAllowed ? 'all' : parsedCategory
   const [isSwitchingList, setIsSwitchingList] = useState(false)
   const lastVisitedPage = useRef(new Map<NotificationCategory, number>())
   const scrollByView = useRef(new Map<NotificationCategory, number>())
@@ -382,6 +406,11 @@ export function NotificationsClient({
 
   const [isUpdating, setIsUpdating] = useState(false)
   const [replyingKey, setReplyingKey] = useState<string | null>(null)
+  const retainedReplyKeyRef = useRef<string | null>(null)
+  const replyingKeyRef = useRef(replyingKey)
+  replyingKeyRef.current = replyingKey
+  const listAnchorRef = useRef<{ key: string; y: number } | null>(null)
+  const tabsRef = useRef<HTMLDivElement>(null)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({})
   const [sendingReply, setSendingReply] = useState<string | null>(null)
@@ -411,7 +440,16 @@ export function NotificationsClient({
     actorProfileRequestRef.current?.controller.abort()
   }, [])
 
-  const mergeServerNotifications = useCallback((serverNotifications: UnifiedNotification[], nextPagination?: NotificationPagination) => {
+  const mergeServerNotifications = useCallback((serverNotifications: UnifiedNotification[], nextPagination?: NotificationPagination, preservePosition = false) => {
+    if (accountRetiredRef.current) return
+    const keepOrder = preservePosition && (window.scrollY > 80 || replyingKeyRef.current !== null || retainedReplyKeyRef.current !== null)
+    if (keepOrder) {
+      const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-notification-key]'))
+      const preferred = rows.find(row => row.dataset.notificationKey === replyingKeyRef.current && row.getBoundingClientRect().top >= 0)
+      const firstVisible = rows.find(row => row.getBoundingClientRect().top >= 90 && row.getBoundingClientRect().top < window.innerHeight)
+      const anchor = preferred || firstVisible
+      if (anchor?.dataset.notificationKey) listAnchorRef.current = { key: anchor.dataset.notificationKey, y: anchor.getBoundingClientRect().top }
+    }
     const merged = filterDismissedSystemNotifications(viewerId, serverNotifications).map((item) => {
       const key = notificationReadKey(item)
       if (isNotificationRead(item)) {
@@ -424,9 +462,55 @@ export function NotificationsClient({
         ? { ...item, isRead: true, read: true, readAt: optimisticReadAt }
         : item
     })
-    setNotifications(merged)
+    setNotifications((current) => {
+      // Keep the current viewport's surviving IDs in place. The server still
+      // decides which rows exist; never keep an unverified or inaccessible row.
+      const unique = new Map(merged.map(item => [notificationKey(item), item]))
+      const before = new Map(current.map(item => [notificationKey(item), item]))
+      const keys = keepOrder
+        ? [...current.map(notificationKey).filter(key => unique.has(key)), ...Array.from(unique.keys()).filter(key => !before.has(key))]
+        : Array.from(unique.keys())
+      const next = keys.map(key => {
+        const item = unique.get(key)!
+        const previous = before.get(key)
+        return previous && JSON.stringify(previous) === JSON.stringify(item) ? previous : item
+      })
+      if (next.length === current.length && next.every((item, index) => item === current[index])) {
+        listAnchorRef.current = null
+        return current
+      }
+      return next
+    })
     if (nextPagination) setPagination(nextPagination)
   }, [viewerId])
+
+  useLayoutEffect(() => {
+    const anchor = listAnchorRef.current
+    if (!anchor) return
+    listAnchorRef.current = null
+    const node = Array.from(document.querySelectorAll<HTMLElement>('[data-notification-key]')).find(row => row.dataset.notificationKey === anchor.key)
+    if (node) {
+      const delta = node.getBoundingClientRect().top - anchor.y
+      if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'auto' })
+    }
+  }, [notifications])
+
+  useEffect(() => {
+    const retire = () => {
+      accountRetiredRef.current = true
+      retainedReplyKeyRef.current = null
+      notificationListRequestRef.current?.controller.abort()
+      notificationListRequestSequenceRef.current += 1
+      setNotifications([])
+      setReplyingKey(null)
+      setReplyDrafts({})
+      setSelectedActor(null)
+      setSelectedSystemNotification(null)
+      setClearConfirm(null)
+    }
+    window.addEventListener('ecfc:account-view-invalidated', retire)
+    return () => window.removeEventListener('ecfc:account-view-invalidated', retire)
+  }, [])
 
   const currentPage = Math.max(1, Number.parseInt(new URLSearchParams(searchParamsString).get('page') || '1', 10) || 1)
   const buildNotificationHref = useCallback((page: number, category = activeCategory) => {
@@ -442,6 +526,7 @@ export function NotificationsClient({
   const viewKey = String(currentPage) + ':' + activeCategory
 
   const refreshNotifications = useCallback(() => {
+    if (accountRetiredRef.current) return Promise.resolve()
     const requestKey = `${currentPage}:${activeCategory}`
     if (notificationListRequestRef.current?.key === requestKey) return notificationListRequestRef.current.promise
     notificationListRequestRef.current?.controller.abort()
@@ -451,7 +536,7 @@ export function NotificationsClient({
     const controller = new AbortController()
     const request = (async () => {
       try {
-        const params = new URLSearchParams({ page: String(currentPage), pageSize: String(NOTIFICATION_LIST_PAGE_SIZE) })
+        const params = new URLSearchParams({ page: String(currentPage), pageSize: String(NOTIFICATION_LIST_PAGE_SIZE), order: 'time' })
         if (activeCategory !== 'all') params.set('category', activeCategory)
         const response = await fetch(`/api/notifications?${params.toString()}`, {
           cache: 'no-store',
@@ -469,6 +554,16 @@ export function NotificationsClient({
         } | null
         if (requestSequence !== notificationListRequestSequenceRef.current || listMemory.generationFor(viewerId) !== memoryGeneration) return
         if (!response.ok) {
+          if (response.status === 403 && activeCategory === 'review') {
+            // A revoked permission is not a transient network error: never
+            // leave a previously authorized reviewer snapshot on screen.
+            listMemory.invalidate(() => true)
+            setNotifications([])
+            setReviewDenied(true)
+            setReplyingKey(null)
+            setReplyDrafts({})
+            return
+          }
           // Keep the last successfully rendered list visible while exposing the
           // failure. Pagination is reset below so stale navigation is hidden.
           setPagination({ page: 1, pageSize: NOTIFICATION_LIST_PAGE_SIZE, total: 0, totalPages: 1 })
@@ -495,7 +590,33 @@ export function NotificationsClient({
           const nextPagination = typeof data.page === 'number' && typeof data.pageSize === 'number' && typeof data.total === 'number' && typeof data.totalPages === 'number'
             ? { page: data.page, pageSize: data.pageSize, total: data.total, totalPages: data.totalPages }
             : undefined
-          mergeServerNotifications(data.notifications, nextPagination)
+          let displayRows = data.notifications
+          const editingKey = replyingKeyRef.current || retainedReplyKeyRef.current
+          // A newly-arrived notification can push the active composer across
+          // an offset page boundary. Verify it in at most two adjacent pages
+          // before retaining the row; never carry a denied/deleted snapshot.
+          if (editingKey && !data.degraded && nextPagination &&
+              !displayRows.some(row => notificationKey(row) === editingKey) &&
+              notificationsRef.current.some(row => notificationKey(row) === editingKey)) {
+            const adjacentPages = [nextPagination.page + 1, nextPagination.page - 1].filter(page => page >= 1 && page <= nextPagination.totalPages)
+            for (const adjacentPage of adjacentPages) {
+              try {
+                const adjacentParams = new URLSearchParams(params)
+                adjacentParams.set('page', String(adjacentPage))
+                const adjacent = await fetch(`/api/notifications?${adjacentParams.toString()}`, { cache: 'no-store', signal: controller.signal })
+                if (!adjacent.ok) continue
+                const adjacentData = await adjacent.json() as { notifications?: UnifiedNotification[]; failed?: boolean; degraded?: boolean }
+                if (!Array.isArray(adjacentData.notifications) || adjacentData.failed || adjacentData.degraded) continue
+                const verified = adjacentData.notifications.find(row => notificationKey(row) === editingKey && row.replyTarget && !row.replyDisabledReason)
+                if (verified && (replyingKeyRef.current === editingKey || retainedReplyKeyRef.current === editingKey)) {
+                  displayRows = [...displayRows, verified]
+                  break
+                }
+              } catch { if (controller.signal.aborted) return }
+            }
+          }
+          if (requestSequence !== notificationListRequestSequenceRef.current || listMemory.generationFor(viewerId) !== memoryGeneration) return
+          mergeServerNotifications(displayRows, nextPagination, true)
           if (!data.degraded && nextPagination && nextPagination.page === currentPage) {
             listMemory.put(viewerId, memoryGeneration, requestKey, { items: data.notifications, pagination: nextPagination, validatedAt: Date.now() })
           }
@@ -643,10 +764,21 @@ export function NotificationsClient({
     review: unreadSummary.review,
   } satisfies Record<NotificationCategory, number>) : null, [summaryAvailable, unreadSummary])
 
+  const visibleUnreadByCategory = useMemo(() => {
+    const counts: Partial<Record<NotificationCategory, number>> = { all: 0 }
+    for (const row of notifications) {
+      if (isNotificationRead(row)) continue
+      counts.all = (counts.all || 0) + 1
+      const category = parseNotificationCategory(row.category)
+      if (category !== 'all') counts[category] = (counts[category] || 0) + 1
+    }
+    return counts
+  }, [notifications])
+
   const displayCategoryCount = (category: NotificationCategory) => {
     const count = categoryCounts?.[category]
     if (count === undefined) return '—'
-    const visible = notifications.filter((item) => (category === 'all' || item.category === category) && !isNotificationRead(item)).length
+    const visible = visibleUnreadByCategory[category] || 0
     return visible > count ? '待同步' : count
   }
 
@@ -666,8 +798,8 @@ export function NotificationsClient({
     }
   }, [categoryCounts])
   const visibleCategories = useMemo(
-    () => (Object.keys(categoryLabels) as NotificationCategory[]).filter((category) => canReview || category !== 'review'),
-    [canReview],
+    () => (Object.keys(categoryLabels) as NotificationCategory[]).filter((category) => reviewAllowed || category !== 'review'),
+    [reviewAllowed],
   )
 
   const filteredNotifications = useMemo(() => {
@@ -683,6 +815,7 @@ export function NotificationsClient({
       if (initialSnapshotAt !== undefined && Date.now() - initialSnapshotAt > revalidateAfter) void refreshNotifications()
       return
     }
+    retainedReplyKeyRef.current = null
     notificationListRequestRef.current?.controller.abort()
     notificationListRequestRef.current = null
     notificationListRequestSequenceRef.current += 1
@@ -702,7 +835,7 @@ export function NotificationsClient({
   }, [activeCategory, currentPage, initialSnapshotAt, mergeServerNotifications, refreshNotifications, viewerId, viewKey])
 
   useEffect(() => {
-    if (document.visibilityState !== 'visible' || isSwitchingList) return
+    if (document.visibilityState !== 'visible' || isSwitchingList || loadError) return
     const needsSummarySync = dirtyCategories.current.delete(activeCategory)
     const count = categoryCounts?.[activeCategory]
     const visibleUnread = notifications.filter(item => !isNotificationRead(item)).length
@@ -717,8 +850,9 @@ export function NotificationsClient({
       notificationListRequestSequenceRef.current += 1
       pending.controller.abort()
     }
+    if (unseenMismatch) void refreshUnreadSummary()
     if (needsSummarySync || unseenMismatch) void refreshNotifications()
-  }, [activeCategory, categoryCounts, currentPage, isSwitchingList, notifications, pagination.total, pagination.totalPages, refreshNotifications, viewerId, viewKey])
+  }, [activeCategory, categoryCounts, currentPage, isSwitchingList, loadError, notifications, pagination.total, pagination.totalPages, refreshNotifications, refreshUnreadSummary, viewerId, viewKey])
   useEffect(() => {
     if (isSwitchingList) return
     const top = scrollByView.current.get(activeCategory) || 0
@@ -726,6 +860,16 @@ export function NotificationsClient({
     const frame = window.requestAnimationFrame(() => window.scrollTo({ top, behavior: 'auto' }))
     return () => window.cancelAnimationFrame(frame)
   }, [activeCategory, isSwitchingList, viewKey])
+
+  useLayoutEffect(() => {
+    const tabs = tabsRef.current
+    const selected = tabs?.querySelector<HTMLElement>('[aria-current="true"]')
+    if (!tabs || !selected) return
+    const box = tabs.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < box.left) tabs.scrollLeft -= box.left - tab.left
+    else if (tab.right > box.right) tabs.scrollLeft += tab.right - box.right
+  }, [activeCategory])
 
   function goToPage(nextPage: number) {
     const safePage = Math.min(Math.max(1, Math.trunc(nextPage) || 1), Math.max(1, pagination.totalPages))
@@ -791,6 +935,7 @@ export function NotificationsClient({
   }
 
   async function markRead(item: UnifiedNotification): Promise<boolean> {
+    if (accountRetiredRef.current) return false
     if (isNotificationRead(item)) return true
 
     listMemory.invalidate(() => true)
@@ -819,6 +964,7 @@ export function NotificationsClient({
         keepalive: true,
       })
       const data = await response.json().catch(() => null) as NotificationReadResponse | null
+      if (accountRetiredRef.current) return false
       if (!response.ok || data?.ok !== true) {
         optimisticReadRef.current.delete(itemKey)
         removePersistedOptimisticRead(viewerId, itemKey)
@@ -957,6 +1103,7 @@ export function NotificationsClient({
   }
 
   async function sendDirectReply(item: UnifiedNotification, payload: NotificationReplyPayload) {
+    if (accountRetiredRef.current) return
     const key = `${item.source}:${item.id}`
     const target = item.replyTarget
     const content = payload.content.trim()
@@ -989,7 +1136,9 @@ export function NotificationsClient({
         body: JSON.stringify(request.body),
       })
       const data = await response.json().catch(() => ({})) as { message?: string }
+      if (accountRetiredRef.current) return
       if (!response.ok) throw new Error(data.message || '回复失败，请稍后重试')
+      retainedReplyKeyRef.current = key
       await markRead(item)
       setReplyDrafts((current) => ({ ...current, [key]: '' }))
       setReplyingKey(null)
@@ -1014,7 +1163,7 @@ export function NotificationsClient({
   }
 
   async function markBatchRead(category?: NotificationCategory) {
-    if (categoryReadPending.current) return
+    if (accountRetiredRef.current || categoryReadPending.current) return
     categoryReadPending.current = true
     const setPending = category ? setIsMarkingCategoryRead : setIsMarkingAllRead
     setPending(true)
@@ -1023,6 +1172,7 @@ export function NotificationsClient({
       const url = category ? '/api/notifications/read-all?category=' + encodeURIComponent(category) : '/api/notifications/read-all'
       const response = await fetch(url, { method: 'POST', keepalive: true })
       const data = await response.json().catch(() => null) as { ok?: boolean } | null
+      if (accountRetiredRef.current) return
       if (!response.ok || data?.ok !== true) throw new Error('read-batch-failed')
 
       // Do not guess which IDs were read, or reset the summary to zero.
@@ -1041,6 +1191,9 @@ export function NotificationsClient({
   }
 
   async function clearNotifications(items: UnifiedNotification[], clearAll = false): Promise<boolean> {
+    if (accountRetiredRef.current) return false
+    items = items.filter(item => !isPostReviewAggregate(item))
+    if (!clearAll && !items.length) return true
     listMemory.invalidate(() => true)
     // A list request started before the delete must not be allowed to put its
     // stale response back into the client after the delete succeeds.
@@ -1054,29 +1207,18 @@ export function NotificationsClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ all: true }),
       })
-      if (!response.ok) return false
+      if (!response.ok || accountRetiredRef.current) return false
       const data = await response.json().catch(() => null) as { systemIds?: unknown } | null
+      if (accountRetiredRef.current) return false
       const systemIds = Array.isArray(data?.systemIds)
         ? data.systemIds.filter((id): id is string => typeof id === 'string')
         : []
       rememberDismissedSystemIds(viewerId, systemIds)
-      setNotifications([])
-      setPagination((current) => ({ ...current, page: 1, total: 0, totalPages: 1 }))
-      updateSummary((current) => ({
-        ...current,
-        notifications: 0,
-        system: 0,
-        replies: 0,
-        likes: 0,
-        wall: 0,
-        feedbackReplies: 0,
-        feedback: 0,
-        friendRequests: 0,
-        review: 0,
-        total: 0,
-      }))
+      // The backend protects the live review todo even from "clear all".
+      // Never zero the shared summary or discard that row locally.
+      setNotifications((current) => current.filter(isPostReviewAggregate))
       if (currentPage !== 1) router.replace(buildNotificationHref(1), { scroll: false })
-      await refreshUnreadSummary()
+      await Promise.all([refreshNotifications(), refreshUnreadSummary()])
       return true
     }
 
@@ -1087,7 +1229,7 @@ export function NotificationsClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: personalIds }),
       })
-      if (!response.ok) return false
+      if (!response.ok || accountRetiredRef.current) return false
     }
     const systemIds = items.filter((item) => item.source === 'system').map((item) => item.id)
     if (systemIds.length) {
@@ -1096,14 +1238,14 @@ export function NotificationsClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: systemIds.map((id) => ({ id, source: 'system' })) }),
       })
-      if (!response.ok) return false
+      if (!response.ok || accountRetiredRef.current) return false
       rememberDismissedSystemIds(viewerId, systemIds)
     }
     const keys = new Set(items.map((item) => `${item.source}:${item.id}`))
     setNotifications((current) => current.filter((item) => !keys.has(`${item.source}:${item.id}`)))
     // 删除未读通知时未读数同步减少（删除已读通知不影响），随后由服务端汇总校正。
     updateSummary((current) => decrementUnreadSummary(current, items))
-    await refreshUnreadSummary()
+    await Promise.all([refreshNotifications(), refreshUnreadSummary()])
     return true
   }
 
@@ -1174,13 +1316,14 @@ export function NotificationsClient({
     const isGlobalPointsGrant = item.key?.startsWith('global-points-grant:') === true
     const isReplyNotification = item.type === 'REPLY' || item.category === 'feedback'
     const replyPreview = item.replyPreview?.trim() || null
-    const fallbackContent = item.content?.trim() || null
+    const protectedReview = isPostReviewAggregate(item)
+    const fallbackContent = protectedReview && typeof item.pendingPostCount === 'number' && item.pendingPostCount > 0
+      ? `当前有 ${item.pendingPostCount} 条帖子待审核`
+      : item.content?.trim() || null
     const displayReplyPreview = replyPreview || fallbackContent
     const canDirectReply = isReplyNotification && Boolean(item.replyTarget && !item.replyDisabledReason)
     const smartEntry = getSmartEntry(item)
-    // 生日通知轻微视觉强调：浅色背景 + 左侧主题色边框（保持扁平简洁 Windows 风格）
-    const emphasisClass = isBirthday && !isNotificationRead(item) ? 'border-l-4 border-l-sky-400 bg-sky-50/70' : ''
-    const titleClass = isNotificationRead(item) ? 'font-bold text-slate-700' : 'font-black text-slate-950'
+    const titleClass = isNotificationRead(item) ? 'font-semibold' : 'font-extrabold'
     // 生日通知分类文字显示为「今日」（仅前端展示，不动数据库枚举）
     const displayLabel = (isBirthday ? '今日' : item.typeLabel)?.trim() || null
     const hasDisplayLabel = Boolean(displayLabel?.trim())
@@ -1191,7 +1334,7 @@ export function NotificationsClient({
     // 回复通知标题优化：移除固定标题（如「你的帖子有新回复」），直接用「用户名：回复内容」作为主标题，
     // 复用原通知标题的字号/字重/视觉位置，回复内容最多两行、超出省略。
     const isReplyTitleOptimization = item.type === 'REPLY' && Boolean(displayReplyPreview)
-    const titleContent = isReplyTitleOptimization
+    const titleContent = protectedReview ? '新帖子待审核' : isReplyTitleOptimization
       ? `${displayActorName ? `${displayActorName}：` : ''}${displayReplyPreview}`
       : item.title
 
@@ -1206,7 +1349,7 @@ export function NotificationsClient({
     }
 
     return (
-      <div key={itemKey} id={`notification-${item.id}`} className="notification-feed-row relative scroll-mt-20">
+      <div key={itemKey} id={`notification-${item.id}`} data-notification-key={itemKey} className="notification-feed-row relative">
         <article
           role={target ? 'link' : 'button'}
           tabIndex={0}
@@ -1218,16 +1361,16 @@ export function NotificationsClient({
               handleCardActivate()
             }
           }}
-          className={`notification-list-item group flex min-w-0 gap-2 rounded-sm border p-2.5 transition sm:gap-2.5 sm:p-3 ${
+          className={`notification-list-item group min-w-0 transition ${
             isNotificationRead(item) ? 'is-read' : 'is-unread'
-          } ${emphasisClass} ${target || systemNotification ? 'cursor-pointer' : ''}`}
+          } ${target || systemNotification ? 'cursor-pointer' : ''}`}
         >
           {/* 头像区 */}
-          <div className="relative shrink-0">
+          <div className="notification-avatar relative shrink-0">
             {systemLike ? (
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200 sm:h-9 sm:w-9">
                 {siteLogoUrl ? (
-                  <img src={publicImageVariantUrl(siteLogoUrl, 'thumb-sm') || siteLogoUrl} alt="私家E院" className="h-full w-full object-contain" />
+                  <img src={publicImageVariantUrl(siteLogoUrl, 'thumb-sm') || siteLogoUrl} alt="私家E院" loading="lazy" decoding="async" className="h-full w-full object-contain" />
                 ) : (
                   <span className="ecfc-brand-icon" aria-hidden>Ｅ</span>
                 )}
@@ -1272,15 +1415,65 @@ export function NotificationsClient({
             {isUserReward ? <span className="absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full border-2 border-white bg-emerald-100 text-[10px] font-black text-emerald-700">＋</span> : null}
           </div>
 
-          {/* 内容区：标题 + 正文 + 智能入口 */}
-          <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {hasDisplayLabel ? <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-black text-brand-700 ring-1 ring-sky-100">{displayLabel}</span> : null}
-              {/* 来源标签：与「未读」并列展示，但用中性描边样式与阅读状态（实心天蓝）明确区分，避免混淆通知来源与已读状态。 */}
-              {sourceLabel ? <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-black text-slate-500 ring-1 ring-slate-200">{sourceLabel}</span> : null}
-              {unreadLabel ? <span className="rounded-full bg-sky-500 px-2 py-0.5 text-[10px] font-black text-white">{unreadLabel}</span> : null}
+          <div className="notification-content min-w-0">
+            <h2 className={`notification-title mt-0.5 break-words ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>
+              {unreadLabel ? <span className="notification-unread-dot" role="img" aria-label={unreadLabel} /> : null}
+              {titleContent}
+            </h2>
+            {isReplyNotification && displayReplyPreview && !isReplyTitleOptimization ? (
+              <p className="notification-reply-preview mt-0.5 break-words text-xs font-bold leading-4 text-slate-600">
+                {replyPreview && displayActorName ? <span className="font-black text-slate-700">{displayActorName}：</span> : null}
+                {displayReplyPreview}
+              </p>
+            ) : !isReplyNotification && fallbackContent ? (
+              <p className={`notification-summary mt-0.5 whitespace-pre-wrap break-words ${isUserReward || isTopicTaskReview ? '' : 'line-clamp-2'}`}>{fallbackContent}</p>
+            ) : null}
+            {item.activityTitle ? <p className="mt-1 text-xs font-black text-violet-700">活动：{item.activityTitle}</p> : null}
+            {item.imageUrl ? <div className="mt-2 max-w-full" onClick={(event) => event.stopPropagation()}><ImageViewer src={item.imageUrl} alt={`${isGlobalPointsGrant ? '挂号费发放' : item.activityTitle || '活动'}通知图片`} imageClassName="max-h-40 w-full rounded-lg object-contain" buttonClassName="block max-w-full cursor-zoom-in overflow-hidden rounded-lg bg-slate-50 text-left" /></div> : null}
+            <div className="notification-meta">
+              <time className="notification-time">{formatTime(protectedReview && item.postReviewUpdatedAt ? item.postReviewUpdatedAt : item.createdAt)}</time>
+              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel && !protectedReview ? <span className="notification-source-label">{displayLabel}</span> : null}
+              {item.actorRole ? <span className="notification-source-label"><strong>{item.actorName || '私家E院'}</strong> {item.actorRole}</span> : null}
+              {smartEntry?.action === 'dock' ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void markRead(item)
+                  window.dispatchEvent(new Event('friend-dock:open'))
+                }}
+                className="notification-inline-action notification-smart-entry"
+              >
+                {smartEntry.label} →
+              </button>
+            ) : smartEntry?.href ? (
+              <Link
+                href={smartEntry.href}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  openNotification(event, item)
+                }}
+                className="notification-inline-action notification-smart-entry"
+              >
+                {smartEntry.label} →
+              </Link>
+            ) : null}
+              {canDirectReply ? (
+                  <button
+                    type="button"
+                    aria-expanded={replyingKey === itemKey}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      // A successful reply marks this exact item read; opening never does.
+                      setReplyingKey((current) => current === itemKey ? null : itemKey)
+                    }}
+                    className="notification-plain-action notification-paired-action notification-quick-reply"
+                  >
+                    直接回复
+                  </button>
+                ) : null}
               <div className="notification-card-heart">
-                {item.replyLikeTargetId ? (
+                {/* 后端只会对可访问的点赞目标下发该字段，继续保留原有交互和权限控制。 */}{item.replyLikeTargetId ? (
                   <button
                     type="button"
                     disabled={commentLikePending.has(itemKey)}
@@ -1292,7 +1485,7 @@ export function NotificationsClient({
                       event.stopPropagation()
                       void toggleReplyLike(item)
                     }}
-                    className={`inline-flex min-h-8 items-center gap-1 rounded-sm border px-2.5 py-1 text-[11px] font-black ${
+                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${
                       item.replyLikeState?.liked
                         ? 'border-rose-200 bg-rose-50 text-rose-600'
                         : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
@@ -1304,98 +1497,38 @@ export function NotificationsClient({
                 ) : null}
               </div>
             </div>
-            {item.actorRole ? <p className="flex items-center gap-2 text-xs text-slate-500"><strong>{item.actorName || '私家E院'}</strong><span>{item.actorRole}</span></p> : null}
-            <h2 className={`notification-title mt-0.5 break-words text-sm sm:text-base ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>{titleContent}</h2>
-            {isReplyNotification && displayReplyPreview && !isReplyTitleOptimization ? (
-              <p className="notification-reply-preview mt-0.5 break-words text-xs font-bold leading-4 text-slate-600">
-                {replyPreview && displayActorName ? <span className="font-black text-slate-700">{displayActorName}：</span> : null}
-                {displayReplyPreview}
-              </p>
-            ) : !isReplyNotification && fallbackContent ? (
-              <p className={`mt-0.5 whitespace-pre-wrap break-words text-xs font-bold leading-4 text-slate-600 ${isUserReward || isTopicTaskReview ? '' : 'line-clamp-2'}`}>{fallbackContent}</p>
-            ) : null}
-            {item.activityTitle ? <p className="mt-1 text-xs font-black text-violet-700">活动：{item.activityTitle}</p> : null}
-            {item.imageUrl ? <div className="mt-2 max-w-full" onClick={(event) => event.stopPropagation()}><ImageViewer src={item.imageUrl} alt={`${isGlobalPointsGrant ? '挂号费发放' : item.activityTitle || '活动'}通知图片`} imageClassName="max-h-40 w-full rounded-lg object-contain" buttonClassName="block max-w-full cursor-zoom-in overflow-hidden rounded-lg bg-slate-50 text-left" /></div> : null}
-
-            {/* 智能入口：不同通知提供不同快捷入口（账号安全→去设置、资料→编辑资料、审核→查看帖子、互动→查看互动） */}
-            {smartEntry?.action === 'dock' ? (
-              <button
-                type="button"
+          </div>
+          <div className="notification-action-pair">
+            {!isNotificationRead(item) ? (
+              <button type="button" disabled={isUpdating} title="标记已读" aria-label="标记已读"
+                className="notification-plain-action notification-paired-action notification-icon-action"
                 onClick={(event) => {
                   event.stopPropagation()
                   void markRead(item)
-                  window.dispatchEvent(new Event('friend-dock:open'))
-                }}
-                className="mt-1 inline-flex w-fit items-center gap-1 rounded-sm bg-sky-50 px-2.5 py-1 text-[11px] font-black text-brand-700 ring-1 ring-sky-100 hover:bg-sky-100"
-              >
-                {smartEntry.label} →
+                }}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4 10-10"/></svg>
               </button>
-            ) : smartEntry?.href ? (
-              <Link
-                href={smartEntry.href}
+            ) : <span aria-hidden="true" />}
+            {!protectedReview ? (
+              <button type="button" aria-label="清除这条通知" title="清除通知"
+                className="notification-plain-action notification-paired-action notification-clear-action notification-icon-action"
                 onClick={(event) => {
+                  event.preventDefault()
                   event.stopPropagation()
-                  openNotification(event, item)
-                }}
-                className="mt-1 inline-flex w-fit items-center gap-1 rounded-sm bg-sky-50 px-2.5 py-1 text-[11px] font-black text-brand-700 ring-1 ring-sky-100 hover:bg-sky-100"
-              >
-                {smartEntry.label} →
-              </Link>
-            ) : null}
-
-            {/* 时间区（固定内容区底部）+ 操作按钮（流式排布，移动端自动换行，无横向滚动） */}
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 pt-1">
-              <time className="text-[11px] font-bold text-slate-400">{formatTime(item.createdAt)}</time>
-              <div className="flex flex-wrap items-center gap-1">
-                {/* 回复类通知的快捷点赞：仅当 replyLikeTargetId 真实可访问时才展示按钮。
-                    后端只会对可访问的点赞目标下发该字段，无效/已删除/不可访问时其为 null，按钮自动隐藏（需求三⑥）。
-                    覆盖帖子回复、评论回复、留言墙三类，由 toggleReplyLike 按 replySourceKind 路由到各自端点。 */}
-                {canDirectReply ? (
-                  <button
-                    type="button"
-                    aria-expanded={replyingKey === itemKey}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      // Preserve unread ordering while composing. A successful reply marks this exact item read.
-                      setReplyingKey((current) => current === itemKey ? null : itemKey)
-                    }}
-                    className="notification-plain-action notification-paired-action notification-quick-reply"
-                  >
-                    直接回复
-                  </button>
-                ) : null}
-                <div className="notification-action-pair">
-                  {!isNotificationRead(item) ? (
-                    <button type="button" disabled={isUpdating}
-                      className="notification-plain-action notification-paired-action"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        void markRead(item)
-                      }}>
-                      已读
-                    </button>
-                  ) : <span aria-hidden="true" />}
-                  <button type="button" aria-label="清除这条通知"
-                    className="notification-plain-action notification-paired-action notification-clear-action"
-                    onClick={(event) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      setActionError('')
-                      setClearConfirm({
-                        title: '确认清除这条通知？',
-                        description: '清除后，这条通知将从通知中心移除，此操作无法撤销。',
-                        items: [item],
-                      })
-                    }}>
-                    清除
-                  </button>
-                </div>
-              </div>
-            </div>
+                  setActionError('')
+                  setClearConfirm({
+                    title: '确认清除这条通知？',
+                    description: '清除后，这条通知将从通知中心移除，此操作无法撤销。',
+                    items: [item],
+                  })
+                }}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+              </button>
+            ) : <span aria-hidden="true" />}
           </div>
         </article>
 
-        {item.replyDisabledReason ? <p className="mt-2 rounded-sm border border-sky-100 bg-white px-4 py-3 text-sm font-black text-slate-500">{item.replyDisabledReason}</p> : null}
+        {item.replyDisabledReason ? <p className="notification-row-note">{item.replyDisabledReason}</p> : null}
         {replyingKey === itemKey && item.replyTarget && canDirectReply ? (
           <NotificationReplyComposer
             actorName={item.actorName}
@@ -1410,31 +1543,35 @@ export function NotificationsClient({
             onSubmit={(payload) => sendDirectReply(item, payload)}
           />
         ) : null}
-        {replyStatus[itemKey] ? <p className={`mt-2 px-1 py-2 text-sm font-black ${replyStatus[itemKey] === '回复成功' ? 'text-emerald-600' : 'text-red-600'}`}>{replyStatus[itemKey]}</p> : null}
+        {replyStatus[itemKey] ? <p className={`notification-row-note ${replyStatus[itemKey] === '回复成功' ? 'text-emerald-600' : 'text-red-600'}`}>{replyStatus[itemKey]}</p> : null}
       </div>
     )
   }
 
+  const rowRendererRef = useRef(renderNotification)
+  rowRendererRef.current = renderNotification
+  const renderStableRow = useCallback((item: UnifiedNotification) => rowRendererRef.current(item), [])
+
   return (
-    <section className="notification-center space-y-3">
-      <div className="rounded-[28px] border border-sky-100 bg-white/78 px-5 py-4 shadow-sm shadow-sky-900/5 sm:px-7 sm:py-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-brand-950 sm:text-3xl">通知中心</h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">未读通知 <span className="text-brand-700">{unreadCount === null ? (summaryAvailable ? '待同步' : '暂不可用') : unreadCount}</span>{unreadCount === null ? '' : ' 条'}</p>
+    <section className="notification-center">
+      <header className="notification-header">
+        <div className="notification-header-bar">
+          <div className="notification-heading">
+            <h1>通知中心</h1>
+            <p className="notification-unread-total">未读通知 <span className="text-brand-700">{unreadCount === null ? (summaryAvailable ? '待同步' : '暂不可用') : unreadCount}</span>{unreadCount === null ? '' : ' 条'}</p>
           </div>
-          <div className="flex flex-wrap gap-2"><button
+          <div className="notification-header-actions"><button
             type="button"
             onClick={markAllRead}
             disabled={isMarkingAllRead || isMarkingCategoryRead || unreadCount === null || unreadCount === 0}
-            className="inline-flex h-10 items-center justify-center rounded-xl bg-brand-950 px-4 text-sm font-bold text-white disabled:opacity-50"
+            className="notification-header-action notification-header-primary"
           >
             {isMarkingAllRead ? '处理中…' : unreadCount === null ? '未读数暂不可用' : unreadCount === 0 ? '已全部读' : '全部已读'}
           </button>{activeCategory !== 'all' ? <button
             type="button"
             onClick={() => void markCurrentCategoryRead()}
             disabled={isMarkingAllRead || isMarkingCategoryRead || categoryCounts?.[activeCategory] === 0}
-            className="inline-flex h-10 items-center justify-center rounded-xl border border-sky-100 bg-white px-4 text-sm font-bold text-slate-600 disabled:opacity-50"
+            className="notification-header-action"
           >
             {isMarkingCategoryRead ? '处理中…' : '此分类已读'}
           </button> : null}<button
@@ -1444,13 +1581,13 @@ export function NotificationsClient({
               setAllReadError('')
               setClearConfirm({
                 title: '确认清除全部通知？',
-                description: '全部通知将从通知中心移除，此操作无法撤销。',
+                description: '清除全部普通通知，此操作无法撤销；待审核帖子通知会保留。',
                 items: notifications,
                 all: true,
               })
             }}
             disabled={isUpdating || isMarkingAllRead || isMarkingCategoryRead || pagination.total === 0}
-            className="inline-flex h-10 items-center justify-center rounded-xl border border-sky-100 bg-white px-4 text-sm font-bold text-slate-600 disabled:opacity-50"
+            className="notification-header-action"
           >
             清除通知
           </button></div>
@@ -1469,26 +1606,33 @@ export function NotificationsClient({
             </button>
           </div>
         ) : null}
-      </div>
+      </header>
 
-      <div className="notification-category-tabs flat-tabs border-b border-sky-100">
+      <div className="notification-sticky-tools">
+      <div ref={tabsRef} className="notification-category-tabs flat-tabs" aria-label="通知分类">
         {visibleCategories.map((category) => (
           <button
             key={category}
             type="button"
             onClick={() => selectCategory(category)}
-            className={`notification-category-tab rounded-none border-b-2 px-4 py-2 text-sm font-black transition ${
+            aria-current={activeCategory === category ? 'true' : undefined}
+            className={`notification-category-tab transition ${
               activeCategory === category
-                ? 'border-brand-700 text-brand-700'
-                : 'border-transparent text-slate-500 hover:bg-sky-50'
+                ? 'notification-category-selected'
+                : ''
             }`}
           >
             {categoryLabels[category]} {displayCategoryCount(category)}
           </button>
         ))}
       </div>
+        <button type="button" className="notification-dock-shortcut" aria-label="打开活跃症窗口"
+          onClick={() => window.dispatchEvent(new Event('friend-dock:open'))}>
+          活跃症{dockUnread !== null && dockUnread > 0 ? <b>{dockUnread > 99 ? '99+' : dockUnread}</b> : null}
+        </button>
+      </div>
 
-      <div className="space-y-2">
+      <div className="notification-feed-list">
         {isSwitchingList ? (
           <p className="px-3 py-6 text-center text-sm text-slate-500" role="status">正在载入通知…</p>
         ) : (loadError || loadWarning) && filteredNotifications.length === 0 ? (
@@ -1497,7 +1641,13 @@ export function NotificationsClient({
             <p className="mt-2 text-sm font-bold text-amber-800">通知数据暂时不可用，现有通知不会被删除。</p>
           </div>
         ) : filteredNotifications.length ? (
-          filteredNotifications.map(renderNotification)
+          filteredNotifications.map(item => {
+            const key = notificationKey(item)
+            return <MemoizedNoticeRow key={key} item={item} render={renderStableRow}
+              updating={isUpdating} replying={replyingKey === key} sending={sendingReply}
+              draft={replyDrafts[key] || ''} replyStatus={replyStatus[key] || ''}
+              likePending={commentLikePending.has(key)} category={activeCategory} siteLogoUrl={siteLogoUrl} />
+          })
         ) : (
           <div className="rounded-[24px] border border-sky-100 bg-white/82 p-10 text-center">
             <p className="text-lg font-black text-brand-950">暂无通知</p>

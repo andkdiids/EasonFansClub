@@ -28,8 +28,10 @@ test('通知卡片和单条已读按钮先乐观移除未读样式，失败恢�
   assert.match(client, /fetch\(`\/api\/notifications\/\$\{item\.id\}\/read`[\s\S]*keepalive: true/)
   assert.match(client, /async function navigateToNotification\(item: UnifiedNotification, resolvedTarget\?: string \| null\)[\s\S]*await markRead\(item\)[\s\S]*router\.push\(target\)/)
   assert.match(client, /onClick=\{\(event\) => \{[\s\S]*void markRead\(item\)/)
-  assert.match(client, /!isNotificationRead\(item\) \? \([\s\S]*>\s*已读\s*</)
-  assert.match(client, /emphasisClass = isBirthday && !isNotificationRead\(item\)/)
+  assert.match(client, /!isNotificationRead\(item\) \? \(\s*<button[^>]*aria-label="标记已读"/)
+  assert.match(client, /const displayLabel = \(isBirthday \? '今日' : item\.typeLabel\)/)
+  assert.match(client, /const unreadLabel = isNotificationRead\(item\) \? null : '未读'/)
+  assert.match(client, /notification-unread-dot" role="img" aria-label=\{unreadLabel\}/)
 })
 
 test('重复点击和已读通知不会重复扣减全局未读数，失败后会重新同步', () => {

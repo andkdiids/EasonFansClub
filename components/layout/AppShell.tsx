@@ -46,6 +46,7 @@ export function AppShell({ children, user, growth, logoUrl, canAccessAdmin, ecen
     className="app-shell"
     data-post-composer-route={isPostComposerRoute || undefined} data-decoration-suppressed={isPostComposerRoute || pathname.startsWith("/admin") || undefined}
     data-music-route={isMusicRoute || undefined}
+    data-notification-center-route={pathname === '/notifications' || undefined}
     data-desktop-immersive={isEntertainmentRoute ? 'true' : undefined}
     data-sidebar-collapsed={isEntertainmentRoute && sidebarCollapsed ? 'true' : undefined}
   >

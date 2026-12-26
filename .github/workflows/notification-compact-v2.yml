@@ -1,0 +1,41 @@
+name: Notification compact V2 browser QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/notifications/**'
+      - 'app/globals.css'
+      - 'components/layout/AppShell.tsx'
+      - 'components/NotificationReplyComposer.tsx'
+      - 'tests/notification-compact-v2-browser.test.ts'
+      - 'tests/fixtures/post-detail-harness.ts'
+      - '.github/workflows/notification-compact-v2.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      NOTIFICATION_COMPACT_QA: '1'
+      WEB_UX_BROWSER_QA: '1'
+      NOTIFICATION_LIST_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/notification-compact-v2-browser.test.ts tests/showcase-notification-interaction-browser.test.ts tests/notification-list-sync-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: notification-compact-v2-browser-evidence
+          path: artifacts/evidence/notification-compact-v2/
+          if-no-files-found: ignore

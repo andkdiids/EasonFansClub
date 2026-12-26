@@ -32,7 +32,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
   const initialSnapshotAt = Date.now()
   const [notificationsResult, appearanceResult] = await Promise.allSettled([
-    permission === null ? Promise.reject(new Error('NOTIFICATION_PERMISSION_UNAVAILABLE')) : listUnifiedNotificationsPage(user.id, { page, pageSize: NOTIFICATION_PAGE_SIZE, category, canReview }),
+    permission === null ? Promise.reject(new Error('NOTIFICATION_PERMISSION_UNAVAILABLE')) : listUnifiedNotificationsPage(user.id, { page, pageSize: NOTIFICATION_PAGE_SIZE, category, canReview, order: 'time' }),
     getSiteAppearance(),
   ])
 
@@ -74,7 +74,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
   return (
     <>
-      <main className="site-page-main flat-page mx-auto max-w-7xl px-4 py-6 sm:px-5 sm:py-8">
+      <main className="site-page-main flat-page notification-page">
         <NotificationsClient
           key={user.id}
           viewerId={user.id}
