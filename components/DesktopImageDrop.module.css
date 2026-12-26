@@ -1,0 +1,6 @@
+.hint { display:none; }
+@media (min-width:768px) and (any-pointer:fine) {
+  .hint { display:block; font-size:12px; line-height:1.5; color:var(--foreground-muted); padding:4px 8px; border:1px dashed var(--border); border-radius:6px; }
+  .zone[data-image-drop-active=true] { outline:2px dashed var(--primary); outline-offset:2px; }
+  .zone[data-image-drop-active=true] .hint { color:var(--primary); border-color:var(--primary); background:var(--surface-subtle); }
+}

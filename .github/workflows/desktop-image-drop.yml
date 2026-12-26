@@ -1,0 +1,34 @@
+name: Desktop image drop QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'components/DesktopImageDrop*'
+      - 'components/ContentImageUploader.tsx'
+      - 'components/PostCreateForm.tsx'
+      - 'components/PostEditForm.tsx'
+      - 'components/ReplyForm.tsx'
+      - 'components/salon/SalonUploadForm.tsx'
+      - 'lib/desktop-image-drop.ts'
+      - 'tests/desktop-image-drop*.test.ts'
+      - '.github/workflows/desktop-image-drop.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DESKTOP_IMAGE_DROP_BROWSER_QA: '1'
+      ECFC_SCOPED_CONTENT_GIF_BROWSER_QA: '1'
+      COMPOSER_MEDIA_V3_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/desktop-image-drop.test.ts tests/desktop-image-drop-browser.test.ts tests/scoped-post-reply-gif-browser.test.ts tests/post-composer-media-v3-browser.test.ts tests/live-photo-contract.test.ts
