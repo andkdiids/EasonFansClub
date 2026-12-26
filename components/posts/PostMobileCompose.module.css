@@ -74,3 +74,17 @@
     min-height: 46px;
   }
 }
+
+@media (min-width:768px) {
+  /* Attachments appear before the writing field; the existing uploader,
+     its controls and its single stateful instance remain unchanged. */
+  .desktopMedia { min-width:0; max-width:100%; }
+  .desktopMedia :global(.post-content-image-uploader > .grid.grid-cols-3),
+  .desktopMedia :global(#edit-photos > .grid) { grid-template-columns:repeat(auto-fill,minmax(min(100%,8rem),9rem)); gap:8px; justify-content:start; }
+  .desktopMedia :global(.post-content-image-uploader > .grid.grid-cols-3) [data-workflow-media-key] { min-width:0; }
+  .desktopMedia :global(.post-content-image-uploader > .grid.grid-cols-3) [data-workflow-media-key] > img,
+  .desktopMedia :global(#edit-photos > .grid) [data-workflow-media-key] > img { height:96px; width:100%; object-fit:contain; background:var(--surface-subtle); }
+  .desktopMedia :global([data-workflow-media-key] .live-photo-surface) img { height:96px; object-fit:contain; background:var(--surface-subtle); }
+  .desktopMedia :global([data-workflow-media-key] button[aria-label*="方向键"]) { width:28px; height:28px; min-height:28px; }
+  .desktopMedia :global(.post-content-image-uploader > .grid.grid-cols-2) { grid-template-columns:repeat(auto-fill,minmax(min(100%,10rem),12rem)); }
+}
