@@ -17,6 +17,7 @@ test('隐私默认值全部公开，历史用户无需批量创建设置记录',
   assert.deepEqual(DEFAULT_USER_PRIVACY_SETTINGS, {
     showCheckInHistory: true,
     showCheckInMessages: true,
+    profileCheckInMessageWindow: 'ALL',
     showPosts: true,
     profilePostWindow: 'ALL',
     showComments: true,
@@ -45,6 +46,9 @@ test('关闭个人主页模块只影响对应服务端模块，好友和管理�
   assert.equal(isProfileModuleVisible(hidden, 'posts', false), false)
   assert.equal(isProfileModuleVisible(hidden, 'replies', false), false)
   assert.equal(isProfileModuleVisible(hidden, 'recent-messages', false), false)
+  assert.equal(isProfileModuleVisible({ ...hidden, profileCheckInMessageWindow: 'ALL' }, 'recent-messages', false), false)
+  assert.equal(isProfileModuleVisible({ ...DEFAULT_USER_PRIVACY_SETTINGS, profileCheckInMessageWindow: 'ONLY_ME' }, 'recent-messages', false), false)
+  assert.equal(isProfileModuleVisible({ ...DEFAULT_USER_PRIVACY_SETTINGS, profileCheckInMessageWindow: 'ONLY_ME' }, 'recent-messages', true), true)
   assert.equal(isProfileModuleVisible(hidden, 'badges', false), false)
   assert.equal(isProfileModuleVisible(hidden, 'posts', true), true)
   assert.match(source('app/api/users/[userId]/public-modules/route.ts'), /getProfileVisibility\(target\.id, viewer\?\.id\)/)

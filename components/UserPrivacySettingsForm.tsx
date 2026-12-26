@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { PROFILE_POST_WINDOWS, PROFILE_POST_WINDOW_LABELS, type ProfilePostWindow } from '@/lib/profile-post-window'
+import { PROFILE_CHECKIN_MESSAGE_WINDOWS, PROFILE_CHECKIN_MESSAGE_WINDOW_LABELS } from '@/lib/profile-checkin-message-window'
 import {
   USER_PRIVACY_KEYS,
   type UserPrivacyKey,
@@ -52,6 +53,7 @@ export function UserPrivacySettingsForm({ initialSettings }: Props) {
   const [saving, setSaving] = useState<keyof UserPrivacySettings | null>(null)
   const savingRef = useRef(false)
   const [showOptions, setShowOptions] = useState(false)
+  const [showMessageOptions, setShowMessageOptions] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
@@ -99,6 +101,23 @@ export function UserPrivacySettingsForm({ initialSettings }: Props) {
         </label>)}
       </fieldset> : null}
       {saving === 'profilePostWindow' ? <p role="status" className="pb-2 text-xs text-[var(--foreground-muted)]">正在保存…</p> : null}
+    </section>
+
+    <section className="border-y border-[var(--border)] py-3" aria-labelledby="profile-checkin-window-heading">
+      <button type="button" className="flex min-h-12 w-full items-center justify-between gap-3 py-2 text-left" aria-expanded={showMessageOptions} aria-controls="profile-checkin-window-options" onClick={()=>setShowMessageOptions(value=>!value)}>
+        <span id="profile-checkin-window-heading" className="font-semibold text-[var(--foreground)]">允许他人查看挂号留言的范围</span>
+        <span className="shrink-0 text-sm text-[var(--foreground-muted)]">{PROFILE_CHECKIN_MESSAGE_WINDOW_LABELS[settings.showCheckInMessages ? settings.profileCheckInMessageWindow || 'ALL' : 'ONLY_ME']} <span aria-hidden="true">{showMessageOptions?'▾':'›'}</span></span>
+      </button>
+      <p className="pb-2 text-sm leading-6 text-[var(--foreground-muted)]">仅控制个人主页「作品 · 挂号留言」的展示范围。最近三天按北京时间的自然日计算，不改变留言墙、挂号广场或原有记录。原有挂号留言隐藏设置继续优先生效。</p>
+      {!settings.showCheckInMessages ? <p className="pb-2 text-sm text-[var(--foreground-muted)]">原有「显示挂号留言」已关闭，访客仍不可见；如需公开，请先主动开启原开关。</p> : null}
+      {showMessageOptions ? <fieldset id="profile-checkin-window-options" disabled={saving!==null || !settings.showCheckInMessages} className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+        <legend className="sr-only">允许他人查看挂号留言的范围</legend>
+        {PROFILE_CHECKIN_MESSAGE_WINDOWS.map(value=><label key={value} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2 text-sm text-[var(--foreground)]">
+          <span>{PROFILE_CHECKIN_MESSAGE_WINDOW_LABELS[value]}</span>
+          <input type="radio" name="profileCheckInMessageWindow" value={value} checked={(settings.showCheckInMessages ? settings.profileCheckInMessageWindow || 'ALL' : 'ONLY_ME')===value} onChange={()=>void updateSetting('profileCheckInMessageWindow',value)} className="h-4 w-4 shrink-0 accent-[var(--primary)]" />
+        </label>)}
+      </fieldset> : null}
+      {saving==='profileCheckInMessageWindow'?<p role="status" className="pb-2 text-xs text-[var(--foreground-muted)]">正在保存…</p>:null}
     </section>
     {sections.map((section) => <section key={section.title} aria-labelledby={`privacy-${section.title}`}>
       <h2 id={`privacy-${section.title}`} className="text-sm font-black tracking-[0.12em] text-[var(--primary)]">{section.title}</h2>

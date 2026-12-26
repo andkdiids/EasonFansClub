@@ -1,0 +1,58 @@
+name: Profile check-in message window QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/profile-checkin-message-window.ts'
+      - 'lib/profile-page.ts'
+      - 'lib/user-privacy*'
+      - 'app/api/settings/privacy/**'
+      - 'app/api/users/**/public-modules/**'
+      - 'components/profile/ProfileExperience.tsx'
+      - 'components/ProfilePageSurface.tsx'
+      - 'components/PublicUserModules.tsx'
+      - 'components/UserPrivacySettingsForm.tsx'
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20261227070000_profile_checkin_message_window/**'
+      - 'tests/profile-checkin-message*.test.ts'
+      - '.github/workflows/profile-checkin-message-window.yml'
+permissions:
+  contents: read
+jobs:
+  browser-and-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: profile-checkin-fixture-only
+          MYSQL_DATABASE: ecfc_profile_checkin_message_qa
+        ports: ['33389:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:profile-checkin-fixture-only@127.0.0.1:33389/ecfc_profile_checkin_message_qa
+      PROFILE_CHECKIN_MESSAGE_MYSQL_URL: mysql://root:profile-checkin-fixture-only@127.0.0.1:33389/ecfc_profile_checkin_message_qa
+      PROFILE_CHECKIN_MESSAGE_BROWSER_QA: '1'
+      PROFILE_CHECKIN_MESSAGE_QA_OUTPUT: /tmp/ecfc-profile-checkin-message-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/profile-checkin-message-window.test.ts tests/profile-checkin-message-window-mysql.test.ts tests/profile-checkin-message-browser.test.ts tests/profile-post-window.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-checkin-message-fixtures
+          path: /tmp/ecfc-profile-checkin-message-qa
+          if-no-files-found: ignore
+          retention-days: 7

@@ -9,6 +9,7 @@ import { Pagination } from '@/components/ui/Pagination'
 import { getMoodDisplay } from '@/lib/checkin-mood'
 import { formatUid } from '@/lib/uid'
 import { PROFILE_POST_PAGE_SIZE, PROFILE_RECORD_PAGE_SIZE, type ProfileRecentMessage, type ProfileRecordPagination } from '@/lib/profile-page'
+import { getShanghaiDayRange } from '@/lib/checkin'
 import { scrollToSectionTop } from '@/lib/pagination'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { IpRegionLabel } from '@/components/IpRegionLabel'
@@ -84,7 +85,7 @@ function moduleLabel(moduleKey: ModuleKey, isSelf: boolean) {
   return getProfileRecordLabel(moduleKey, isSelf)
 }
 
-export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferences, recentMessages = [], recentMessagesPagination, initialModule, initialPage, initialGroupId, hideTabBar = false }: { uid: string; isSelf: boolean; visibleModules?: readonly ModuleKey[]; recordPreferences?: readonly ProfileRecordPreference[]; recentMessages?: ProfileRecentMessage[]; recentMessagesPagination?: ProfileRecordPagination; initialModule?: string; initialPage?: number;     initialGroupId?: string; hideTabBar?: boolean }) {
+export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferences, recentMessages = [], recentMessagesPagination, initialModule, initialPage, initialGroupId, hideTabBar = false, embeddedRecentScope, onRecentPageChange }: { uid: string; isSelf: boolean; visibleModules?: readonly ModuleKey[]; recordPreferences?: readonly ProfileRecordPreference[]; recentMessages?: ProfileRecentMessage[]; recentMessagesPagination?: ProfileRecordPagination; initialModule?: string; initialPage?: number;     initialGroupId?: string; hideTabBar?: boolean; embeddedRecentScope?: {ownerId:string;viewerId:string|null}; onRecentPageChange?: (page:number)=>void }) {
   const router = useRouter()
   const pathname = usePathname()
   const [recordLayout, setRecordLayout] = useState<ProfileRecordPreference[]>(() => recordPreferences?.length ? [...recordPreferences] : normalizeProfileRecordPreferences([]))
@@ -102,7 +103,7 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
   )
   const [modulePages, setModulePages] = useState<Record<PaginatedModuleKey, number>>({
     posts: initialModule === 'posts' ? Math.max(1, Math.trunc(initialPage || 1) || 1) : 1,
-    'recent-messages': recentMessagesPagination?.page || 1,
+    'recent-messages': embeddedRecentScope ? Math.max(1, Math.trunc(initialPage || 1) || 1) : recentMessagesPagination?.page || 1,
     salon: 1,
   })
   const [postGroupFilter, setPostGroupFilter] = useState(initialGroupId || ALL_POST_GROUPS)
@@ -131,9 +132,11 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
   const scrollRestoreKey = `profile-scroll:${uid}`
   const modulesSectionRef = useRef<HTMLElement>(null)
   const initialRecentPage = recentMessagesPagination?.page || 1
-  const [cache, setCache] = useState<CacheState>(() => ({
+  const [cache, setCache] = useState<CacheState>(() => embeddedRecentScope ? {} : ({
     [moduleCacheKey('recent-messages', initialRecentPage)]: { loading: false, failed: false, items: recentMessages, pagination: recentMessagesPagination },
   }))
+  const recentRequest = useRef<AbortController|null>(null)
+  useEffect(()=>()=>recentRequest.current?.abort(),[embeddedRecentScope?.ownerId,embeddedRecentScope?.viewerId])
   const activePage = isPaginatedModule(active) ? modulePages[active] : 1
   const state = cache[moduleCacheKey(active, activePage, active === 'posts' ? postGroupFilter : ALL_POST_GROUPS)]
   const profilePath = pathname || (isSelf ? '/profile' : `/user/${uid}`)
@@ -168,10 +171,11 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
     }
   }, [])
   useEffect(() => {
+    if (embeddedRecentScope) return
     syncStateFromUrl()
     window.addEventListener('popstate', syncStateFromUrl)
     return () => window.removeEventListener('popstate', syncStateFromUrl)
-  }, [syncStateFromUrl])
+  }, [syncStateFromUrl,embeddedRecentScope])
 
   // 若当前 active 在可见模块之外（例如用户隐藏了某模块），回退到第一个可见模块。
   useEffect(() => {
@@ -180,6 +184,7 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
 
   // #5 用户切换标签/翻页/切换分组时，把状态写回 URL（不滚动，自行控制滚动恢复）。
   const syncUrlFromState = useCallback(() => {
+    if (embeddedRecentScope) return
     const params = new URLSearchParams()
     if (active !== firstVisibleModule) params.set('module', active)
     if (active === 'posts') {
@@ -190,7 +195,7 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
     const target = `${profilePath}${query ? `?${query}` : ''}`
     const current = `${window.location.pathname}${window.location.search}`
     if (target !== current) router.replace(target, { scroll: false })
-  }, [active, firstVisibleModule, modulePages, postGroupFilter, profilePath, router])
+  }, [active, firstVisibleModule, modulePages, postGroupFilter, profilePath, router,embeddedRecentScope])
   useEffect(() => { syncUrlFromState() }, [syncUrlFromState])
 
   // #5 返回个人主页时 best-effort 恢复滚动位置（仅当存在与当前 module/page/group 匹配的保存项）。
@@ -224,6 +229,8 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
   const loadModule = useCallback(async (moduleKey: ModuleKey, requestedPage = 1, scrollAfterLoad = false, requestedGroupId = postGroupFilter) => {
     if (!visibleModuleKeys.includes(moduleKey)) return
     const requestedCacheKey = moduleCacheKey(moduleKey, requestedPage, moduleKey === 'posts' ? requestedGroupId : ALL_POST_GROUPS)
+    const controller = moduleKey==='recent-messages' && embeddedRecentScope ? new AbortController() : null
+    if(controller){recentRequest.current?.abort();recentRequest.current=controller}
     setCache((current) => ({
       ...current,
       [requestedCacheKey]: {
@@ -241,12 +248,26 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
         params.set('pageSize', String(moduleKey === 'posts' ? PROFILE_POST_PAGE_SIZE : PROFILE_RECORD_PAGE_SIZE))
       }
       if (moduleKey === 'posts' && requestedGroupId) params.set('groupId', requestedGroupId)
-      const response = await fetch(`/api/users/${uid}/public-modules?${params.toString()}`, { cache: 'no-store' })
+      if (moduleKey==='recent-messages' && embeddedRecentScope) params.set('ownerId',embeddedRecentScope.ownerId)
+      const response = await fetch(`/api/users/${uid}/public-modules?${params.toString()}`, { cache: 'no-store',signal:controller?.signal })
       if (!response.ok) throw new Error(moduleKey)
-      const data = await response.json() as { items?: ModuleItem[]; pagination?: ProfileRecordPagination; groups?: ProfilePostGroupView[] }
-      const items = Array.isArray(data.items) ? data.items : []
+      const data = await response.json() as { items?: ModuleItem[]; pagination?: ProfileRecordPagination; groups?: ProfilePostGroupView[]; ownerId?:string; viewerId?:string|null; visibility?:{visible:boolean} }
+      if(controller?.signal.aborted)return
+      if(moduleKey==='recent-messages' && embeddedRecentScope && data.visibility?.visible!==false &&
+        (data.ownerId!==embeddedRecentScope.ownerId || data.viewerId!==embeddedRecentScope.viewerId)) throw new Error('留言账号已变更')
+      const items = Array.isArray(data.items) && data.visibility?.visible!==false ? data.items : []
       const pagination = data.pagination
       const resolvedPage = pagination?.page || requestedPage
+      if(moduleKey==='recent-messages' && embeddedRecentScope){
+        onRecentPageChange?.(resolvedPage)
+        try{
+          const url=new URL(window.location.href)
+          if(url.searchParams.get('module')==='recent-messages'){
+            if(resolvedPage>1)url.searchParams.set('page',String(resolvedPage));else url.searchParams.delete('page')
+            window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash)
+          }
+        }catch{ /* history may not be available */ }
+      }
       const resolvedCacheKey = moduleCacheKey(moduleKey, resolvedPage, moduleKey === 'posts' ? requestedGroupId : ALL_POST_GROUPS)
       if (moduleKey === 'posts' && Array.isArray(data.groups)) setPostGroups(data.groups)
       setModulePages((current) => isPaginatedModule(moduleKey) ? { ...current, [moduleKey]: resolvedPage } : current)
@@ -259,9 +280,22 @@ export function PublicUserModules({ uid, isSelf, visibleModules, recordPreferenc
         window.requestAnimationFrame(() => scrollToSectionTop(modulesSectionRef.current))
       }
     } catch {
+      if(controller?.signal.aborted)return
       setCache((current) => ({ ...current, [requestedCacheKey]: { loading: false, failed: true, items: [] } }))
     }
-  }, [postGroupFilter, uid, visibleModuleKeys])
+  }, [postGroupFilter, uid, visibleModuleKeys,embeddedRecentScope,onRecentPageChange])
+
+  useEffect(()=>{
+    if(!embeddedRecentScope)return
+    const refresh=()=>{if(!document.hidden)void loadModule('recent-messages',activePage)}
+    const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted)refresh()}
+    let timer=0
+    const schedule=()=>{timer=window.setTimeout(()=>{refresh();schedule()},Math.max(1,getShanghaiDayRange().end.getTime()-Date.now()+100))}
+    schedule()
+    document.addEventListener('visibilitychange',refresh)
+    window.addEventListener('pageshow',onPageShow)
+    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('pageshow',onPageShow)}
+  },[embeddedRecentScope,activePage,loadModule])
 
   useEffect(() => {
     if (!visibleModuleKeys.length || !visibleModuleKeys.includes(active)) return
@@ -831,6 +865,7 @@ function ModuleContent({
     const messages = items as ProfileRecentMessage[]
     return (
       <div className="space-y-3">
+        {!messages.length ? <ModuleFallback title="暂无可查看的挂号留言。" /> : null}
         {messages.map((message) => {
           const mood = getMoodDisplay(message)
           const isEditingRecentMessage = editingRecentMessageId === message.id
@@ -838,7 +873,8 @@ function ModuleContent({
           <article key={message.id} className="min-w-0 border border-[var(--border)] bg-[var(--surface-subtle)] p-3 sm:p-4">
             <div className="flex flex-wrap items-center gap-2 text-xs font-black text-brand-950">
               {mood.formatted ? <span className="rounded-sm bg-sky-50 px-2 py-1 text-brand-700">{mood.formatted}</span> : null}
-              <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('zh-CN')}</time>
+              <span>挂号留言 · <time dateTime={message.date}>{new Date(message.date).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})}</time></span>
+              <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}</time>
               {message.editedAt ? <span className="text-emerald-700">已编辑</span> : null}
               <IpRegionLabel ipRegion={message.ipRegion} />
             </div>

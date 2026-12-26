@@ -1,6 +1,7 @@
 import { PROFILE_RECORD_SECTION_KEYS, type ProfileRecordSectionKey } from '@/lib/profile-record-sections'
 
 import { isProfilePostWindow, type ProfilePostWindow } from '@/lib/profile-post-window'
+import { isProfileCheckInMessageWindow, type ProfileCheckInMessageWindow } from '@/lib/profile-checkin-message-window'
 
 export const USER_PRIVACY_KEYS = [
   'showCheckInHistory',
@@ -16,11 +17,13 @@ export const USER_PRIVACY_KEYS = [
 ] as const
 
 export type UserPrivacyKey = typeof USER_PRIVACY_KEYS[number]
-export type UserPrivacySettings = Record<UserPrivacyKey, boolean> & { profilePostWindow: ProfilePostWindow }
+// Optional in older client payloads; normalized server responses always include it.
+export type UserPrivacySettings = Record<UserPrivacyKey, boolean> & { profilePostWindow: ProfilePostWindow; profileCheckInMessageWindow?: ProfileCheckInMessageWindow }
 
 export const DEFAULT_USER_PRIVACY_SETTINGS: UserPrivacySettings = {
   showCheckInHistory: true,
   showCheckInMessages: true,
+  profileCheckInMessageWindow: 'ALL',
   showPosts: true,
   profilePostWindow: 'ALL',
   showComments: true,
@@ -54,6 +57,7 @@ export function normalizeUserPrivacySettings(row: Partial<UserPrivacySettings> |
     if (typeof row?.[key] === 'boolean') settings[key] = row[key] as boolean
   }
   if (isProfilePostWindow(row?.profilePostWindow)) settings.profilePostWindow = row.profilePostWindow
+  if (isProfileCheckInMessageWindow(row?.profileCheckInMessageWindow)) settings.profileCheckInMessageWindow = row.profileCheckInMessageWindow
   return settings
 }
 
@@ -62,6 +66,7 @@ export function isProfileSectionVisible(settings: UserPrivacySettings, key: User
 }
 
 export function isProfileModuleVisible(settings: UserPrivacySettings, moduleKey: PublicProfileModuleKey, isSelf: boolean) {
+  if (moduleKey === 'recent-messages' && !isSelf && settings.profileCheckInMessageWindow === 'ONLY_ME') return false
   const privacyKey = PROFILE_MODULE_PRIVACY_KEY[moduleKey]
   return !privacyKey || isProfileSectionVisible(settings, privacyKey, isSelf)
 }

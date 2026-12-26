@@ -12,6 +12,7 @@ import {
 } from '@/lib/user-privacy'
 
 import { isProfilePostWindow } from '@/lib/profile-post-window'
+import { isProfileCheckInMessageWindow } from '@/lib/profile-checkin-message-window'
 
 const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
 
@@ -47,6 +48,10 @@ export async function PATCH(request: Request) {
   for (const [key, value] of Object.entries(body)) {
     if (key === 'profilePostWindow' && isProfilePostWindow(value)) {
       updates.profilePostWindow = value
+      continue
+    }
+    if (key === 'profileCheckInMessageWindow' && isProfileCheckInMessageWindow(value)) {
+      updates.profileCheckInMessageWindow = value
       continue
     }
     if (!(USER_PRIVACY_KEYS as readonly string[]).includes(key) || typeof value !== 'boolean') {

@@ -57,7 +57,11 @@ export async function GET(request: Request, context: RouteContext) {
   const now = new Date()
   const target = await safeDb('userModules.findUser', findPublicUserId(userId), null)
 
-  if (!target) return NextResponse.json({ message: '用户不存在' }, { status: 404 })
+  if (!target) return NextResponse.json({ message: '用户不存在' }, { status: 404, ...(moduleKey === 'recent-messages' ? { headers: PROFILE_POST_PRIVATE_HEADERS } : {}) })
+
+  if (moduleKey === 'recent-messages' && searchParams.has('ownerId') && searchParams.get('ownerId') !== target.id) {
+    return NextResponse.json({ message:'用户已变更' },{status:404,headers:PROFILE_POST_PRIVATE_HEADERS})
+  }
 
   if (moduleKey === 'video-status') {
     const headers = PROFILE_POST_PRIVATE_HEADERS
@@ -220,10 +224,10 @@ export async function GET(request: Request, context: RouteContext) {
   if (typedModuleKey === 'recent-messages') {
     const result = await safeDb(
       'userModules.recentMessages',
-      loadProfileRecentMessagesPage(target.id, viewer?.id, page),
-      { messages: [], pagination: getProfileRecordPagination(0, page) },
+      loadProfileRecentMessagesPage(target.id, viewer?.id, page, PROFILE_RECORD_PAGE_SIZE, now),
+      { messages: [], pagination: getProfileRecordPagination(0, page), visible:false },
     )
-    return NextResponse.json({ items: result.messages, pagination: result.pagination })
+    return NextResponse.json({ items: result.messages, pagination: result.pagination, visibility:{ visible:result.visible }, ownerId:target.id, viewerId:viewer?.id || null }, { headers: PROFILE_POST_PRIVATE_HEADERS })
   }
 
   if (typedModuleKey === 'salon') {
