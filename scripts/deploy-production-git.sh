@@ -870,18 +870,25 @@ salary_explicit_approval="${FIRST_CREATOR_SALARY_ENABLE:-0}"
 deploy_frame_salary_first_enable_allowed "$salary_previous_flag" "$salary_candidate_flag" "$db_mode" "$salary_explicit_approval" "$previous_sha" "$salary_enable_floor" \
   || die "First creator salary activation requires explicit protected skip-db approval and exact reviewed live floor."
 
-# First post-review recording activation is app-only and independently
-# protected. The full additive DDL must already be live on the exact dark
-# artifact; never use this approval to enable aggregation or archive.
+# Post-review recording and aggregation are separate app-only approvals.
+# The full additive DDL must already be live on the compatible artifact.
+# No application release in this stage may enable archival.
 post_review_previous="$(deploy_post_review_flags "$previous_target")" || die "Previous post review flags are indeterminate."
 post_review_candidate="$(deploy_post_review_flags "$release_dir")" || die "Candidate post review flags are indeterminate."
 post_review_first_record=false
-deploy_post_review_record_transition_allowed "$post_review_previous" "$post_review_candidate" "$db_mode" "${FIRST_POST_REVIEW_RECORD_ENABLE:-0}" "$previous_sha" "$EXPECTED_PRODUCTION_SHA" ||
-  die "Post review recording requires explicit exact live record-only approval; aggregation/archive remain disabled."
+post_review_first_aggregate=false
+deploy_post_review_record_transition_allowed "$post_review_previous" "$post_review_candidate" "$db_mode" "${FIRST_POST_REVIEW_RECORD_ENABLE:-0}" "$previous_sha" "$EXPECTED_PRODUCTION_SHA" "${FIRST_POST_REVIEW_AGGREGATE_ENABLE:-0}" ||
+  die "Post review first recording/aggregation requires its own explicit exact live approval and unmodified archive-off state."
 if [ "$post_review_previous" = 000 ] && [ "$post_review_candidate" = 100 ]; then
   deploy_post_review_dark_source_compatible "$previous_target" "$release_dir" || die "Live release is not the reviewed compatible post review dark source."
   deploy_post_review_live_flags_match 000 allow-absent || die "Live post review processes are not both dark."
   post_review_first_record=true
+elif [ "$post_review_previous" = 100 ] && [ "$post_review_candidate" = 110 ]; then
+  deploy_post_review_dark_source_compatible "$previous_target" "$release_dir" || die "Live release is not the reviewed compatible post review recording source."
+  deploy_post_review_live_flags_match 100 || die "Live post review processes are not both recording-only."
+  deploy_post_review_dump_matches "$PM2_APP_NAME" 100 && deploy_post_review_dump_matches instagram-sync-worker 100 ||
+    die "Live post review restart snapshots are not both recording-only."
+  post_review_first_aggregate=true
 fi
 
 log_step "4/8" "Install exact dependencies from the shared pnpm store and generate Prisma"
@@ -1004,6 +1011,12 @@ if [ "$post_review_first_record" = true ]; then
   # only SELECTs and must run before stopping a process or touching current.
   pnpm_with_timeout 45s exec tsx scripts/check-post-review-record-activation.ts ||
     die "Read-only actual post review schema/ledger proof failed; refusing record-only activation."
+elif [ "$post_review_first_aggregate" = true ]; then
+  # Reuse the exact schema/ledger/control proof and verify the current
+  # real Post queue and eligible-reviewer snapshot inside the existing
+  # bootstrap limits. A zero natural event count is a valid observation.
+  pnpm_with_timeout 45s exec tsx scripts/check-post-review-record-activation.ts aggregate ||
+    die "Read-only actual post review aggregate bootstrap proof failed; refusing activation."
 fi
 
 # Only manage an intentionally enabled worker; first rollout leaves gateway unchanged.
@@ -1334,7 +1347,7 @@ NODE
       # deploy (root cause of the 2026-11-28 SHUN_ITEMS_ENABLED incident).
       if pm2 save >/dev/null 2>&1; then
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
-        if [ "$post_review_target" = 100 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
+        if [ "$post_review_target" != 000 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
           deploy_post_review_dump_matches "$app_name" "$post_review_target" || return 1
           echo "POST_REVIEW_DUMP_FLAGS app=${app_name} flags=${post_review_target}"
         fi
@@ -1344,7 +1357,7 @@ NODE
         fi
       else
         echo "WARN_PM2_SAVE_FAILED resurrect snapshot may be stale" >&2
-        if [ "$post_review_target" = 100 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then return 1; fi
+        if [ "$post_review_target" != 000 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then return 1; fi
         if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" || "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then return 1; fi
       fi
       return 0
@@ -1363,7 +1376,7 @@ reload_release_processes() {
   done < <(deploy_release_pm2_names "${PM2_APP_NAME}")
   local post_review_target
   post_review_target="$(deploy_post_review_flags "$(deploy_current_target "$current_link")")" || return 1
-  if [ "$post_review_target" = 100 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
+  if [ "$post_review_target" != 000 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
     deploy_post_review_live_flags_match "$post_review_target" || return 1
     deploy_post_review_dump_matches "$PM2_APP_NAME" "$post_review_target" || return 1
     deploy_post_review_dump_matches instagram-sync-worker "$post_review_target" || return 1
