@@ -1177,6 +1177,14 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   ])
   assert.ok(comparableBlocks.delete('MaterialReminderAttribution'))
   assert.equal(execFileSync('git', ['hash-object', 'prisma/migrations/20261227061000_material_redemption_popup_v1/migration.sql'], gitOptions).trim(), '6bbb6883b253a30f4c4bbaf3070fb00237ec3e8f', 'exact reviewed additive reminder DDL')
+  assert.deepEqual(newBlocks.get('ProfileCheckInMessageWindow'), ['ALL','THREE_DAYS','ONLY_ME'])
+  assert.ok(comparableBlocks.delete('ProfileCheckInMessageWindow'))
+  const checkinWindowColumn = 'profileCheckInMessageWindow ProfileCheckInMessageWindow @default(ALL)'
+  const checkinPrivacyFields = comparableBlocks.get('UserPrivacySetting')!
+  assert.equal(checkinPrivacyFields.filter(field=>field===checkinWindowColumn).length,1)
+  comparableBlocks.set('UserPrivacySetting',checkinPrivacyFields.filter(field=>field!==checkinWindowColumn))
+  const checkinWindowSql = read('prisma/migrations/20261227070000_profile_checkin_message_window/migration.sql').replace(/\r\n/g,'\n').trim()
+  assert.equal(checkinWindowSql, "-- Existing profiles retain their original visibility; the legacy\n-- showCheckInMessages and record preference remain authoritative gates.\nALTER TABLE `UserPrivacySetting`\n  ADD COLUMN `profileCheckInMessageWindow` ENUM('ALL','THREE_DAYS','ONLY_ME') NOT NULL DEFAULT 'ALL';")
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
