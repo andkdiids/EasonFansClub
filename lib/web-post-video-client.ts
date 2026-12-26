@@ -82,11 +82,13 @@ export function createPostVideoUpload(file: File, trim: Trim, onProgress: Progre
   let active: {controller: AbortController; task: Promise<{id: string; state: UploadState}>} | null = null
   let id: string | undefined
   let attempted = false
+  let reserveStarted = false
   let cancelled = false
   let cancellation: Promise<void> | null = null
 
   async function execute(controller: AbortController) {
     const signal = controller.signal
+    reserveStarted = true
     const reservation = await action<Reservation>({action: 'reserve', requestId, bytes: file.size}, signal)
     id = reservation.id
     if (reservation.state === 'QUEUED' || reservation.state === 'PROCESSING' || reservation.state === 'READY') {
@@ -149,8 +151,9 @@ export function createPostVideoUpload(file: File, trim: Trim, onProgress: Progre
       current?.controller.abort()
       cancellation = (async () => {
         if (current) await current.task.catch(() => null)
-        // If reserve never responded, the server expires that reservation.
         if (id) await action({action: 'cancel', asset: id})
+        // A lost reserve response must not strand the owner's slot for hours.
+        else if (reserveStarted) await action({action: 'cancel', requestId, bytes: file.size})
       })().catch(error => {cancellation = null; throw error})
       return cancellation
     },

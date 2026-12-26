@@ -8,9 +8,25 @@ import { checkUploadReservation, type Policy } from './web-post-video-policy'
 const MAX_ATTEMPTS = 4
 const LEASE_MS = 15 * 60_000
 const UPLOAD_WINDOW_MS = 2 * 60 * 60_000
-const RESERVED_STATES = ['INITIALIZING', 'UPLOADING', 'FINALIZING', 'QUEUED', 'PROCESSING', 'CLEANUP']
+const ACTIVE_RESERVATION_STATES = ['INITIALIZING', 'UPLOADING', 'FINALIZING', 'QUEUED', 'PROCESSING']
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const advancing = (d: Date, delta: number) => new Date(d.getTime() + delta)
+
+/** Caller holds the owner row lock. A failed, already-submitted asset is retained for
+ * its post's replacement/retry flow, not a live upload. The cleanup worker explicitly
+ * cannot remove consumed assets, including ones belonging to deleted posts. Counting
+ * them here would permanently exhaust both the slots and bytes of affected owners.
+ * Unconsumed cleanup remains charged until provider cleanup succeeds. */
+export async function assertWebPostVideoUploadCapacity(tx: Prisma.TransactionClient, ownerId: string, bytes: number, policy: Policy) {
+  const quota = await tx.webPostVideoAsset.aggregate({
+    where: {ownerId, OR: [
+      {state: {in: ACTIVE_RESERVATION_STATES}},
+      {state: {in: ['CLEANUP', 'READY']}, consumedByPostId: null},
+    ]},
+    _count: {_all: true}, _sum: {reservedBytes: true},
+  })
+  checkUploadReservation(bytes, quota._count._all, quota._sum.reservedBytes ?? 0, policy)
+}
 
 export async function reserveWebPostVideo(ownerId: string, input: { requestId: string; bytes: number }, policy: Policy, now = new Date()) {
   if (!policy.enabled || !REQUEST_ID.test(input.requestId) || input.bytes > 2_147_483_647) throw new Error('invalid_video_upload')
@@ -24,11 +40,7 @@ export async function reserveWebPostVideo(ownerId: string, input: { requestId: s
       if (existing.reservedBytes !== input.bytes) throw new Error('video_request_conflict')
       return existing
     }
-    const quota = await tx.webPostVideoAsset.aggregate({
-      where: {ownerId, OR: [{state: {in: RESERVED_STATES}}, {state: 'READY', consumedByPostId: null}]},
-      _count: {_all: true}, _sum: {reservedBytes: true},
-    })
-    checkUploadReservation(input.bytes, quota._count._all, quota._sum.reservedBytes ?? 0, policy)
+    await assertWebPostVideoUploadCapacity(tx, ownerId, input.bytes, policy)
     const id = randomUUID()
     return tx.webPostVideoAsset.create({data: {
       id, ownerId, requestId, state: 'INITIALIZING', rawKey: 'web-post-video/raw/' + id,
@@ -222,21 +234,50 @@ export async function listResumableVideoParts(id: string, ownerId: string, polic
     .map(([number]) => number).sort((a, b) => a - b)
 }
 
-export async function cancelOwnedVideoUpload(id: string, ownerId: string, now = new Date()) {
-  if (!REQUEST_ID.test(id)) throw new Error('video_unavailable')
-  // Never race storage completion or revoke an asset that has entered processing/publication.
-  const {count} = await prisma.webPostVideoAsset.updateMany({
-    where: {id, ownerId, OR: [
-      {state: 'UPLOADING'},
-      {state: 'INITIALIZING', leaseUntil: null},
-    ]},
+async function cancelVideoForOwner(db: Pick<Prisma.TransactionClient, 'webPostVideoAsset'>, id: string, ownerId: string, now: Date) {
+  // Never race storage completion or revoke assets that entered processing or publication.
+  // For an initializing reservation, preserve its lease: cleanup waits, and a late
+  // initialization cannot attach its provider session to the cancelled state.
+  const {count} = await db.webPostVideoAsset.updateMany({
+    where: {id, ownerId, consumedByPostId: null, state: {in: ['UPLOADING', 'INITIALIZING']}},
     data: {state: 'CLEANUP', failureCode: 'UPLOAD_CANCELLED', nextAttemptAt: now},
   })
   if (count) return 'CLEANUP'
-  const existing = await prisma.webPostVideoAsset.findFirst({
-    where: {id, ownerId}, select: {state: true, failureCode: true},
+  const existing = await db.webPostVideoAsset.findFirst({
+    where: {id, ownerId}, select: {state: true},
   })
   if (!existing) throw new Error('video_unavailable')
-  if (existing.failureCode === 'UPLOAD_CANCELLED') return existing.state
+  // Cancel/repeat on an already failed or cleaned asset has nothing left to do.
+  if (existing.state === 'CLEANUP' || existing.state === 'CLEANED') return existing.state
   throw new Error('video_cancel_conflict')
+}
+
+export async function cancelOwnedVideoUpload(id: string, ownerId: string, now = new Date()) {
+  if (!REQUEST_ID.test(id)) throw new Error('video_unavailable')
+  return cancelVideoForOwner(prisma, id, ownerId, now)
+}
+
+/** The response to reserve may have been lost (or arrive after removal). Use the
+ * same owner/request lock as reserve; if no row exists, create an idempotent
+ * no-storage cancellation receipt so a delayed reserve cannot create a session. */
+export async function cancelOwnedVideoReservation(ownerId: string, input: {requestId: string; bytes: number}, policy: Policy, now = new Date()) {
+  if (!policy.enabled || !REQUEST_ID.test(input.requestId) || input.bytes > 2_147_483_647) throw new Error('invalid_video_upload')
+  const requestId = input.requestId.toLowerCase()
+  const plan = createVideoPartPlan(input.bytes, policy.maxBytes)
+  return prisma.$transaction(async tx => {
+    const owner = await tx.$queryRaw<{id: string}[]>(Prisma.sql`SELECT id FROM \`User\` WHERE id = ${ownerId} FOR UPDATE`)
+    if (owner.length !== 1) throw new Error('video_owner_missing')
+    const existing = await tx.webPostVideoAsset.findUnique({where: {ownerId_requestId: {ownerId, requestId}}})
+    if (existing) {
+      if (existing.reservedBytes !== input.bytes) throw new Error('video_request_conflict')
+      return cancelVideoForOwner(tx, existing.id, ownerId, now)
+    }
+    const id = randomUUID()
+    await tx.webPostVideoAsset.create({data: {
+      id, ownerId, requestId, state: 'CLEANED', rawKey: 'web-post-video/raw/' + id,
+      reservedBytes: plan.declaredBytes, partBytes: plan.partBytes, partCount: plan.partCount,
+      nextAttemptAt: now, expiresAt: now, failureCode: 'UPLOAD_CANCELLED',
+    }})
+    return 'CLEANED'
+  }, {isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted})
 }

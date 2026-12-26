@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {readPostVideoStatus} from '../lib/web-post-video-client'
+import {createPostVideoUpload, readPostVideoStatus} from '../lib/web-post-video-client'
 
 test('editor status timeouts abort only the read and retry the same asset', async t => {
   const caller = new AbortController()
@@ -30,4 +30,24 @@ test('editor status timeouts abort only the read and retry the same asset', asyn
   await assert.rejects(readPostVideoStatus('existing', caller.signal), /removed/)
   assert.deepEqual(await readPostVideoStatus('existing', new AbortController().signal), {status: 404, data: null})
   assert.equal(fetchStub.mock.callCount(), 5)
+})
+
+
+test('removing a failed upload with a lost reservation response cancels the exact request id once', async t => {
+  const file = new File(['fixture'], 'video.mp4', {type: 'video/mp4'})
+  const actions: Array<Record<string, unknown>> = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    actions.push(body)
+    if (body.action === 'reserve') throw new Error('lost response')
+    if (body.action === 'cancel') return Response.json({state:'CLEANUP'})
+    throw new Error('unexpected action')
+  })
+  const upload = createPostVideoUpload(file, null, () => {})
+  await assert.rejects(upload.start(), /lost response/)
+  await Promise.all([upload.cancel(), upload.cancel()])
+  assert.equal(actions.length, 2)
+  assert.equal(typeof actions[0].requestId, 'string')
+  assert.deepEqual(actions[1], {action:'cancel', requestId:actions[0].requestId, bytes:file.size})
+  await assert.rejects(upload.start(), /已取消/)
 })
