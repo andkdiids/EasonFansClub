@@ -19,12 +19,12 @@ const current = readFileSync('scripts/deploy-production-git.sh', 'utf8')
 const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8')
 const rollback = readFileSync('scripts/rollback-production-git.sh', 'utf8')
 
-test('record-only ecosystem matches both real writers; aggregate and archive flags remain false', () => {
+test('aggregate activation ecosystem matches both real writers; archive remains false', () => {
   const apps = require('../ecosystem.config.js').apps
   for (const name of ['easonfansclub', 'instagram-sync-worker']) {
     const app = apps.find(item => item.name === name)
     assert.ok(app)
-    for (const [key, value] of Object.entries(envFor('100'))) assert.equal(app.env[key], value)
+    for (const [key, value] of Object.entries(envFor('110'))) assert.equal(app.env[key], value)
   }
 })
 
@@ -41,6 +41,17 @@ test('exact reviewed first recording transition requires explicit same-live SHA 
     'if deploy_post_review_record_transition_allowed 000 110 skip-db 1 "$sha" "$sha"; then exit 13; fi',
     'if deploy_post_review_record_transition_allowed 100 101 skip-db 1 "$sha" "$sha"; then exit 14; fi',
     'if deploy_post_review_record_transition_allowed 100 100 skip-db 1 "$sha" "$sha"; then exit 15; fi',
+    'deploy_post_review_record_transition_allowed 100 110 skip-db 0 "$sha" "$sha" 1',
+    'if deploy_post_review_record_transition_allowed 000 110 skip-db 0 "$sha" "$sha" 1; then exit 16; fi',
+    'if deploy_post_review_record_transition_allowed 100 110 full 0 "$sha" "$sha" 1; then exit 17; fi',
+    'if deploy_post_review_record_transition_allowed 100 110 skip-db 0 "$sha" "$sha" 0; then exit 18; fi',
+    'if deploy_post_review_record_transition_allowed 100 110 skip-db 0 "$sha" "$other" 1; then exit 19; fi',
+    'if deploy_post_review_record_transition_allowed 100 110 skip-db 1 "$sha" "$sha" 1; then exit 20; fi',
+    'if deploy_post_review_record_transition_allowed 000 100 skip-db 1 "$sha" "$sha" 1; then exit 21; fi',
+    'if deploy_post_review_record_transition_allowed 110 111 skip-db 0 "$sha" "$sha" 1; then exit 22; fi',
+    'if deploy_post_review_record_transition_allowed 110 000 skip-db 0 "$sha" "$sha" 0; then exit 23; fi',
+    'deploy_post_review_record_transition_allowed 110 100 skip-db 0 "$sha" "$sha" 0',
+    'deploy_post_review_record_transition_allowed 110 110 full 0 "$sha" "$sha" 0',
     'deploy_post_review_record_transition_allowed 100 100 full 0 "$sha" "$sha"',
     'deploy_post_review_record_transition_allowed 100 000 skip-db 0 "$sha" "$sha"',
     'deploy_post_review_record_transition_allowed 000 000 full 0 "$sha" "$sha"',
@@ -67,6 +78,8 @@ test('flag and reboot-snapshot proof reject missing members, mismatched or stale
   try {
     assert.equal(flags(appsFor()).stdout, '000', 'dark historical absent flags normalize to false')
     assert.equal(flags(appsFor(envFor('100'), envFor('100'))).stdout, '100')
+    assert.equal(flags(appsFor(envFor('110'), envFor('110'))).stdout, '110')
+    assert.notEqual(flags(appsFor(envFor('100'), envFor('110'))).status, 0)
     assert.notEqual(flags(appsFor(envFor('100'), envFor('000'))).status, 0)
     assert.notEqual(flags(appsFor({ [keys[0]]: '1' }, { [keys[0]]: '1' })).status, 0)
     assert.notEqual(flags([{ name: 'easonfansclub', env: envFor('100') }]).status, 0)
@@ -80,6 +93,10 @@ test('flag and reboot-snapshot proof reject missing members, mismatched or stale
     assert.notEqual(persisted([...sound, sound[1]], 'instagram-sync-worker', '100').status, 0)
     assert.notEqual(persisted(appsFor(), 'easonfansclub', '000').status, 0)
     assert.equal(persisted(appsFor(envFor('000'), envFor('000')), 'easonfansclub', '000').status, 0)
+    const active = appsFor(envFor('110'), envFor('110'))
+    assert.equal(persisted(active, 'easonfansclub', '110').status, 0)
+    assert.equal(persisted(active, 'instagram-sync-worker', '110').status, 0)
+    assert.notEqual(persisted(active, 'instagram-sync-worker', '100').status, 0)
   } finally {
     for (const file of [config, dump]) if (existsSync(file)) unlinkSync(file)
     rmdirSync(root)
@@ -93,19 +110,25 @@ test('real isolated child process environments prove exact three flag values', {
   const writer = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { env: { ...darkEnv, ...envFor('100') }, stdio: 'ignore' })
   const darkClosed = once(dark, 'close')
   const writerClosed = once(writer, 'close')
+  const active = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { env: { ...darkEnv, ...envFor('110') }, stdio: 'ignore' })
+  const activeClosed = once(active, 'close')
   const probe = (pid, tuple, allowance = '') => spawnSync(bash, ['-c', 'source scripts/deploy-safety.sh; deploy_post_review_proc_matches "$1" "$2" "$3"', 'test', String(pid), tuple, allowance], { encoding: 'utf8' }).status
   try {
-    await Promise.all([once(dark, 'spawn'), once(writer, 'spawn')])
+    await Promise.all([once(dark, 'spawn'), once(writer, 'spawn'), once(active, 'spawn')])
     assert.equal(probe(writer.pid, '100'), 0)
     assert.notEqual(probe(writer.pid, '000'), 0)
     assert.notEqual(probe(writer.pid, '110'), 0)
+    assert.equal(probe(active.pid, '110'), 0)
+    assert.notEqual(probe(active.pid, '100'), 0)
+    assert.notEqual(probe(active.pid, '111'), 0)
     assert.equal(probe(dark.pid, '000', 'allow-absent'), 0)
     assert.notEqual(probe(dark.pid, '000'), 0)
     assert.notEqual(probe(dark.pid, '100', 'allow-absent'), 0)
   } finally {
     dark.kill()
     writer.kill()
-    await Promise.all([darkClosed, writerClosed])
+    active.kill()
+    await Promise.all([darkClosed, writerClosed, activeClosed])
   }
 })
 
@@ -137,10 +160,16 @@ test('first recording uses the actual compatible dark release code and immutable
   }
 })
 
-test('official workflow and existing deploy lock protect record-only; internal rollback reloads both, external Web-only cannot cross flags', () => {
+test('official workflow and existing deploy lock protect both activation stages; internal rollback reloads both, external Web-only cannot cross flags', () => {
   assert.match(workflow, /first_post_review_record_enable:[\s\S]*?default: false/)
   assert.match(workflow, /FIRST_POST_REVIEW_RECORD_ENABLE" == 1[\s\S]*?workflow_dispatch[\s\S]*?skip-db[\s\S]*?EXPECTED_PRODUCTION_SHA/)
   assert.match(workflow, /"FIRST_POST_REVIEW_RECORD_ENABLE=\$\{FIRST_POST_REVIEW_RECORD_ENABLE\}"/)
+  assert.match(workflow, /first_post_review_aggregate_enable:[\s\S]*?default: false/)
+  assert.match(workflow, /FIRST_POST_REVIEW_RECORD_ENABLE" == 1 && "\$FIRST_POST_REVIEW_AGGREGATE_ENABLE" == 1/)
+  assert.match(workflow, /FIRST_POST_REVIEW_AGGREGATE_ENABLE" == 1[\s\S]*?workflow_dispatch[\s\S]*?skip-db[\s\S]*?EXPECTED_PRODUCTION_SHA/)
+  assert.match(workflow, /"FIRST_POST_REVIEW_AGGREGATE_ENABLE=\$\{FIRST_POST_REVIEW_AGGREGATE_ENABLE\}"/)
+  assert.match(current, /deploy_post_review_live_flags_match 100[\s\S]*?deploy_post_review_dump_matches instagram-sync-worker 100/)
+  assert.match(current, /scripts\/check-post-review-record-activation\.ts aggregate/)
   assert.match(current, /deploy_post_review_record_transition_allowed "\$post_review_previous" "\$post_review_candidate" "\$db_mode"/)
   const proof = current.indexOf('scripts/check-post-review-record-activation.ts')
   assert.ok(proof > 0 && proof < current.indexOf('packet_http_initial_drain_in_progress=true'))
@@ -152,7 +181,13 @@ test('official workflow and existing deploy lock protect record-only; internal r
   assert.ok(rollback.indexOf('POST_REVIEW_RECORD_ROLLBACK_REQUIRES_BOTH_WRITERS') < rollback.indexOf('deploy_atomic_switch "$rollback_target"'))
   const checker = readFileSync('scripts/check-post-review-record-activation.ts', 'utf8')
   assert.doesNotMatch(checker, /\bdb\.\$executeRaw|\bdb\.\w+\.(?:create|update|delete|upsert)(?:Many)?\(/)
-  assert.equal([...checker.matchAll(/db\.\$queryRaw[^`]*`\s*SELECT/g)].length, 5, 'exact five actual SELECT-only checks')
+  assert.equal([...checker.matchAll(/db\.\$queryRaw[^`]*`\s*SELECT/g)].length, 7, 'exact seven actual SELECT-only checks across both stages')
+  assert.match(checker, /db\.post\.count\(\{ where: pendingPostReviewWhere \}\)/)
+  assert.match(checker, /db\.user\.count\(\{ where: postReviewerWhere \}\)/)
+  const projector = readFileSync('lib/post-review-aggregate.ts', 'utf8')
+  assert.match(projector, /const MAX_BOOTSTRAP_POSTS = 2000/)
+  assert.match(projector, /const MAX_REVIEWERS = 256/)
+  assert.match(checker, /pendingPostCount > 2000 \|\| reviewerCount > 256/)
   assert.match(checker, /INFORMATION_SCHEMA\.COLUMNS/)
   assert.match(checker, /INFORMATION_SCHEMA\.STATISTICS/)
   assert.match(checker, /FROM _prisma_migrations/)
