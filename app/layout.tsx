@@ -102,17 +102,21 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   }) : null
   const fallbackGrowth = calculateGrowthSummary(sessionUser?.experience || 0, [...defaultGrowthLevels])
   const emptyUnreadSummary = { notifications: 0, system: 0, replies: 0, likes: 0, wall: 0, feedbackReplies: 0, feedback: 0, friendRequests: 0, directMessages: 0, messages: 0, review: 0, total: 0 }
-  const [decoration, decorationControls, [appearance, canAccessAdmin, growth]] = await Promise.all([
+  const [decoration, decorationControls, [appearance, adminPermission, growth]] = await Promise.all([
     readSitewideDecoration().catch(() => null),
     sessionUser ? readSiteDecorationControls(sessionUser.id).catch(() => undefined) : undefined,
     sessionUser ? Promise.all([
       getSiteAppearance().catch(() => null),
-      hasAdminPermission(sessionUser).catch(() => false),
+      hasAdminPermission(sessionUser).catch((error) => {
+        logNotificationError('layout.notification-permission', { userId: sessionUser.id }, error)
+        return null
+      }),
       getGrowthSummary(sessionUser.experience || 0).catch(() => fallbackGrowth),
     ]) : [null, false, fallbackGrowth] as const,
   ])
+  const canAccessAdmin = adminPermission === true
   const unreadSummary: UnreadSummary | null = sessionUser
-    ? await getUnreadSummary(sessionUser.id, Boolean(canAccessAdmin)).catch((error) => {
+    ? adminPermission === null ? null : await getUnreadSummary(sessionUser.id, canAccessAdmin).catch((error) => {
         logNotificationError('layout.unread-summary', { userId: sessionUser.id }, error)
         // Do not turn an unavailable core query into a false "0 unread" badge.
         // The client provider keeps the summary unavailable until a later

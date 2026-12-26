@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   })
   if (limited) return limited
   try {
-    const canReview = await hasAdminPermission(guard.user).catch(() => false)
+    const canReview = await hasAdminPermission(guard.user)
     return NextResponse.json(await getUnreadSummary(guard.user.id, canReview), { headers: privateHeaders })
   } catch (error) {
     logNotificationError('unread-summary', { userId: guard.user.id }, error)

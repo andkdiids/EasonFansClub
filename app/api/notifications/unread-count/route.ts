@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   if (!guard.user) return guard.response
 
   try {
-    const canReview = await hasAdminPermission(guard.user).catch(() => false)
+    const canReview = await hasAdminPermission(guard.user)
     const count = await getUnreadNotificationCount(guard.user.id, canReview)
     return NextResponse.json({ count }, { headers: privateHeaders })
   } catch (error) {

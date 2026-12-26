@@ -1,6 +1,7 @@
 import { sendWebAccountSocketFrame } from './web-account-socket-fence'
 import { getUnreadSummaryAfterCurrentLoad, type UnreadSummary } from '@/lib/notifications'
 import { prisma } from '@/lib/prisma'
+import { hasAdminPermission } from '@/lib/admin-permissions'
 import type { RealtimeChange, RealtimeEvent } from '@/lib/realtime-protocol'
 
 export type RealtimeSocket = {
@@ -88,13 +89,25 @@ export class RealtimeHub {
   }
 }
 
+/** Socket events must use the same current permission scope as HTTP/SSR.
+ * An unavailable actor/permission lookup is an unavailable summary, not zero. */
+export async function loadRealtimeUnreadSummary(userId: string): Promise<UnreadSummary> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, role: true, status: true, isDeleted: true },
+  })
+  if (!user || user.status !== 'ACTIVE' || user.isDeleted) throw new Error('Realtime summary actor unavailable')
+  const canReview = await hasAdminPermission(user)
+  return getUnreadSummaryAfterCurrentLoad(user.id, canReview)
+}
+
 export class RealtimePublisher {
   private readonly pending = new Map<string, PendingRealtimeUpdate>()
   private readonly flushing = new Set<string>()
 
   constructor(
     private readonly hub: RealtimeHub,
-    private readonly loadSummary: (userId: string) => Promise<UnreadSummary> = getUnreadSummaryAfterCurrentLoad,
+    private readonly loadSummary: (userId: string) => Promise<UnreadSummary> = loadRealtimeUnreadSummary,
   ) {}
 
   emit(userId: string, change: RealtimeChange, detail: RealtimeDetail = {}) {
@@ -173,6 +186,8 @@ export class RealtimePublisher {
       // The HTTP API remains the fallback source of truth. A failed summary
       // read must not make a successful business write fail.
       console.error('[realtime.summary]', error)
+      // Keep the last successful client counts and request one authoritative HTTP retry.
+      this.hub.publish(userId, { type: 'notification-changed', changed: Array.from(pending.changes), updatedAt })
     } finally {
       this.flushing.delete(userId)
       if (this.pending.has(userId)) void this.flush(userId)
