@@ -18,9 +18,9 @@ test('通知卡片只渲染有内容的标签，并使用三行回复预览', ()
   const css = read('app/globals.css')
 
   assert.match(client, /hasDisplayLabel = Boolean\(displayLabel\?\.trim\(\)\)/)
-  assert.match(client, /hasDisplayLabel \? <span/)
+  assert.match(client, /hasDisplayLabel && !protectedReview \? <span/)
   assert.match(client, /item\.replyPreview\?\.trim\(\)/)
-  assert.match(css, /\.notification-reply-preview \{[\s\S]*-webkit-line-clamp: 3/)
+  assert.match(css, /\.notification-reply-preview \{[\s\S]*-webkit-line-clamp: 2/)
   assert.match(css, /\.notification-reply-editor textarea,[\s\S]*box-sizing: border-box/)
 })
 

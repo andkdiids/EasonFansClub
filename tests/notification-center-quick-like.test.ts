@@ -19,12 +19,12 @@ test('通知来源标签来自真实 replySourceKind，覆盖帖子回复 / 评�
   assert.match(client, /'daily-message': '评论回复'/)
   assert.match(client, /'profile-wall': '留言墙'/)
   // 来源标签与「未读」并列渲染，且使用独立的中性描边样式，与阅读状态（实心天蓝）明确区分。
-  assert.match(client, /sourceLabel \? <span[^>]*ring-slate-200[^>]*>\{sourceLabel\}/)
+  assert.match(client, /sourceLabel \? <span className="notification-source-label">\{sourceLabel\}/)
 })
 
 test('回复通知标题直接用「用户名：回复内容」，复用标题样式并限制两行', () => {
   assert.match(client, /isReplyTitleOptimization = item\.type === 'REPLY' && Boolean\(displayReplyPreview\)/)
-  assert.match(client, /const titleContent = isReplyTitleOptimization[\s\S]*?\$\{displayReplyPreview\}/)
+  assert.match(client, /const titleContent = protectedReview \? '新帖子待审核' : isReplyTitleOptimization[\s\S]*?\$\{displayReplyPreview\}/)
   assert.match(client, /notification-title mt-0\.5[\s\S]*?line-clamp-2/)
   assert.match(client, /isReplyNotification && displayReplyPreview && !isReplyTitleOptimization \?/)
 })
@@ -69,9 +69,9 @@ test('快捷点赞事件隔离：不触发跳转 / 已读，且阻止冒泡与�
 })
 
 test('桌面与移动端：按钮流式排布自动换行、可点击尺寸', () => {
-  assert.match(client, /mt-1 flex flex-wrap items-center justify-between gap-1\.5 pt-1/)
-  assert.match(client, /flex flex-wrap items-center gap-1/)
-  assert.match(client, /inline-flex min-h-8 items-center gap-1/)
+  assert.match(client, /className="notification-meta"/)
+  assert.match(read('app/globals.css'), /\.notification-meta \{[^}]*flex-wrap:wrap/)
+  assert.match(read('app/globals.css'), /\.notification-center \.notification-inline-action,\s*\.notification-center \.notification-paired-action\.notification-quick-reply \{[^}]*min-height:32px/)
 })
 
 test('评论点赞有独立数据模型与迁移；帖子回复 / 留言墙复用既有模型，不新增无关模型', () => {
@@ -108,14 +108,14 @@ test('评论点赞路由委托纯函数做幂等切换，并返回权威点赞�
   assert.match(route, /return NextResponse\.json\(result\)/)
 })
 
-test('reply cards keep the heart above content and the original direct actions below', () => {
+test('reply cards retain content, direct reply, heart and independent icon actions', () => {
   const card = client.slice(client.indexOf('function renderNotification('))
   const upperHeart = card.indexOf('className="notification-card-heart"')
   const title = card.indexOf('className={')
   const content = card.indexOf('notification-title')
   const composer = card.indexOf('className="notification-plain-action notification-paired-action notification-quick-reply"')
   const slots = card.indexOf('className="notification-action-pair"')
-  assert.ok(title >= 0 && upperHeart > title && upperHeart < content && content < composer && composer < slots)
+  assert.ok(title >= 0 && content > title && content < composer && composer < upperHeart && upperHeart < slots)
   assert.match(card.slice(slots, slots + 1500), /: <span aria-hidden="true" \/>/)
 })
 

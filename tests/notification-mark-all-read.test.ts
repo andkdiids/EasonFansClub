@@ -8,7 +8,7 @@ test('only an explicit alternative action sends the bulk POST; it never zeros th
   const client = read('app/notifications/NotificationsClient.tsx')
   assert.doesNotMatch(client, /acknowledgeEntry|entryReadCandidate|zeroSummary/)
   assert.match(client, /async function markAllRead\(\) \{\s*await markBatchRead\(\)/)
-  assert.match(client, /async function markBatchRead[\s\S]*?if \(categoryReadPending\.current\) return/)
+  assert.match(client, /async function markBatchRead\(category\?: NotificationCategory\) \{\s*if \(accountRetiredRef\.current \|\| categoryReadPending\.current\) return\s*categoryReadPending\.current = true/)
   assert.match(client, /fetch\(url, \{ method: 'POST', keepalive: true \}\)/)
   assert.match(client, /if \(!response\.ok \|\| data\?\.ok !== true\)[\s\S]*?await Promise\.all\(\[refreshNotifications\(\), refreshUnreadSummary\(\)\]\)/)
   assert.match(client, /disabled=\{isMarkingAllRead \|\| isMarkingCategoryRead \|\| unreadCount === null \|\| unreadCount === 0\}/)

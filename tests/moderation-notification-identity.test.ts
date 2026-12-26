@@ -66,7 +66,7 @@ test('API DTO replaces moderator actor data for historical results and skips rev
   assert.match(notifications, /actorProfile,\s*actorUnavailable: Boolean\(actor && !actorProfile\)/)
 
   const client = read('app/notifications/NotificationsClient.tsx')
-  assert.match(client, /item\.actorRole \? <p className="[^"]+"><strong>\{item\.actorName \|\| '私家E院'\}<\/strong><span>\{item\.actorRole\}<\/span><\/p>/)
+  assert.match(client, /item\.actorRole \? <span className="notification-source-label"><strong>\{item\.actorName \|\| '私家E院'\}<\/strong> \{item\.actorRole\}<\/span>/)
   assert.match(client, /siteLogoUrl \? \(/)
 
   const apiRoute = read('app/api/notifications/route.ts')
