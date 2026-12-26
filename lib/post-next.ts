@@ -1,6 +1,7 @@
 import { normalizePostReturnTo } from './post-navigation'
 
-export const POST_NEXT_MAX_CANDIDATES = 500
+export const POST_NEXT_MAX_CANDIDATES = 48
+export const POST_NEXT_MAX_CAPTURED_IDS = 500
 
 export function publicListSource(source: string | null | undefined) {
   const normalized = normalizePostReturnTo(source)
@@ -9,8 +10,8 @@ export function publicListSource(source: string | null | undefined) {
   return ['/', '/forum', '/search', '/trending'].includes(url.pathname) ? url : null
 }
 
-export function normalizeNextPostIds(value: unknown): string[] | null {
-  if (!Array.isArray(value) || value.length > POST_NEXT_MAX_CANDIDATES
+export function normalizeNextPostIds(value: unknown, max = POST_NEXT_MAX_CANDIDATES): string[] | null {
+  if (!Array.isArray(value) || value.length > max
     || value.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id))) return null
   return [...new Set(value as string[])]
 }

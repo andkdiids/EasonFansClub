@@ -4,7 +4,7 @@ import {
   FORUM_RECOMMENDATION_KEYSET, mergeRecentRecommendedPostIds, type ForumDiscoveryResponse,
 } from './forum-discovery'
 import { forumNextMode, idsAfterPost, normalizeNextPostIds, POST_NEXT_MAX_CANDIDATES, publicListSource } from './post-next'
-import { getPostBrowsingVisit, POST_RETURN_VISIT_MAX_AGE_MS } from './post-return-visit'
+import { getPostBrowsingVisit, recordPostNextBatch, POST_RETURN_VISIT_MAX_AGE_MS } from './post-return-visit'
 
 type Input = { postId: string; scope: string; signal: AbortSignal }
 
@@ -59,6 +59,25 @@ export async function findNextPost(input: Input): Promise<string | null> {
   const visit = getPostBrowsingVisit(input.scope)
   const source = publicListSource(visit?.source)
   if (!visit || !source) return requestNext(input)
+  let lastCheckedId = visit.nextScan?.postId === input.postId ? visit.nextScan.lastCheckedId : null
+  let batchBudget = 4
+  let pageBudget = 2
+  function remaining(ids: readonly string[]) {
+    const after = idsAfterPost(ids, input.postId) ?? []
+    const index = lastCheckedId ? after.indexOf(lastCheckedId) : -1
+    return after.slice(index + 1)
+  }
+  async function checkBatch(ids: readonly string[], legacyFish = false) {
+    if (batchBudget-- <= 0) throw new Error('NEXT_FEED_RETRY')
+    const batch = ids.slice(0, POST_NEXT_MAX_CANDIDATES)
+    const next = await requestNext(input, batch, source!, legacyFish)
+    if (input.signal.aborted) throw new Error('STALE_ACCOUNT_VIEW')
+    if (next === null && batch.length) {
+      lastCheckedId = batch[batch.length - 1]
+      recordPostNextBatch(input.scope, input.postId, lastCheckedId)
+    }
+    return next
+  }
 
   if (source.pathname === '/forum') {
     const generation = forumNavigationMemory.generationFor(input.scope)
@@ -69,30 +88,30 @@ export async function findNextPost(input: Input): Promise<string | null> {
     if (matching?.session) {
       const legacyFish = matching.key.endsWith(':legacy-fish')
       let session = matching.session
-      let checked = 0
-      // Bounded pages and strict cursor progress prevent retry loops.
-      for (let page = 0; page < 3; page++) {
-        const ids = idsAfterPost(session.posts.map(post => post.id), input.postId) ?? []
-        const remaining = ids.slice(checked, checked + POST_NEXT_MAX_CANDIDATES)
-        if (remaining.length) {
-          const next = await requestNext(input, remaining, source, legacyFish)
+      // Both candidate batches and cursor pages are bounded per click. Resume
+      // from the last proven unavailable ID on a manual retry, not the start.
+      for (;;) {
+        const ids = remaining(session.posts.map(post => post.id))
+        if (ids.length) {
+          const next = await checkBatch(ids, legacyFish)
           if (next) return next
-          checked += remaining.length
-          if (checked < ids.length) {
-            if (page === 2) throw new Error('NEXT_FEED_RETRY')
-            continue
-          }
+          continue
         }
         if (!session.hasMore || !session.nextCursor) return null
-        if (page === 2) throw new Error('NEXT_FEED_RETRY')
+        if (pageBudget-- <= 0) throw new Error('NEXT_FEED_RETRY')
         session = await pageForum(source, legacyFish, session, input.signal)
         if (input.signal.aborted || generation !== forumNavigationMemory.generationFor(input.scope)) throw new Error('STALE_ACCOUNT_VIEW')
         forumNavigationMemory.put(input.scope, generation, matching.key, session, Date.now(), POST_RETURN_VISIT_MAX_AGE_MS)
       }
-      return null
     }
   }
-  const ids = idsAfterPost(visit.listPostIds, input.postId)
-  if (ids) return requestNext(input, ids.slice(0, POST_NEXT_MAX_CANDIDATES), source)
+  if (visit.listPostIds.includes(input.postId)) {
+    for (;;) {
+      const ids = remaining(visit.listPostIds)
+      if (!ids.length) return null
+      const next = await checkBatch(ids)
+      if (next) return next
+    }
+  }
   return requestNext(input)
 }

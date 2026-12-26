@@ -1346,7 +1346,7 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
         backHref={returnTo || undefined}
         fallbackHref={detailFallbackHref}
         author={authorIdentity}
-        next={canInteractWithPost && post.visibility === 'PUBLIC' ? { postId: post.id, viewerScope: user ? 'viewer:' + user.id : 'guest', returnTo } : null}
+        next={user && canInteractWithPost && post.visibility === 'PUBLIC' ? { postId: post.id, viewerScope: 'viewer:' + user.id, returnTo } : null}
         share={canInteractWithPost ? { title: shareTitle, text: shareText, data: shareCardData } : null}
         management={canManagePost || canDeletePost || canEditPost || viewerIsAuthor ? {
           postId: post.id,

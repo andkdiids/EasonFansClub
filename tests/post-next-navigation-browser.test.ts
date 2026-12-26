@@ -17,9 +17,11 @@ const ENTRY = `
   const post = id => ({ id, author: { id: 'author-' + id } })
   setPostReturnViewer(scope)
   window.history.replaceState({}, '', source)
+  const hidden = Array.from({length: 205}, (_, i) => 'hidden-' + i)
+  const ids = ['a', ...hidden]
   forumNavigationMemory.put(scope, generation, 'return:forum-discovery-session:' + source, {
-    posts: [post('a'), post('hidden')], boards: [], trendingTopics: [], permissions: {},
-    nextCursor: 'page2', hasMore: true, feedSeed: null, seenPostIds: ['a', 'hidden'], seenAuthorIds: ['author-a', 'author-hidden'],
+    posts: ids.map(post), boards: [], trendingTopics: [], permissions: {},
+    nextCursor: 'page2', hasMore: true, feedSeed: null, seenPostIds: ids, seenAuthorIds: ids.map(id => 'author-' + id),
   })
   const link = document.createElement('a')
   link.href = detail('a'); link.textContent = 'open card'
@@ -57,6 +59,7 @@ test('actual detail header: next preserves captured feed, paginates, skips hidde
             const body = route.request().postDataJSON()
             calls.push(body)
             assert.equal(body.scope, 'viewer:one')
+            assert.ok(body.candidates.length <= 48)
             const nextId = body.candidates.includes('b') ? 'b' : null
             await route.fulfill({ json: { nextId } })
           })
@@ -77,10 +80,17 @@ test('actual detail header: next preserves captured feed, paginates, skips hidde
           assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width)
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
           await next.click()
+          const retry = page.getByRole('button', { name: '下一篇加载失败，点击重试' })
+          await retry.waitFor()
+          assert.equal(calls.length, 4, 'first click is bounded')
+          await retry.click()
           await page.waitForURL('**/posts/b?*')
           await page.evaluate(() => (window as unknown as { __render: (id: string) => void }).__render('b'))
           assert.deepEqual(await page.evaluate(() => (window as unknown as { __visit: () => unknown }).__visit()), [true, '/forum?sort=latest', null])
-          assert.equal(calls.length, 2)
+          assert.equal(calls.length, 6, 'retry resumes after checked batches, then loads the next feed page')
+          const requestedIds = calls.flatMap(call => (call as { candidates: string[] }).candidates)
+          assert.equal(requestedIds.length, 206)
+          assert.equal(new Set(requestedIds).size, requestedIds.length, 'no stale-batch replay')
           await page.getByRole('button', { name: '下一篇', exact: true }).click()
           const end = page.getByRole('button', { name: '已到最后一篇' })
           await end.waitFor()

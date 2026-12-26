@@ -13,7 +13,8 @@ test('candidate selection follows the captured list and skips deleted or unavail
 
 test('only bounded stable IDs and public list sources can drive the next route', () => {
   assert.deepEqual(normalizeNextPostIds(['p1', 'p1', 'p2']), ['p1', 'p2'])
-  assert.equal(normalizeNextPostIds(Array.from({ length: 501 }, (_, i) => 'p' + i)), null)
+  assert.equal(normalizeNextPostIds(Array.from({ length: 49 }, (_, i) => 'p' + i)), null)
+  assert.equal(normalizeNextPostIds(Array.from({ length: 48 }, (_, i) => 'p' + i))?.length, 48)
   assert.equal(normalizeNextPostIds(['a/b']), null)
   assert.equal(publicListSource('/me/history'), null)
   assert.equal(publicListSource('/user/12345'), null)
@@ -35,6 +36,10 @@ test('forum selection preserves tab, board, query and legacy fish recommendation
   assert.match(client, /session.nextCursor\?\.startsWith\('r2\|'\)/)
   const route = readFileSync('app/api/posts/[postId]/next/route.ts', 'utf8')
   assert.match(route, /body.scope !== scope/)
+  assert.match(route, /requireRequestUser\(request\)/)
+  assert.match(route, /postNextAdmission.acquire\(auth.user.id, request.signal\)/)
+  assert.match(route, /orderBy: \[\{ createdAt: 'desc' \}, \{ id: 'desc' \}\]/)
+  assert.match(readFileSync('app/posts/[postId]/page.tsx', 'utf8'), /next=\{user && canInteractWithPost/)
   assert.match(route, /buildPublicPostWhere\(now\)/)
   assert.match(route, /getMutualFriendIds\(auth.user.id\)/)
   assert.match(route, /private, no-store/)

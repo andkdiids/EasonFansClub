@@ -33,7 +33,7 @@ test('real isolated MySQL and authenticated next route: preserve public order, l
     await prisma.user.createMany({ data: users.map(id => ({ id, username: id, usernameNormalized: id, email: id + '@example.invalid', emailVerifiedAt: new Date(), nickname: id, passwordHash: 'fixture-not-a-login', status: 'ACTIVE' })) })
     await prisma.profile.createMany({ data: users.map(userId => ({ userId, displayName: userId })) })
     await prisma.post.createMany({ data: [
-      post('post-current', 0), post('post-next-b', 6000), post('post-next-a', 6000),
+      post('post-current', 0), { ...post('post-next-b', 6000), publishedAt: new Date(lead - 8000) }, post('post-next-a', 6000),
       { ...post('post-private', 1000), visibility: 'PRIVATE', authorId: users[0] },
       { ...post('post-expired', 2000), expiresAt: new Date(lead - 1) },
       { ...post('post-deleted', 3000), isDeleted: true },
@@ -67,6 +67,18 @@ test('real isolated MySQL and authenticated next route: preserve public order, l
     assert.equal((await call('post-private', { scope })).status, 404)
     assert.equal((await call('post-current', { scope }, token2)).status, 409)
     assert.equal((await call('post-current', { scope, candidates: ['post-private'], source: '/me/history' })).status, 400)
+    assert.equal((await call('post-current', { scope, candidates: Array.from({ length: 49 }, (_, i) => 'fake-' + i), source: '/forum' })).status, 400)
+    assert.equal((await call('post-current', { scope, source: '/forum?' + 'q'.repeat(9000) })).status, 413)
+    const invalid = await POST(new Request('http://127.0.0.1:33396/api/posts/post-current/next', { method: 'POST', headers: { Authorization: 'Bearer invalid', 'Content-Type': 'application/json' }, body: JSON.stringify({ scope: 'guest' }) }), { params: Promise.resolve({ postId: 'post-current' }) })
+    assert.equal(invalid.status, 401)
+    const initialRateRows = await prisma.rateLimitLog.count()
+    let limited = false
+    for (let i = 0; i < 20; i++) {
+      const result = await call('post-current', { scope })
+      if (result.status === 429) { limited = true; break }
+    }
+    assert.ok(limited, 'authenticated high frequency calls are throttled')
+    assert.equal(await prisma.rateLimitLog.count(), initialRateRows, 'read admission must not write rate-limit rows')
   } finally {
     await prisma.webPostVideoSubmission.deleteMany({ where: { postId: 'post-video-failed' } })
     await prisma.post.deleteMany({ where: { boardId: { in: ['next-board', 'next-other-board'] } } })

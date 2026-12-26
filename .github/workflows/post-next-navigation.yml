@@ -43,4 +43,4 @@ jobs:
       - run: pnpm exec prisma generate
       - run: pnpm exec prisma db push --skip-generate
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-next-navigation.test.ts tests/post-next-navigation-browser.test.ts tests/post-next-navigation-mysql.test.ts
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-next-navigation.test.ts tests/post-next-navigation-admission.test.ts tests/post-next-navigation-browser.test.ts tests/post-next-navigation-mysql.test.ts
