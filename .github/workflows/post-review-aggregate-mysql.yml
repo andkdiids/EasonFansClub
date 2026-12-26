@@ -60,6 +60,10 @@ jobs:
           pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
       - name: Exercise the actual read-only production activation proof on isolated MySQL
         run: pnpm exec tsx scripts/check-post-review-record-activation.ts
-      - run: pnpm exec tsx --test tests/post-review-record-activation-mysql.test.ts
       - run: pnpm exec prisma db push --skip-generate
+      - name: Zero natural events are valid for the aggregate activation proof
+        run: pnpm exec tsx scripts/check-post-review-record-activation.ts aggregate
+      - run: pnpm exec tsx --test tests/post-review-record-activation-mysql.test.ts
+        env:
+          POST_REVIEW_AGGREGATE_ACTIVATION_QA: '1'
       - run: pnpm exec tsx --test tests/post-review-aggregate-mysql.test.ts
