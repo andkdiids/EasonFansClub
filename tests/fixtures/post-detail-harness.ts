@@ -85,8 +85,12 @@ export function productionCss(): Promise<string> {
     ], { cwd: process.cwd(), maxBuffer: 32 * 1024 * 1024 })
     // The app layout loads this alongside globals.css. Fixtures mount the real
     // FriendDock without that layout, so include it in the same order here.
-    const [base, swipe] = await Promise.all([readFile(out, 'utf8'), readFile(join(process.cwd(), 'app/friend-swipe-pager.css'), 'utf8')])
-    return base + '\n' + swipe
+    const [base, swipe, editor] = await Promise.all([
+      readFile(out, 'utf8'),
+      readFile(join(process.cwd(), 'app/friend-swipe-pager.css'), 'utf8'),
+      readFile(join(process.cwd(), 'app/image-editor.css'), 'utf8'),
+    ])
+    return [base, swipe, editor].join('\n')
   })()
   return cssPromise
 }
