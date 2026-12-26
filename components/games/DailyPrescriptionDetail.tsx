@@ -1,4 +1,5 @@
 'use client'
+import { usePopupBlocker } from '@/components/PopupPriority'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -53,6 +54,7 @@ export function DailyPrescriptionDetail() {
   const claimingRef = useRef(false)
   const claimAccepted = useRef(false)
   const [claiming, setClaiming] = useState(false)
+  usePopupBlocker(claiming)
   const [claimPrint, setClaimPrint] = useState<{ code: string; dateKey: string; created: boolean } | null>(null)
 
   // 账户默认款式与临时预览必须分开：预览只影响当前展示，不写账户设置。

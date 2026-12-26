@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { normalizeActionUrl } from '@/lib/url-safety'
@@ -34,6 +36,7 @@ function saveDisplayedId(id: string) {
 
 export function NotificationToast({ enabled }: { enabled: boolean }) {
   const [toast, setToast] = useState<ToastNotification | null>(null)
+  usePopupBlocker(Boolean(toast))
 
   useEffect(() => {
     if (!enabled) return

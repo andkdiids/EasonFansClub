@@ -11,7 +11,9 @@ on:
       - 'app/api/material-redemptions/**'
       - 'app/api/admin/material-redemptions/**'
       - 'app/admin/material-redemptions/**'
-      - 'components/MaterialReminder*.tsx'
+      - 'components/MaterialReminder*'
+      - 'components/PopupPriority.ts'
+      - 'app/layout.tsx'
       - 'tests/material-reminder*.ts'
       - '.github/workflows/material-reminder-mysql.yml'
   workflow_dispatch:
@@ -22,7 +24,7 @@ permissions:
 jobs:
   isolated-mysql-http:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       mysql:
         image: mysql:8.4
@@ -77,7 +79,7 @@ jobs:
           const config=JSON.parse(fs.readFileSync(process.env.MATERIAL_REMINDER_QA_SECRET_FILE,'utf8'))
           if(config.databaseUrl!=='mysql://root:material-popup-qa@127.0.0.1:33398/ecfc_material_popup_qa'||config.baseUrl!=='http://127.0.0.1:32208')throw Error('ISOLATED_QA_ONLY')
           const log=fs.openSync(path.join(process.env.RUNNER_TEMP,'material-reminder-api.log'),'a')
-          const child=spawn(process.execPath,['--max-old-space-size=1536','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32208'],{
+          const child=spawn(process.execPath,['--max-old-space-size=4096','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32208'],{
             detached:true,stdio:['ignore',log,log],env:{...process.env,NODE_ENV:'development',DATABASE_URL:config.databaseUrl,
               JWT_SECRET:config.jwtSecret,MOBILE_ACCESS_TOKEN_SECRET:config.mobileSecret,MATERIAL_REDEMPTION_POPUP_ENABLED:'1'}
           })
@@ -88,6 +90,22 @@ jobs:
           NODE
           pnpm exec tsx tests/material-reminder.http.integration.ts | tee "$RUNNER_TEMP/material-reminder-qa.log"
           grep -F MATERIAL_REMINDER_REAL_MYSQL_HTTP_PASS "$RUNNER_TEMP/material-reminder-qa.log"
+      - name: Real Web/PWA popup and exchange in Chromium and WebKit
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MATERIAL_REMINDER_QA_SECRET_FILE="$RUNNER_TEMP/material-reminder-qa.json"
+          pnpm exec playwright install --with-deps chromium webkit
+          MATERIAL_REMINDER_BROWSER_QA=1 pnpm exec tsx --test tests/material-reminder-popup-browser.test.ts
+          pnpm exec tsx tests/material-reminder.browser.integration.ts | tee "$RUNNER_TEMP/material-reminder-browser.log"
+          grep -F MATERIAL_REMINDER_REAL_BROWSER_PASS "$RUNNER_TEMP/material-reminder-browser.log"
+      - name: Preserve isolated browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: material-reminder-browser
+          path: ${{ runner.temp }}/material-reminder-browser/*.png
+          if-no-files-found: warn
       - name: Report allowlisted isolated activity failure classification
         if: failure()
         shell: bash

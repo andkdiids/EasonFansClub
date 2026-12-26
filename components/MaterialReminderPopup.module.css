@@ -1,0 +1,13 @@
+.backdrop{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:12px;background:rgba(15,23,42,.50)}
+.dialog{width:min(100%,420px);max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;background:var(--surface-elevated,#fff);color:var(--foreground,#172033);border:1px solid var(--border,#cbd5e1);box-shadow:0 18px 50px #0004;animation:arrive .18s ease-out;outline:none}
+.header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border,#ddd)}
+.header small{color:var(--foreground-muted,#64748b);font-size:11px;font-weight:700;letter-spacing:.08em}.header h2{font-size:19px;line-height:1.35;font-weight:800}
+.header button,.pagination button{width:40px;height:40px;font-size:24px;color:inherit;line-height:1;background:transparent;border:1px solid var(--border,#ddd)}
+.track{position:relative;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}.track::-webkit-scrollbar{display:none}
+.card{flex:0 0 100%;min-width:0;scroll-snap-align:start;padding:14px 16px 8px}
+.cover{display:block;max-width:100%;width:100%;height:auto;max-height:30vh;object-fit:contain;margin:0 auto 12px;background:var(--surface-subtle,#f1f5f9)}
+.info{display:grid;gap:7px}.state{color:var(--success,#047857);font-size:12px;font-weight:800}.info h3{font-size:17px;font-weight:800;overflow-wrap:anywhere}.description{font-size:13px;color:var(--foreground-muted,#64748b);white-space:pre-wrap;overflow-wrap:anywhere}.time{font-size:12px;color:var(--foreground-muted,#64748b)}
+.primary{min-height:44px;background:#244a73;color:#fff;font-weight:700;border:1px solid #244a73;margin-top:4px}.primary:disabled{opacity:.55}
+.pagination{display:flex;align-items:center;justify-content:center;gap:16px;font-size:12px;font-weight:700;padding:6px 16px}.pagination button:disabled{opacity:.35}
+.dismiss{display:block;margin:4px auto 10px;min-height:40px;padding:0 16px;color:var(--foreground-muted,#64748b);font-size:13px}.error{padding:0 16px;color:var(--danger,#b91c1c);font-size:12px}
+@keyframes arrive{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.dialog{animation:none}}

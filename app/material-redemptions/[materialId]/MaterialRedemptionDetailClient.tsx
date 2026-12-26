@@ -1,5 +1,8 @@
 'use client'
 
+import { useMaterialReminderAttribution } from '@/components/MaterialReminderAttribution'
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import styles from '../material-studio.module.css'
@@ -51,7 +54,7 @@ function activityMaterialStatusLabel(status: string) {
   return '待核销'
 }
 
-export function MaterialRedemptionDetailClient({ materialId,viewerId }: { materialId: string;viewerId:string|null }) {
+export function MaterialRedemptionDetailClient({ materialId,viewerId,reminderSource=null }: { materialId: string;viewerId:string|null;reminderSource?:string|null }) {
   const [material, setMaterial] = useState<MaterialDetail | null>(null)
   const [quantity, setQuantity] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -63,6 +66,11 @@ export function MaterialRedemptionDetailClient({ materialId,viewerId }: { materi
   const [legacyAmbiguous,setLegacyAmbiguous]=useState(false)
   const [pending, setPending] = useState<{ idempotencyKey: string; quantity: number } | null>(null)
   const [success, setSuccess] = useState<{ id: string; totalCost: number; quantity: number } | null>(null)
+  usePopupBlocker(busy || confirmOpen || Boolean(pending) || Boolean(success))
+  const attribute=useMaterialReminderAttribution()
+
+
+  useEffect(()=>{if(success)attribute(success.id,reminderSource)},[success,reminderSource,attribute])
   const lock = useRef(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const storageKey = viewerId?'ecfc:material-exchange:v4:' + encodeURIComponent(viewerId)+':'+materialId:null
@@ -194,7 +202,7 @@ export function MaterialRedemptionDetailClient({ materialId,viewerId }: { materi
         <div className={styles.detailCover}>{material.coverImageUrl ? <img src={material.coverImageUrl} alt={material.title} decoding="async" /> : <span className={styles.placeholder} aria-hidden="true">E</span>}</div>
         <div className={styles.detailInfo}>
           <div className="flex items-start justify-between gap-3"><h1 className="min-w-0 break-words text-3xl font-black text-brand-950">{material.title}</h1><span className="shrink-0 border border-sky-200 bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">{material.stateLabel}</span></div>
-          {material.isActivityBound && activity ? <section className="mt-5 border border-emerald-200 bg-emerald-50/70 p-4 text-sm font-bold text-emerald-950"><p className="font-black">活动限定</p><p className="mt-2">需报名「{activity.title}」后自动兑换，无需在物料页另行支付挂号费。</p><p className="mt-2">活动时间：{activity.startsAt ? formatDate(activity.startsAt) : '未设置'}{activity.endsAt ? ` — ${formatDate(activity.endsAt)}` : ''}</p>{activityRegistration?.status === 'CANCELLED' ? <p className="mt-3 font-black text-amber-800">你已取消过该活动报名，兑换已取消且不能再次报名。</p> : activityRegistration?.linkedMaterialRedemption ? <p className="mt-3 font-black">已通过活动报名自动兑换 · {activityMaterialStatusLabel(activityRegistration.linkedMaterialRedemption.status)} · 核销码 {activityRegistration.linkedMaterialRedemption.redeemCode}</p> : activityRegistration?.status === 'ACTIVE' ? <p className="mt-3 font-black">已报名，活动物料将在活动核销时同步完成核销。</p> : null}<Link href={`/activities/${activity.id}`} className="mt-4 inline-flex min-h-10 items-center border border-emerald-700 px-4 text-sm font-black text-emerald-800">前往活动报名</Link></section> : null}
+          {material.isActivityBound && activity ? <section className="mt-5 border border-emerald-200 bg-emerald-50/70 p-4 text-sm font-bold text-emerald-950"><p className="font-black">活动限定</p><p className="mt-2">需报名「{activity.title}」后自动兑换，无需在物料页另行支付挂号费。</p><p className="mt-2">活动时间：{activity.startsAt ? formatDate(activity.startsAt) : '未设置'}{activity.endsAt ? ` — ${formatDate(activity.endsAt)}` : ''}</p>{activityRegistration?.status === 'CANCELLED' ? <p className="mt-3 font-black text-amber-800">你已取消过该活动报名，兑换已取消且不能再次报名。</p> : activityRegistration?.linkedMaterialRedemption ? <p className="mt-3 font-black">已通过活动报名自动兑换 · {activityMaterialStatusLabel(activityRegistration.linkedMaterialRedemption.status)} · 核销码 {activityRegistration.linkedMaterialRedemption.redeemCode}</p> : activityRegistration?.status === 'ACTIVE' ? <p className="mt-3 font-black">已报名，活动物料将在活动核销时同步完成核销。</p> : null}<Link href={`/activities/${activity.id}${reminderSource ? "?reminder="+encodeURIComponent(reminderSource) : ""}`} className="mt-4 inline-flex min-h-10 items-center border border-emerald-700 px-4 text-sm font-black text-emerald-800">前往活动报名</Link></section> : null}
           <dl className="mt-6 grid gap-3 text-sm font-bold text-slate-600 sm:grid-cols-2">
             <div className="border border-sky-100 bg-sky-50/60 p-3"><dt className="text-xs text-slate-500">所需费用</dt><dd className="mt-1 text-lg font-black text-brand-700">{material.isActivityBound ? '已包含在活动报名费中' : material.cost === 0 ? '免费兑换' : `${material.cost} 挂号费`}</dd></div>
             <div className="border border-sky-100 bg-sky-50/60 p-3"><dt className="text-xs text-slate-500">剩余数量</dt><dd className="mt-1 text-lg font-black text-brand-700">{material.stockRemaining} / {material.stockTotal}</dd></div>

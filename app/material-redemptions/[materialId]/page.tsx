@@ -19,8 +19,10 @@ export async function generateMetadata({ params }: { params: Promise<{ materialI
   })
 }
 
-export default async function MaterialRedemptionDetailPage({ params }: { params: Promise<{ materialId: string }> }) {
+export default async function MaterialRedemptionDetailPage({ params,searchParams }: { params: Promise<{ materialId: string }>;searchParams:Promise<{reminder?:string|string[]}> }) {
   const { materialId } = await params
   const viewer=await getCurrentUser()
-  return <MaterialRedemptionDetailClient materialId={materialId} viewerId={viewer?.id??null} />
+  const source=(await searchParams).reminder
+  const reminderSource=typeof source==='string'&&/^[A-Za-z0-9_-]{1,191}$/.test(source)?source:null
+  return <MaterialRedemptionDetailClient materialId={materialId} viewerId={viewer?.id??null} reminderSource={reminderSource} />
 }

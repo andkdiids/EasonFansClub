@@ -1,5 +1,8 @@
 'use client'
 
+import { useMaterialReminderAttribution } from '@/components/MaterialReminderAttribution'
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -88,6 +91,8 @@ export function ActivityRegistrationButton({ activity, isAuthenticated, initialR
   const [submitting, setSubmitting] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
+  usePopupBlocker(submitting || dialogOpen || cancelDialogOpen || ticketOpen)
+  const attribute=useMaterialReminderAttribution()
   const [answers, setAnswers] = useState<Record<string, string | string[]>>(() => initialRegistration?.status === 'ACTIVE'
     ? Object.fromEntries(questions.map((question) => {
         const value = questionValue(initialRegistration, question.id)
@@ -218,7 +223,10 @@ export function ActivityRegistrationButton({ activity, isAuthenticated, initialR
         if (data.code === 'ACTIVITY_MATERIAL_UNAVAILABLE') setCanRegister(false)
         return
       }
-      if (data.registration) setRegistration(data.registration)
+      if (data.registration) {
+        setRegistration(data.registration)
+        if(data.registration.status==='ACTIVE' && data.registration.linkedMaterialRedemption) attribute(data.registration.linkedMaterialRedemption.id)
+      }
       if (typeof data.registrationCount === 'number') setRegistrationCount(data.registrationCount)
       if (data.registrationState) setRegistrationState(data.registrationState)
       setCanRegister(false)

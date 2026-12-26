@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import { useEffect, useRef } from 'react'
 import type { UnifiedNotification } from '@/lib/notifications'
 
@@ -37,6 +39,7 @@ export function SystemNotificationDialog({
   actions?: Array<{ label: string; onClick: () => void }>
   closeLabel?: string
 }>) {
+  usePopupBlocker(true)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)

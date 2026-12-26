@@ -1,4 +1,5 @@
 'use client'
+import { usePopupBlocker } from '@/components/PopupPriority'
 
 import { useEffect, useState } from 'react'
 import { CheckInMakeupDialog } from '@/components/CheckInMakeupDialog'
@@ -52,6 +53,7 @@ function formatDate(dateKey: string) {
 
 export function CheckInMakeupEntry() {
   const [isOpen, setIsOpen] = useState(false)
+  usePopupBlocker(isOpen)
   const [isLoading, setIsLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null)

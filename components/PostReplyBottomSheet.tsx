@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ReplyForm } from '@/components/ReplyForm'
@@ -35,6 +37,7 @@ export function PostReplyBottomSheet({
   allowImageAttachments?: boolean
   isTopicRootComment?: boolean
 }>) {
+  usePopupBlocker(open)
   const [mounted, setMounted] = useState(false)
   const [keyboardOffset, setKeyboardOffset] = useState(0)
   const [viewportHeight, setViewportHeight] = useState<number | null>(null)
