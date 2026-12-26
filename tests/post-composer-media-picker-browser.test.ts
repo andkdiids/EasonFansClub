@@ -12,6 +12,7 @@ import { chromium, webkit } from 'playwright'
 import { buildFixtureBundle } from './fixtures/post-detail-harness'
 import { first, jpeg, movie } from './fixtures/apple-live-photo-media'
 import sharp from 'sharp'
+import { detectVideoContainer, parseMp4DurationMs } from '../lib/live-photo-probe'
 
 const execFile = promisify(rawExec)
 const fixture = [
@@ -30,7 +31,10 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
     for (const seconds of [4, 16]) {
       const target = join(temp, 'clip-' + seconds + '.mp4')
       await execFile(ffmpeg.path, ['-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=12','-t',String(seconds),'-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',target], {timeout:10_000})
-      clips.push(await readFile(target))
+      const clip = await readFile(target)
+      assert.equal(detectVideoContainer(clip.subarray(0,64)),'mp4')
+      assert.equal(parseMp4DurationMs(clip),seconds*1000,'fixture must be the real MP4 duration')
+      clips.push(clip)
     }
     const bundle = await buildFixtureBundle(fixture)
     for (const [engine, width] of [[chromium, 1280], [webkit, 390]] as const) {
@@ -38,14 +42,19 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
       try {
         const context = await browser.newContext({viewport: {width, height:740}})
         let reserves = 0
+        let policyReads = 0
         let publishes = 0
         let releaseReservation: (() => void) | undefined
+        const releaseEnteredReservation = () => { const release=releaseReservation; releaseReservation=undefined; release?.() }
         await context.route('http://localhost:19473/posts/new', route => route.fulfill({contentType:'text/html',
           body: '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>' + bundle.css + '</style><div id="root"></div>'}))
         await context.route('**/api/posts/draft', route => route.fulfill({json:{draft:null}}))
         await context.route('**/api/posts', route => { publishes++; return route.fulfill({status:500}) })
         await context.route('**/api/media/post-video/upload**', async route => {
-          if (route.request().method() === 'GET') return route.fulfill({json:{enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}})
+          if (route.request().method() === 'GET') {
+            policyReads++
+            return route.fulfill({json:{enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}})
+          }
           const body = route.request().postDataJSON()
           if (body.action !== 'reserve') return route.fulfill({status:422})
           reserves++
@@ -53,26 +62,61 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
           await route.fulfill({json:{id:assetId,state:'READY'}}).catch(() => {})
         })
         const page = await context.newPage()
+        // Observe the genuine chooser change before React resets the file input.
+        await page.addInitScript(() => {
+          const scope = window as Window & {__composerPickerChanges?: {size:number;mime:string}[]}
+          scope.__composerPickerChanges = []
+          document.addEventListener('change', event => {
+            const input = event.target
+            if (!(input instanceof HTMLInputElement) || input.type !== 'file' || input.accept !== 'image/*,video/*') return
+            const file = input.files?.[0]
+            if (file) scope.__composerPickerChanges!.push({size:file.size,mime:file.type})
+          }, true)
+        })
+        const pageErrors:string[] = []
+        page.on('pageerror',error => { if (pageErrors.length < 8) pageErrors.push(error.name) })
         await page.goto('http://localhost:19473/posts/new')
-        await page.addScriptTag({content: bundle.js})
-        const button = page.getByRole('button', {name:'图片/视频',exact:true})
-        const choose = async (index: number) => {
-          const pending = page.waitForEvent('filechooser')
-          await button.click()
-          const chooser = await pending
-          assert.ok(chooser.isMultiple())
-          const accept = await chooser.element().getAttribute('accept')
-          assert.match(accept ?? '', /image/)
-          assert.equal(accept, 'image/*,video/*')
-          await chooser.setFiles({name:'fixture.mp4',mimeType:'video/mp4',buffer:clips[index]})
+        await page.addScriptTag({content:bundle.js})
+        const button = page.getByRole('button',{name:'图片/视频',exact:true})
+        const readChanges = () => page.evaluate(() => (window as Window & {__composerPickerChanges?: {size:number;mime:string}[]}).__composerPickerChanges ?? [])
+        const diagnostic = async (phase:string) => {
+          const dom = await page.evaluate(() => {
+            const states = Array.from(document.querySelectorAll('[role="status"],[role="alert"]'), node => node.textContent ?? '')
+            const known = {reading:'正在读取视频',trim:'请选择裁剪片段',unreadable:'浏览器无法读取这个视频',unreadableSelection:'无法读取所选文件的媒体信息',unsupported:'所选文件不是可用的图片',videoUnavailable:'暂不支持直接上传视频',size:'视频大小超过上传限制',limit:'已达视频数量上限',dropped:'正在读取拖入的图片'}
+            return {ready:document.querySelector('form[data-composer-ready]')?.getAttribute('data-composer-ready'),pickerDisabled:document.querySelector<HTMLInputElement>('input[type="file"][accept="image/*,video/*"]')?.disabled,states:Object.entries(known).filter(([,label])=>states.some(value=>value.includes(label))).map(([code])=>code),statusNodes:states.length,videos:Array.from(document.querySelectorAll('video')).slice(0,4).map(node=>({ready:node.readyState,network:node.networkState,error:node.error?.code??null}))}
+          }).catch(()=>null)
+          console.log('COMPOSER_PICKER_DIAGNOSTIC',JSON.stringify({engine:engine.name(),width,phase,policyReads,reserves,publishes,changes:await readChanges().catch(()=>[]),pageErrors,dom}))
         }
+        const choose = async (index:number) => {
+          try {
+            await page.locator('form[data-composer-ready="true"]').waitFor()
+            const before = (await readChanges()).length
+            const pending = page.waitForEvent('filechooser')
+            await button.click()
+            const chooser = await pending
+            assert.ok(chooser.isMultiple())
+            const accept = await chooser.element().getAttribute('accept')
+            assert.match(accept??'',/image/)
+            assert.equal(accept,'image/*,video/*')
+            assert.equal(await chooser.element().isDisabled(),false)
+            await chooser.setFiles({name:'fixture.mp4',mimeType:'video/mp4',buffer:clips[index]})
+            await page.waitForFunction(count => ((window as Window & {__composerPickerChanges?:unknown[]}).__composerPickerChanges?.length??0)>count,before)
+            const changes = await readChanges()
+            assert.equal(changes.length,before+1,'each choice, including the same MP4 again, emits one actual change')
+            assert.deepEqual(changes.at(-1),{size:clips[index].length,mime:'video/mp4'})
+          } catch(error) { await diagnostic('choose-'+index); throw error }
+        }
+        const waitForCrop = async (phase:string,dialog=page.getByRole('dialog',{name:'裁剪视频'})) => {
+          try { await dialog.waitFor() } catch(error) { await diagnostic(phase); throw error }
+        }
+        await page.locator('form[data-composer-ready="true"]').waitFor()
         const title = page.getByPlaceholder('请输入帖子标题')
         await title.fill('测试需保留标题')
         await choose(0)
         // #595 requires a cover/trim confirmation even for an in-limit source.
         // Confirm the default server-generated cover without altering its trim.
         const shortDialog=page.getByRole('dialog',{name:'\u88c1\u526a\u89c6\u9891'})
-        await shortDialog.waitFor()
+        await waitForCrop('short-crop',shortDialog)
         assert.equal(reserves,0)
         assert.equal(await shortDialog.getByRole('checkbox',{name:'\u81ea\u9009\u89c6\u9891\u5c01\u9762'}).isChecked(),false)
         await shortDialog.getByRole('button',{name:'\u786e\u5b9a',exact:true}).click()
@@ -80,19 +124,25 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
         await page.getByText('正在上传 · 0%', {exact:true}).waitFor()
         assert.equal(await page.getByRole('dialog',{name:'裁剪视频'}).count(),0)
         await page.waitForFunction(() => document.querySelector('progress')?.getAttribute('aria-label') === '视频上传进度')
+        const reserveDeadline = Date.now()+5000
+        while ((reserves!==1||!releaseReservation)&&Date.now()<reserveDeadline) await new Promise(resolve=>setTimeout(resolve,25))
+        if (reserves!==1||!releaseReservation) await diagnostic('first-reserve-not-entered')
+        assert.equal(reserves,1)
+        assert.ok(Boolean(releaseReservation))
         await page.getByRole('button',{name:'移除视频',exact:true}).click()
-        releaseReservation?.()
+        releaseEnteredReservation()
         await page.getByRole('button',{name:'移除视频',exact:true}).waitFor({state:'detached'})
         assert.equal(await title.inputValue(),'测试需保留标题')
         assert.equal(await page.locator('video[src*="/api/media"]').count(),0)
         await choose(1)
         const dialog = page.getByRole('dialog',{name:'裁剪视频'})
-        await dialog.waitFor()
+        await waitForCrop('long-first-crop',dialog)
         assert.match(await dialog.innerText(),/最长15秒/)
         await dialog.getByRole('button',{name:'取消',exact:true}).click()
         await dialog.waitFor({state:'detached'})
+        await page.getByRole('button',{name:'移除视频',exact:true}).waitFor({state:'detached'})
         await choose(1)
-        await dialog.waitFor()
+        await waitForCrop('long-same-file-after-cancel',dialog)
         const before = reserves
         await dialog.getByRole('button',{name:'确定',exact:true}).click()
         await dialog.waitFor({state:'detached'})
@@ -103,7 +153,7 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
         assert.equal(reserves,before + 1)
         assert.equal(publishes,0)
         await page.getByRole('button',{name:'移除视频',exact:true}).click()
-        releaseReservation?.()
+        releaseEnteredReservation()
         await context.close()
       } finally { await browser.close() }
     }
