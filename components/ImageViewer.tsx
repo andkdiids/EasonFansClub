@@ -1,6 +1,6 @@
 'use client'
 
-import { AccountMediaImage, AccountMediaLink } from '@/components/WebAccountMedia'
+import { AccountMediaImage, AccountMediaLink, useAccountMediaURL } from '@/components/WebAccountMedia'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent, type WheelEvent } from 'react'
 import { publicImageVariantUrl } from '@/lib/image-variants'
@@ -101,6 +101,7 @@ export function ImageViewer({
   autoPlay = false,
   mediaId,
   autoPlayLivePhoto = false,
+  pauseInlineLivePhoto = false,
   showPlaybackDiagnostics = false,
   imageClassName = 'h-auto max-h-[32rem] w-full object-contain',
   buttonClassName = 'block w-full cursor-zoom-in overflow-hidden bg-slate-100 text-left',
@@ -123,6 +124,7 @@ export function ImageViewer({
   mediaId?: string
   /** Detail page only: the first clip with a visible cover plays once, muted. */
   autoPlayLivePhoto?: boolean
+  pauseInlineLivePhoto?: boolean
   /** Admin-only: expose a copyable playback report next to the badge. */
   showPlaybackDiagnostics?: boolean
   imageClassName?: string
@@ -133,9 +135,10 @@ export function ImageViewer({
   /** Reports the still cover's decoded pixel size so the box can match it. */
   onMediaLoad?: (size: { width: number; height: number }) => void
   onOpenChange?: (open: boolean) => void
-  onIndexChange?: (index: number) => void
+  onIndexChange?: (index: number, itemId?: string) => void
 }>) {
   const [open, setOpen] = useState(false)
+  const [session, setSession] = useState<{ items: readonly ImageViewerItem[]; identity: string; scopedTrigger: string } | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState<Point>(ZERO_POINT)
   const [fitSize, setFitSize] = useState<Size>(ZERO_SIZE)
@@ -158,15 +161,27 @@ export function ImageViewer({
   const didDragRef = useRef(false)
   const autoPlayTimeoutRef = useRef<number | null>(null)
   const isInteractingRef = useRef(false)
+  const imageEpochRef = useRef(0)
   zoomRef.current = zoom
   panRef.current = pan
 
-  const viewerItems: readonly ImageViewerItem[] = gallery?.length ? gallery : [{ src, alt, previewSrc, originalUrl, downloadUrl }]
+  // The trigger belongs to this ImageViewer instance forever; gallery
+  // navigation must never mutate its thumbnail, still size or live clip.
+  const triggerItem: ImageViewerItem = { id: mediaId, src, alt, previewSrc, originalUrl, downloadUrl, videoUrl }
+  const availableItems: readonly ImageViewerItem[] = gallery?.length ? gallery : [triggerItem]
+  // Changes to preview resolution alone are not a change of picture. Keep
+  // the opened gallery stable; if the actual media/permission surface changes,
+  // close instead of letting a numeric index point at a different resource.
+  const identity = JSON.stringify(availableItems.map((item) => [item.id, item.src, item.originalUrl, item.downloadUrl, item.videoUrl]))
+  const scopedTrigger = useAccountMediaURL(src)
+  const sessionValid = Boolean(session && session.identity === identity && session.scopedTrigger === scopedTrigger)
+  const viewerItems = open && sessionValid && session ? session.items : availableItems
   const safeCurrentIndex = clampIndex(currentIndex, viewerItems.length)
-  const activeItem = viewerItems[safeCurrentIndex] ?? viewerItems[0] ?? { src, alt, previewSrc }
+  const activeItem = viewerItems[safeCurrentIndex] ?? triggerItem
   const activeAlt = activeItem.alt || alt
-  const viewerVideoUrl = activeItem.videoUrl ?? videoUrl ?? null
-  const viewerMediaId = mediaId ?? activeItem.id ?? activeItem.src
+  const viewerVideoUrl = activeItem.videoUrl ?? null
+  const viewerMediaId = activeItem.id ?? activeItem.src
+  const imageEpoch = imageEpochRef.current
   const viewerPlayback = useLivePhotoPlayback(viewerVideoUrl, { mediaId: viewerMediaId })
   const stopViewerPlayback = viewerPlayback.stop
 
@@ -179,8 +194,8 @@ export function ImageViewer({
   useEffect(() => {
     stopViewerPlayback()
   }, [safeCurrentIndex, stopViewerPlayback])
-  const publicSrc = publicImageUrl(activeItem.src) || activeItem.src
-  const requestedPreviewSrc = activeItem.previewSrc ? publicImageUrl(activeItem.previewSrc) || activeItem.previewSrc : null
+  const publicSrc = publicImageUrl(src) || src
+  const requestedPreviewSrc = previewSrc ? publicImageUrl(previewSrc) || previewSrc : null
   const renderPreviewSrc = requestedPreviewSrc || publicImageVariantUrl(publicSrc, 'card') || publicSrc
   const hasExplicitOriginal = Object.prototype.hasOwnProperty.call(activeItem, 'originalUrl')
   // The full-screen stage must reuse the exact effective public URL the inline
@@ -263,12 +278,17 @@ export function ImageViewer({
   }
 
   function openViewer() {
+    if (document.documentElement.dataset.ecfcAccountRetired === '1') return
     clearAutoPlayTimeout()
     viewerPlayback.stop()
-    const nextIndex = clampIndex(initialIndex, viewerItems.length)
+    const openedItems = availableItems.map((item) => ({ ...item }))
+    const byId = mediaId ? openedItems.findIndex((item) => item.id === mediaId) : -1
+    const nextIndex = byId >= 0 ? byId : clampIndex(initialIndex, openedItems.length)
+    setSession({ items: openedItems, identity, scopedTrigger })
+    imageEpochRef.current += 1
     isInteractingRef.current = false
     setCurrentIndex(nextIndex)
-    onIndexChange?.(nextIndex)
+    onIndexChange?.(nextIndex, openedItems[nextIndex]?.id)
     setIsInteracting(false)
     setIsAutoPlaying(autoPlay && viewerItems.length > 1)
     setAutoPlayResetKey((value) => value + 1)
@@ -286,7 +306,9 @@ export function ImageViewer({
     clearAutoPlayTimeout()
     viewerPlayback.stop()
     isInteractingRef.current = false
+    imageEpochRef.current += 1
     setOpen(false)
+    setSession(null)
     setIsInteracting(false)
     setIsAutoPlaying(false)
     resetTransform()
@@ -299,15 +321,28 @@ export function ImageViewer({
 
   useEffect(() => {
     if (!open) return
-    const closeOnEscape = (event: KeyboardEvent) => {
+    if (!sessionValid) {
+      close()
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close()
+      else if (isGallery && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        if (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable="true"]')) return
+        event.preventDefault()
+        goTo(safeCurrentIndex + (event.key === 'ArrowLeft' ? -1 : 1))
+      }
     }
-    document.addEventListener('keydown', closeOnEscape)
+    // An obsolete Web account view may not keep showing private media even
+    // if the same post component survives until the navigation completes.
+    const retire = () => close()
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('ecfc:account-view-invalidated', retire)
     return () => {
-      document.removeEventListener('keydown', closeOnEscape)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('ecfc:account-view-invalidated', retire)
     }
-  }, [open])
-
+  })
   useEffect(() => {
     const syncVisibility = () => setIsPageVisible(document.visibilityState === 'visible')
     syncVisibility()
@@ -317,13 +352,15 @@ export function ImageViewer({
 
   useEffect(() => {
     clearAutoPlayTimeout()
-    if (!open || !autoPlay || !isGallery || !isAutoPlaying || isInteracting || !isPageVisible) return
+    if (!open || !autoPlay || !isGallery || !isAutoPlaying || !sessionValid || isInteracting || !isPageVisible) return
     autoPlayTimeoutRef.current = window.setTimeout(() => {
       autoPlayTimeoutRef.current = null
       if (isInteractingRef.current || document.visibilityState !== 'visible') return
       const nextIndex = (safeCurrentIndex + 1) % viewerItems.length
+      imageEpochRef.current += 1
+      stopViewerPlayback()
       setCurrentIndex(nextIndex)
-      onIndexChange?.(nextIndex)
+      onIndexChange?.(nextIndex, viewerItems[nextIndex]?.id)
       resetTransform()
       resetGestureState()
       naturalSizeRef.current = ZERO_SIZE
@@ -332,7 +369,7 @@ export function ImageViewer({
       setImageState('loading')
     }, IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS)
     return clearAutoPlayTimeout
-  }, [autoPlay, autoPlayResetKey, clearAutoPlayTimeout, isAutoPlaying, isGallery, isInteracting, isPageVisible, onIndexChange, open, safeCurrentIndex, viewerItems.length])
+  }, [autoPlay, autoPlayResetKey, clearAutoPlayTimeout, isAutoPlaying, isGallery, isInteracting, isPageVisible, onIndexChange, open, safeCurrentIndex, sessionValid, stopViewerPlayback, viewerItems])
 
   useEffect(() => () => clearAutoPlayTimeout(), [clearAutoPlayTimeout])
 
@@ -354,8 +391,9 @@ export function ImageViewer({
       ? (nextIndex % viewerItems.length + viewerItems.length) % viewerItems.length
       : clampIndex(nextIndex, viewerItems.length)
     if (nextSafeIndex === safeCurrentIndex) return
+    imageEpochRef.current += 1
     setCurrentIndex(nextSafeIndex)
-    onIndexChange?.(nextSafeIndex)
+    onIndexChange?.(nextSafeIndex, viewerItems[nextSafeIndex]?.id)
     resetTransform()
     resetGestureState()
     naturalSizeRef.current = ZERO_SIZE
@@ -447,8 +485,8 @@ export function ImageViewer({
       const deltaY = event.clientY - drag.startY
       const isTouchSwipe = !wasPinching && isGallery && zoomRef.current === 1 && drag.pointerType !== 'mouse'
       if (isTouchSwipe && Math.abs(deltaX) >= SWIPE_COMMIT_THRESHOLD_PX && Math.abs(deltaX) > Math.abs(deltaY)) {
-        didDragRef.current = true
         goTo(safeCurrentIndex + (deltaX < 0 ? 1 : -1))
+        didDragRef.current = true
       } else if (drag.moved) {
         didDragRef.current = true
       }
@@ -490,6 +528,7 @@ export function ImageViewer({
   }
 
   function handleOriginalLoad(event: SyntheticEvent<HTMLImageElement>) {
+    if (imageEpoch !== imageEpochRef.current || !sessionValid) return
     naturalSizeRef.current = {
       width: event.currentTarget.naturalWidth,
       height: event.currentTarget.naturalHeight,
@@ -499,8 +538,10 @@ export function ImageViewer({
   }
 
   function handleOriginalError() {
+    if (imageEpoch !== imageEpochRef.current || !sessionValid) return
+    // A full-size request can fail independently of its trigger; never
+    // report it through the unrelated opener's inline error callback.
     setImageState('error')
-    onError?.()
   }
 
   const imageStyle: CSSProperties = {
@@ -536,7 +577,7 @@ export function ImageViewer({
     setDiagnosticsCopied(copied)
   }
 
-  const viewer = open ? createPortal(
+  const viewer = open && sessionValid ? createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -601,8 +642,9 @@ export function ImageViewer({
           {/* The full-screen image renders the same effective public URL that
               loads inline, unless the caller explicitly supplied an original. */}
           <AccountMediaImage
-            key={`${safeCurrentIndex}:${renderOriginalSrc}`}
+            key={`${imageEpoch}:${activeItem.id ?? safeCurrentIndex}:${renderOriginalSrc}`}
             data-image-viewer-image="true"
+            data-image-viewer-media-id={activeItem.id}
             data-zoom={zoom}
             src={renderOriginalSrc}
             alt={activeAlt}
@@ -635,7 +677,7 @@ export function ImageViewer({
           imageClassName={imageClassName}
           onOpen={openViewer}
           autoPlayOnce={autoPlayLivePhoto}
-          paused={open}
+          paused={open || pauseInlineLivePhoto}
           onMediaLoad={onMediaLoad}
         />
       ) : (

@@ -28,7 +28,15 @@ test('帖子审核只保留顶部正方形缩略图，正文摘要下不再重�
 test('帖子顶部缩略图打开多图画廊并从第一张开始预览', () => {
   assert.match(reviewCenter, /gallery=\{galleryItems\}/)
   assert.doesNotMatch(reviewCenter, /initialIndex=\{index\}/)
-  assert.match(viewer, /const nextIndex = clampIndex\(initialIndex, viewerItems\.length\)/)
+  const reviewViewer = reviewCenter.match(/<ImageViewer[\s\S]*?\/>/)?.[0]
+  assert.ok(reviewViewer)
+  assert.match(reviewViewer, /src=\{primaryMedia\.src\}/)
+  assert.doesNotMatch(reviewViewer, /\b(?:initialIndex|mediaId)=/)
+  assert.match(viewer, /initialIndex = 0/)
+  assert.match(viewer, /const openedItems = availableItems\.map\(/)
+  assert.match(viewer, /const byId = mediaId \? openedItems\.findIndex\(\(item\) => item\.id === mediaId\) : -1/)
+  assert.match(viewer, /const nextIndex = byId >= 0 \? byId : clampIndex\(initialIndex, openedItems\.length\)/)
+  assert.match(viewer, /setSession\(\{ items: openedItems, identity, scopedTrigger \}\)/)
   assert.match(viewer, /setCurrentIndex\(nextIndex\)/)
 })
 

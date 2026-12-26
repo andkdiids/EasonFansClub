@@ -20,7 +20,7 @@ test('推荐页桌面刷新按钮复用现有 loadPage，移动端隐藏且避�
   assert.match(css, /\.forum-discovery-refresh-button\.is-refreshing span \{ animation:forum-discovery-refresh-spin/)
 })
 
-test('帖子详情轮播 10 秒、查看器 3 秒，交互只临时延迟且关闭后清理', () => {
+test('帖子详情外层轮播10秒，大图默认手动，显式共享自动播放仍为3秒', () => {
   const viewer = read('components/ImageViewer.tsx')
   const carousel = read('components/PostMediaCarousel.tsx')
   const postPage = read('app/posts/[postId]/page.tsx')
@@ -42,18 +42,18 @@ test('帖子详情轮播 10 秒、查看器 3 秒，交互只临时延迟且关�
   assert.match(viewer, /document\.visibilityState === 'visible'/)
   assert.match(viewer, /onOpenChange\?\.\(true\)/)
   assert.match(viewer, /onOpenChange\?\.\(false\)/)
-  assert.match(viewer, /onIndexChange\?\.\(nextIndex\)/)
+  assert.match(viewer, /onIndexChange\?\.\(nextIndex, (?:viewerItems|openedItems)\[nextIndex\]\?\.id\)/)
   assert.match(viewer, /goTo\(safeCurrentIndex - 1\)/)
   assert.match(carousel, /gallery=\{viewerGallery\}/)
-  assert.match(carousel, /autoPlay=\{viewerGallery\.length > 1\}/)
-  assert.match(carousel, /viewerGallery = items[\s\S]*filter\(\(item\) => !item\.broken && !failedImageIds\.has\(item\.id\) && !postVideoSourcesFromCover\(item\.url\)\)/)
+  assert.match(carousel, /autoPlay=\{false\}/)
+  assert.match(carousel, /viewerGallery = items[\s\S]*filter\(\(item\) => !item\.broken && !postVideoSourcesFromCover\(item\.url\)\)/)
   assert.match(carousel, /pageAutoPlayTimeoutRef/)
-  // 详情页轮播按产品要求统一成 10 秒；大图查看器保持自己的 3 秒节奏。
+  // 帖子全屏默认手动，显式调用自动播放的共享查看器保留3秒节奏。
   assert.match(carousel, /export const POST_DETAIL_CAROUSEL_INTERVAL_MS = 10_000/)
   assert.match(carousel, /\}, POST_DETAIL_CAROUSEL_INTERVAL_MS\)/)
   assert.doesNotMatch(carousel, /IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS/)
   assert.match(carousel, /isViewerOpen/)
-  assert.match(carousel, /onOpenChange=\{handleViewerOpenChange\}/)
+  assert.match(carousel, /onOpenChange=\{\(open\) => handleViewerOpenChange\(open, item\.id\)\}/)
   assert.match(carousel, /onIndexChange=\{handleViewerIndexChange\}/)
   assert.match(postPage, /where: \{ type: \{ in: \[\.\.\.POST_MEDIA_VISIBLE_TYPES\] \} \}/)
   assert.match(postPage, /hasReplyTarget=\{Boolean\(focusId\)\}/)

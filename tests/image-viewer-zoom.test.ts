@@ -76,7 +76,7 @@ test('viewer locks the page while open and releases the lock on close', () => {
   assert.match(viewer, /overscroll-contain touch-none/)
 })
 
-test('多图默认每三秒自动切图，最后一张回到第一张，单图不启用 timer', () => {
+test('显式自动播放每三秒切图，默认手动，单图不启用 timer', () => {
   assert.equal(IMAGE_VIEWER_AUTO_PLAY_INTERVAL_MS, 3_000)
   assert.match(viewer, /setIsAutoPlaying\(autoPlay && viewerItems\.length > 1\)/)
   assert.match(viewer, /\(safeCurrentIndex \+ 1\) % viewerItems\.length/)
