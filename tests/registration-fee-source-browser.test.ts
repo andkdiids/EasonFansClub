@@ -87,16 +87,41 @@ test('both actual history entries share all-time source totals and combine date/
           await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight))
           assert(await page.evaluate(()=>window.scrollY>100))
           await page.getByRole('button',{name:'返回顶部'}).click()
-          await page.waitForFunction(()=>window.scrollY<30)
+          // A smooth scroll can still be moving near the top on WebKit.
+          // Keep the predicate synchronous: a Promise itself is truthy.
+          // Playwright's default RAF polling verifies three stable samples.
+          await page.evaluate(()=>Reflect.set(window,'__feeHistoryTopFrame',{last:NaN,stable:0}))
+          await page.waitForFunction(()=>{
+            const state=Reflect.get(window,'__feeHistoryTopFrame') as {last:number;stable:number}
+            const y=window.scrollY
+            state.stable=Math.abs(y)<=1&&Math.abs(y-state.last)<.5?state.stable+1:0
+            state.last=y
+            return state.stable>=2
+          })
+          await page.evaluate(()=>Reflect.deleteProperty(window,'__feeHistoryTopFrame'))
           assert.match(await panel.locator('.fee-source-summary-totals').innerText(),/\+23,500/)
           const dateFilters=page.getByRole('combobox',{name:'挂号费记录日期'})
           const select=page.getByRole('combobox',{name:'挂号费来源类型'})
           assert.equal(await select.inputValue(),'all')
           const assertCompact=async(scope:typeof page|ReturnType<typeof page.getByRole>)=>{
             const filters=scope.getByRole('group',{name:'记录日期筛选'})
-            const dateBox=await filters.getByRole('combobox',{name:'挂号费记录日期'}).boundingBox()
-            const sourceBox=await filters.getByRole('combobox',{name:'挂号费来源类型'}).boundingBox()
-            assert(dateBox&&sourceBox&&Math.abs(dateBox.y-sourceBox.y)<2&&dateBox.height>=36&&sourceBox.height>=36)
+            // Both rects must come from one actual layout frame: two
+            // separate protocol reads can straddle a scroll/animation.
+            const controls=await filters.evaluate(el=>{
+              const date=el.querySelector<HTMLSelectElement>('select[aria-label="挂号费记录日期"]')
+              const source=el.querySelector<HTMLSelectElement>('select[aria-label="挂号费来源类型"]')
+              if(!date||!source)throw Error('missing actual history selectors')
+              const dr=date.getBoundingClientRect(),sr=source.getBoundingClientRect()
+              const dateStyle=getComputedStyle(date),sourceStyle=getComputedStyle(source)
+              return {
+                date:{y:dr.y,height:dr.height,width:dr.width,cssHeight:dateStyle.height,minHeight:dateStyle.minHeight},
+                source:{y:sr.y,height:sr.height,width:sr.width,cssHeight:sourceStyle.height,minHeight:sourceStyle.minHeight},
+                scrollY:window.scrollY,viewport:window.visualViewport?.height??window.innerHeight,
+              }
+            })
+            console.log('FEE_FILTER_GEOMETRY',engine.name(),width,theme,JSON.stringify(controls))
+            assert(Math.abs(controls.date.y-controls.source.y)<2&&controls.date.height>=36&&controls.source.height>=36,JSON.stringify(controls))
+            if(scope===page)assert(Math.abs(controls.scrollY)<=1,JSON.stringify(controls))
             const stats=scope.getByRole('region',{name:'挂号费来源统计'})
             const measured=await stats.evaluate(el=>({overflow:el.scrollWidth>el.clientWidth+1,rows:[...el.querySelectorAll('.fee-source-summary-primary button')].map(node=>node.getBoundingClientRect().height)}))
             assert.equal(measured.overflow,false)
