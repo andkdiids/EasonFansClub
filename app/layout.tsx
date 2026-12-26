@@ -6,6 +6,7 @@ import { AppShell } from '@/components/layout/AppShell'
 import { AuthSessionRestore } from '@/components/AuthSessionRestore'
 import { DisableNativeImageDrag } from '@/components/DisableNativeImageDrag'
 import { NotificationProvider } from '@/components/NotificationProvider'
+import { MaterialReminderPopup } from '@/components/MaterialReminderPopup'
 import { NotificationToast } from '@/components/NotificationToast'
 import { PerformanceAudit } from '@/components/PerformanceAudit'
 import { MusicPlayerProvider } from '@/components/music/MusicPlayerProvider'
@@ -161,6 +162,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           </DecorationProvider>
         </NotificationProvider>
         <NotificationToast enabled={Boolean(sessionUser)} />
+        {sessionUser && process.env.MATERIAL_REDEMPTION_POPUP_ENABLED==='1' && <MaterialReminderPopup key={sessionUser.id} />}
         {sessionUser && shunItemsFeatureEnabled() && <ShunDropToast key={sessionUser.id} userId={sessionUser.id} />}
   </>
   return (

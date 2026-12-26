@@ -1,4 +1,5 @@
 'use client'
+import { usePopupBlocker } from '@/components/PopupPriority'
 import { useEffect, useRef, useState } from 'react'
 import styles from './packet.module.css'
 
@@ -164,6 +165,7 @@ export default function PacketClient({viewerScope,viewerId}: {viewerScope?:strin
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [details, setDetails] = useState<Details | null>(null)
   const [detailsBusy, setDetailsBusy] = useState(false)
+  usePopupBlocker(busy || historyOpen || detailsOpen || Boolean(password.trim()) || Boolean(receipt))
   const [detailsError, setDetailsError] = useState('')
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const detailTrigger = useRef<HTMLButtonElement>(null)

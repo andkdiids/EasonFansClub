@@ -1,4 +1,5 @@
 'use client'
+import { usePopupBlocker } from '@/components/PopupPriority'
 
 import Link from 'next/link'
 import styles from '../material-studio.module.css'
@@ -29,6 +30,7 @@ export function RedemptionCodeClient() {
   const [code, setCode] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  usePopupBlocker(Boolean(code.trim()) || confirming || submitting)
   const [error, setError] = useState('')
   const [result, setResult] = useState<RedeemResult | null>(null)
   const submitLock = useRef(false)

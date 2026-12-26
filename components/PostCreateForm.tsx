@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import { adoptLifecycleDraft, clearReferencedLifecycleCache, isTerminalDraft, lifecycleDraftHeaders, readLifecycleDrafts, type LifecycleDraftEntry } from '@/lib/post-draft-lifecycle-client'
 
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
@@ -101,6 +103,7 @@ export function PostCreateForm({
   const formRef = useRef<HTMLFormElement>(null)
   const imagesUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const videosUploaderRef = useRef<PostComposerVideosHandle>(null)
+  usePopupBlocker(true)
   const [workflowVideos, setWorkflowVideos] = useState<WorkflowVideosState>({ items: [], error: '' })
   const [videoPickerEnabled, setVideoPickerEnabled] = useState(false)
   const [workflowPhotos, setWorkflowPhotos] = useState<WorkflowPhoto[]>([])

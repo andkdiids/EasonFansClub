@@ -1,4 +1,5 @@
 'use client'
+import { usePopupBlocker } from '@/components/PopupPriority'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { redirectToLoginAfterConfirmedSessionInvalid } from '@/lib/client-auth'
@@ -69,6 +70,7 @@ export function CheckInHistoryDialog({ initialDate, embedded = false, enabled = 
   const [monthData, setMonthData] = useState<MonthResponse | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  usePopupBlocker(isOpen)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [selectedRecord, setSelectedRecord] = useState<CheckInHistoryMonthRecord | null>(null)
   const [detail, setDetail] = useState<CheckInHistoryDetail | null>(null)

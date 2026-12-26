@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import { useEffect, useRef } from 'react'
 import type { HomeUpdate } from '@/lib/home-announcement'
 
@@ -15,6 +17,7 @@ function formatUpdateDate(value: Date | string) {
 }
 
 export function HomeUpdateModal({ update, onClose }: Readonly<{ update: HomeUpdate; onClose: () => void }>) {
+  usePopupBlocker(true)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)

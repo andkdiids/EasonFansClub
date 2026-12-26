@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploadState, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
@@ -59,6 +61,7 @@ export function ReplyForm({
   const [success, setSuccess] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const content = draftContent ?? localContent
+  usePopupBlocker(isSubmitting || pickerOpen || Boolean(content.trim()) || imageUrls.length>0 || imageUploadState.pendingCount>0)
   const contentLength = getReplyLengthMetrics(content)
   const isOverLimit = contentLength.exceededBy > 0
   useEffect(() => {

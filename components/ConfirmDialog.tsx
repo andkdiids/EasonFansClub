@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import { useEffect, useRef, type ReactNode } from 'react'
 
 /**
@@ -36,6 +38,7 @@ export function ConfirmDialog({
   onConfirm: () => void
   onCancel: () => void
 }>) {
+  usePopupBlocker(open || loading)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   // 通过 ref 读最新的 onCancel / loading，使下面的事件 effect 只在 open 变化时重装，

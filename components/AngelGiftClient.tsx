@@ -1,5 +1,7 @@
 'use client'
 
+import { usePopupBlocker } from '@/components/PopupPriority'
+
 import Image from 'next/image'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -413,6 +415,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
   const [historyPage, setHistoryPage] = useState(1)
   const [drawConfirmation, setDrawConfirmation] = useState<PharmacyDrawCount | null>(null)
   const [drawConfirmationSubmitting, setDrawConfirmationSubmitting] = useState(false)
+  usePopupBlocker(Boolean(drawConfirmation || drawConfirmationSubmitting || recycleAllConfirm || Object.values(drawPhases).some(Boolean) || Object.values(recycleBusyByCampaign).some(Boolean) || Object.values(resultsByCampaign).some(rows=>rows.length>0)))
   const selectedCampaignIdRef = useRef(initialData.campaign?.id || '')
   const campaignDataCacheRef = useRef(new Map<string, PharmacyPageData>(initialData.campaign ? [[initialData.campaign.id, initialData]] : []))
   const selectionRequestRef = useRef(0)

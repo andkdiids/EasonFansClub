@@ -20,3 +20,12 @@ Admin configuration is written atomically with the existing admin material creat
 ## Required verification
 
 The dedicated `material-reminder-mysql.yml` starts an isolated MySQL and a real Next HTTP server with the runtime explicitly enabled **only in that test process**. It replays the actual additive migration, checks indexes, exercises cookie/Bearer claim collision and retries, real material exchange and auto-activity registration transactions, cancellation and rescheduling, exact admin stats, historical opt-out, cross-account and order attribution rejection. Its test process checks the default-dark flag separately. Never substitute production accounts or production redemption requests.
+
+
+## Stage B Web/PWA (release candidate)
+
+The authenticated root mounts a separately keyed, low-priority controller only when the same server runtime flag is enabled. It uses the Stage A account-scoped API; no change to stock or balance, ordering, registration, qualification or fulfillment. Keep the runtime flag absent until B's exact HEAD CI and real isolated browser checks have passed and the official deployment is authorized. No schema change or additional migration is needed for B.
+
+The priority contract is explicit: mounted confirmation and announcement dialogs, root notifications, post composer/reply editing or submission, registration, material/packet redemption, lottery draw/recycle/result and daily claim register blockers. Accessible legacy dialogs and active editable controls are additionally respected. The controller does not pause, replace or reconfigure EasMusic. Account-document invalidation retires its portal and aborts pending requests immediately. Candidate requests are foreground-only on a bounded 30-second cadence (earlier at server-provided transition); an open batch checks authoritative state at approximately 5 seconds. Claim retries reuse the same nonce; shown acknowledgement is issued only for the visible slide. A popup click records source before routing to the exact material detail. Successful real-order receipts report attribution independently and the server revalidates ownership, source, activity, material and order creation time. No analytics request creates an order.
+
+The independent native Android client is not implemented by this Web/PWA stage. Do not mark native cross-device display as PASS until it consumes the same claim contract and passes its own authenticated client acceptance.
