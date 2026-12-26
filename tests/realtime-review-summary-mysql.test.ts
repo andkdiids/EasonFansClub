@@ -55,6 +55,12 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
   const suffix = randomUUID().slice(0, 8)
   const admin = 'review-admin-' + suffix, music = 'review-music-' + suffix, viewer = 'review-viewer-' + suffix
   const actors = [admin, music, viewer]
+  const preexistingTotals = new Map<string, number>()
+  function expectedTotal(id: string, added: number) {
+    const total = preexistingTotals.get(id)
+    assert.notEqual(total, undefined, 'record the actual account baseline before writing notification fixtures')
+    return total! + added
+  }
   const server = createServer()
   const wss = new WebSocketServer({ noServer: true })
   const clients = new Set<WebSocket>()
@@ -89,7 +95,7 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
       headers: { cookie: auth.authCookieName + '=' + token },
     })
     clients.add(client)
-    assertSummary(await nextFrame(client), review, total)
+    assertSummary(await nextFrame(client), review, expectedTotal(id, total))
     return client
   }
   async function getHttp(id: string, review: number, total: number) {
@@ -98,10 +104,10 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
     assert.equal(response.status, 200)
     const summary = await response.json()
     assert.equal(summary.review, review)
-    assert.equal(summary.total, total)
+    assert.equal(summary.total, expectedTotal(id, total))
     const countResponse = await httpCount(new Request('https://ecfc.fans/api/notifications/unread-count'))
     assert.equal(countResponse.status, 200)
-    assert.deepEqual(await countResponse.json(), { count: total })
+    assert.deepEqual(await countResponse.json(), { count: expectedTotal(id, total) })
   }
   try {
     await prisma.user.createMany({ data: actors.map((id, i) => ({
@@ -113,6 +119,21 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
       { userId: admin, permissionKey: 'post_manage', enabled: true },
       { userId: music, permissionKey: 'music_manage', enabled: true },
     ] })
+    // The workflow shares its isolated schema with an earlier unread acceptance
+    // test that retains a published system broadcast. Account for real baseline
+    // notices through HTTP instead of deleting those fixtures or weakening review assertions.
+    for (const id of actors) {
+      await login(id)
+      const response = await httpSummary(new Request('https://ecfc.fans/api/notifications/unread-summary'))
+      assert.equal(response.status, 200)
+      const before = await response.json()
+      assert.equal(before.review, 0)
+      assert.ok(Number.isSafeInteger(before.total) && before.total >= 0)
+      preexistingTotals.set(id, before.total)
+      const countResponse = await httpCount(new Request('https://ecfc.fans/api/notifications/unread-count'))
+      assert.equal(countResponse.status, 200)
+      assert.deepEqual(await countResponse.json(), { count: before.total })
+    }
     await prisma.notification.createMany({ data: [
       { recipientId: admin, type: 'REVIEW', title: 'fixture post', key: 'post-review:x', link: '/admin/review?type=post&targetId=x' },
       { recipientId: admin, type: 'REVIEW', title: 'fixture studio', key: 'creator-review:x', link: '/admin/review?type=creation&targetId=x' },
@@ -130,7 +151,7 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
     const adminNext = nextFrame(adminSocket)
     await prisma.notification.update({ where: { recipientId_key: { recipientId: admin, key: 'post-review:x' } }, data: { readAt: new Date(), isRead: true } })
     publisher.emit(admin, 'notification')
-    assertSummary(await adminNext, 1, 2)
+    assertSummary(await adminNext, 1, expectedTotal(admin, 2))
     await getHttp(admin, 1, 2)
 
     // Temporary permission store failure is not an authoritative zero.
@@ -156,7 +177,7 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
     invalidateAdminPermissionCache(admin)
     const revoked = nextFrame(adminSocket)
     publisher.emit(admin, 'notification')
-    assertSummary(await revoked, 0, 1)
+    assertSummary(await revoked, 0, expectedTotal(admin, 1))
     await getHttp(admin, 0, 1)
     adminSocket.close()
     await connect(admin, 0, 1)
