@@ -80,6 +80,9 @@ async function main(){
       ledger:await prisma.pointLog.count({where:{userId:{in:[owner.id,other.id]}}}),
     })
     const before=await state()
+    const darkRuntime=await import('../lib/material-reminders')
+    assert.equal(darkRuntime.materialReminderRuntimeEnabled(),false,'runtime must be dark by default outside the explicitly enabled QA HTTP server')
+    assert.deepEqual((await darkRuntime.listMaterialReminderCandidates(owner.id)).candidates,[])
     const candidates=await read()
     assert.equal(candidates.length,3)
     assert(!candidates.some(row=>row.materialId===legacy.id||row.materialId===disabled.id))
