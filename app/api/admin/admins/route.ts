@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
+import { AdminMutationError, assertAdminMutationTarget, isAdminVersion, lockAdminMutationUsers, nextAdminVersion } from '@/lib/admin-permission-mutations'
 import { invalidateCurrentUserCache } from '@/lib/auth'
 import { adminPermissionGroups, allAdminPermissionKeys, invalidateAdminPermissionCache, type AdminPermissionKey } from '@/lib/admin-permissions'
 import { prisma } from '@/lib/prisma'
@@ -109,70 +110,51 @@ export async function POST(request: Request) {
     : []
   const requestedFullMusic = typeof body?.canPlayFullMusic === 'boolean' ? body.canPlayFullMusic : undefined
 
-  const target = await prisma.user.findFirst({
-    where: { id: userId, status: 'ACTIVE', isDeleted: false, Profile: { isNot: null } },
-    select: {
-      id: true,
-      role: true,
-      uid: true,
-      nickname: true,
-      canPlayFullMusic: true,
-      updatedAt: true,
-      AdminPermission: {
-        where: { enabled: true },
-        select: { permissionKey: true, enabled: true },
-      },
-    },
-  })
-  if (!target) return NextResponse.json({ message: '用户不存在或状态不可用' }, { status: 404 })
-  if (target.role === 'SUPER_ADMIN') return NextResponse.json({ message: '不能修改超级管理员权限' }, { status: 400 })
-  if (currentUser.role !== 'SUPER_ADMIN') {
-    const actor = await prisma.user.findFirst({
-      where: { id: currentUser.id, role: 'ADMIN', status: 'ACTIVE', isDeleted: false },
-      select: { AdminPermission: { where: { enabled: true }, select: { permissionKey: true } } },
-    })
-    const allowed = new Set(actor?.AdminPermission.map(row => row.permissionKey))
-    if (!allowed.has('admin_manage') || permissions.some(key => !allowed.has(key))
-      || target.AdminPermission.some(row => !allowed.has(row.permissionKey))
-      || (requestedFullMusic !== undefined && requestedFullMusic !== target.canPlayFullMusic)) {
-      return NextResponse.json({ message: '不能修改超出自身权限范围的管理员设置' }, { status: 403 })
-    }
-    const currentlyEnabled = target.AdminPermission.some((permission) => permission.permissionKey === USER_REWARD_PERMISSION)
-    const requestedEnabled = permissions.includes(USER_REWARD_PERMISSION)
-    if (currentlyEnabled !== requestedEnabled) {
-      return NextResponse.json({ message: '只有超级管理员可以调整用户奖励权限' }, { status: 403 })
-    }
+  if (body?.expectedVersion !== undefined && !isAdminVersion(body.expectedVersion)) {
+    return NextResponse.json({ message: '权限版本无效，请刷新' }, { status: 400 })
   }
-  const canPlayFullMusic = requestedFullMusic ?? target.canPlayFullMusic
-
-  const saved = await prisma.$transaction(async (tx) => {
-    const changed = await tx.user.updateMany({
-      where: { id: target.id, updatedAt: target.updatedAt, role: target.role, status: 'ACTIVE', isDeleted: false },
-      data: { role: 'ADMIN', canPlayFullMusic, updatedAt: new Date(Math.max(Date.now(), target.updatedAt.getTime() + 1)) },
-    })
-    if (changed.count !== 1) return false
-    await tx.adminPermission.deleteMany({ where: { userId: target.id } })
-    if (permissions.length) {
-      await tx.adminPermission.createMany({
-        data: permissions.map((permissionKey) => ({ userId: target.id, permissionKey, enabled: true })),
-        skipDuplicates: true,
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const { actor, byId } = await lockAdminMutationUsers(tx, currentUser.id, [userId])
+      const target = byId.get(userId)
+      assertAdminMutationTarget(actor, target, false)
+      if (body?.expectedVersion !== undefined && body.expectedVersion !== target.updatedAt.toISOString()) {
+        throw new AdminMutationError('管理员状态已更新，请刷新后重试',409)
+      }
+      if (actor.role !== 'SUPER_ADMIN') {
+        const allowed = new Set(actor.AdminPermission.map(row => row.permissionKey))
+        if (permissions.some(key => !allowed.has(key)) || (requestedFullMusic !== undefined && requestedFullMusic !== target.canPlayFullMusic)) {
+          throw new AdminMutationError('不能修改超出自身权限范围的管理员设置',403)
+        }
+        const currentlyEnabled = target.AdminPermission.some(permission => permission.permissionKey === USER_REWARD_PERMISSION)
+        if (currentlyEnabled !== permissions.includes(USER_REWARD_PERMISSION)) throw new AdminMutationError('只有超级管理员可以调整用户奖励权限',403)
+      }
+      const canPlayFullMusic = requestedFullMusic ?? target.canPlayFullMusic
+      const version = nextAdminVersion(target.updatedAt)
+      const changed = await tx.user.updateMany({
+        where: { id: target.id, updatedAt: target.updatedAt, role: target.role, status: 'ACTIVE', isDeleted: false },
+        data: { role: 'ADMIN', canPlayFullMusic, updatedAt: version },
       })
-    }
-    await tx.adminAction.create({
-      data: {
-        adminId: currentUser.id,
-        targetUserId: target.id,
-        action: 'UPDATE_USER_ROLE',
-        reason: '设置管理员权限',
+      if (changed.count !== 1) throw new AdminMutationError('管理员状态已更新，请刷新后重试',409)
+      await tx.adminPermission.deleteMany({ where: { userId: target.id } })
+      if (permissions.length) {
+        await tx.adminPermission.createMany({
+          data: permissions.map((permissionKey) => ({ userId: target.id, permissionKey, enabled: true })),
+          skipDuplicates: true,
+        })
+      }
+      await tx.adminAction.create({ data: {
+        adminId: currentUser.id, targetUserId: target.id, action: 'UPDATE_USER_ROLE', reason: '设置管理员权限',
         metadata: { role: 'ADMIN', permissions, canPlayFullMusic },
-      },
-    })
-    return true
-  })
-  if (!saved) return NextResponse.json({ message: '管理员状态已更新，请刷新后重试' }, { status: 409 })
-
-  invalidateCurrentUserCache(target.id)
-  invalidateAdminPermissionCache(target.id)
-
-  return NextResponse.json({ message: '管理员权限已保存' })
+      } })
+      return { userId: target.id, version: version.toISOString(), permissions, canPlayFullMusic }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+    invalidateCurrentUserCache(result.userId)
+    invalidateAdminPermissionCache(result.userId)
+    return NextResponse.json({ message: '管理员权限已保存', ...result })
+  } catch (error) {
+    if (error instanceof AdminMutationError) return NextResponse.json({ message: error.message }, { status: error.status })
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') return NextResponse.json({ message: '管理员状态已更新，请刷新后重试' }, { status: 409 })
+    throw error
+  }
 }

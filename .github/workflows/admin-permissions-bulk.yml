@@ -1,0 +1,50 @@
+name: Admin permissions bulk QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/admin/admins/**'
+      - 'app/api/admin/admins/**'
+      - 'lib/admin-permission-mutations.ts'
+      - 'tests/admin-permissions-bulk*.test.ts'
+      - '.github/workflows/admin-permissions-bulk.yml'
+permissions:
+  contents: read
+jobs:
+  browser-and-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: admin-bulk-fixture-only
+          MYSQL_DATABASE: ecfc_admin_permissions_bulk_qa
+        ports: ['33390:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:admin-bulk-fixture-only@127.0.0.1:33390/ecfc_admin_permissions_bulk_qa
+      ADMIN_PERMISSIONS_BULK_MYSQL_URL: mysql://root:admin-bulk-fixture-only@127.0.0.1:33390/ecfc_admin_permissions_bulk_qa
+      ADMIN_PERMISSIONS_BULK_BROWSER_QA: '1'
+      ADMIN_PERMISSIONS_BULK_QA_OUTPUT: /tmp/ecfc-admin-permissions-bulk-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/admin-permissions-bulk-mysql.test.ts tests/admin-permissions-bulk-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: admin-permissions-bulk-fixtures
+          path: /tmp/ecfc-admin-permissions-bulk-qa
+          if-no-files-found: ignore
+          retention-days: 7

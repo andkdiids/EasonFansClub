@@ -21,7 +21,7 @@ export default async function AdminAdminsPage({ searchParams }: { searchParams: 
       role: { in: ['ADMIN', 'SUPER_ADMIN'] },
       Profile: { isNot: null },
     },
-    orderBy: [{ role: 'desc' }, { createdAt: 'asc' }],
+    orderBy: [{ uid: 'asc' }, { id: 'asc' }],
     include: {
       Profile: true,
       AdminPermission: {
@@ -48,6 +48,7 @@ export default async function AdminAdminsPage({ searchParams }: { searchParams: 
         take: 12,
         include: {
           Profile: true,
+          AdminPermission: { where: { enabled: true }, select: { permissionKey: true } },
         },
       })
     : Promise.resolve([]),
@@ -86,6 +87,7 @@ export default async function AdminAdminsPage({ searchParams }: { searchParams: 
       
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-5 sm:py-8">
         <AdminManager
+          key={currentUser.id}
           query={q}
           admins={admins.map((user) => ({
             id: user.id,
@@ -95,6 +97,9 @@ export default async function AdminAdminsPage({ searchParams }: { searchParams: 
             phone: user.phone,
             role: user.role,
             createdAt: user.createdAt,
+            version: user.updatedAt.toISOString(),
+            displayName: user.Profile?.displayName || null,
+            avatarUrl: publicImageUrl(user.Profile?.avatarUrl || user.avatarUrl),
             permissions: user.AdminPermission.map((item) => item.permissionKey),
             canPlayFullMusic: user.canPlayFullMusic,
           }))}
@@ -106,8 +111,12 @@ export default async function AdminAdminsPage({ searchParams }: { searchParams: 
             phone: user.phone,
             role: user.role,
             status: user.status,
-            profile: user.Profile ? { displayName: user.Profile.displayName, avatarUrl: publicImageUrl(user.Profile.avatarUrl) } : null,
-            canPlayFullMusic: false,
+            displayName: user.Profile?.displayName || null,
+            avatarUrl: publicImageUrl(user.Profile?.avatarUrl || user.avatarUrl),
+            createdAt: user.createdAt,
+            version: user.updatedAt.toISOString(),
+            permissions: user.AdminPermission.map(item => item.permissionKey),
+            canPlayFullMusic: user.canPlayFullMusic,
           }))}
           logs={logs.map((log) => ({
             id: log.id,
@@ -127,6 +136,8 @@ targetName:
     : null,
           }))}
           canManageUserRewardPermission={currentUser.role === 'SUPER_ADMIN'}
+          actorId={currentUser.id}
+          actorPermissions={admins.find(user => user.id === currentUser.id)?.AdminPermission.map(row => row.permissionKey) || []}
         />
       </main>
     </>
