@@ -11,8 +11,8 @@ test('actual activation proof refuses hidden indexes and an initialized aggregat
   assert.equal(url.hostname, '127.0.0.1')
   assert.equal(url.pathname, '/ecfc_post_review_qa')
   const db = new PrismaClient({ datasources: { db: { url: database! } } })
-  function probe() {
-    return spawnSync(process.execPath, ['--import', 'tsx', 'scripts/check-post-review-record-activation.ts'], {
+  function probe(phase = 'record') {
+    return spawnSync(process.execPath, ['--import', 'tsx', 'scripts/check-post-review-record-activation.ts', phase], {
       encoding: 'utf8', timeout: 20_000, env: { ...process.env, DATABASE_URL: database! },
     })
   }
@@ -41,6 +41,39 @@ test('actual activation proof refuses hidden indexes and an initialized aggregat
     }
     const after = probe()
     assert.equal(after.status, 0, after.stderr)
+    if (process.env.POST_REVIEW_AGGREGATE_ACTIVATION_QA === '1') {
+      const zero = probe('aggregate')
+      assert.equal(zero.status, 0, zero.stderr)
+      assert.match(zero.stdout, /POST_REVIEW_AGGREGATE_ACTIVATION_UNPROCESSED=0/)
+      const eventKey = 'qa-invalid-processed-entry'
+      await db.postReviewQueueEvent.create({ data: { eventKey, kind: 'ENTRY', postId: 'isolated-qa', processedAt: new Date() } })
+      try {
+        const processed = probe('aggregate')
+        assert.equal(processed.status, 1, processed.stderr)
+        assert.match(processed.stderr, /QUEUE_RECORD_ONLY_STATE_MISMATCH/)
+      } finally {
+        await db.postReviewQueueEvent.delete({ where: { eventKey } })
+      }
+      await db.postReviewQueueEvent.create({ data: { eventKey, kind: 'ACK' } })
+      try {
+        const unexpected = probe('aggregate')
+        assert.equal(unexpected.status, 1, unexpected.stderr)
+        assert.match(unexpected.stderr, /QUEUE_RECORD_ONLY_STATE_MISMATCH/)
+      } finally {
+        await db.postReviewQueueEvent.delete({ where: { eventKey } })
+      }
+      const control = 'post-review-aggregate-control:v2'
+      await db.postReviewQueueEvent.create({ data: { eventKey: control, kind: 'CONTROL' } })
+      try {
+        const initialized = probe('aggregate')
+        assert.equal(initialized.status, 1, initialized.stderr)
+        assert.match(initialized.stderr, /QUEUE_AGGREGATION_ALREADY_INITIALIZED/)
+      } finally {
+        await db.postReviewQueueEvent.delete({ where: { eventKey: control } })
+      }
+      assert.equal(probe('aggregate').status, 0)
+      console.log('ACTUAL_POST_REVIEW_AGGREGATE_PROOF_FAIL_CLOSED_PASS')
+    }
     console.log('ACTUAL_POST_REVIEW_RECORD_PROOF_FAIL_CLOSED_PASS')
   } finally {
     await db.$disconnect()
