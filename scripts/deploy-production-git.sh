@@ -870,6 +870,20 @@ salary_explicit_approval="${FIRST_CREATOR_SALARY_ENABLE:-0}"
 deploy_frame_salary_first_enable_allowed "$salary_previous_flag" "$salary_candidate_flag" "$db_mode" "$salary_explicit_approval" "$previous_sha" "$salary_enable_floor" \
   || die "First creator salary activation requires explicit protected skip-db approval and exact reviewed live floor."
 
+# First post-review recording activation is app-only and independently
+# protected. The full additive DDL must already be live on the exact dark
+# artifact; never use this approval to enable aggregation or archive.
+post_review_previous="$(deploy_post_review_flags "$previous_target")" || die "Previous post review flags are indeterminate."
+post_review_candidate="$(deploy_post_review_flags "$release_dir")" || die "Candidate post review flags are indeterminate."
+post_review_first_record=false
+deploy_post_review_record_transition_allowed "$post_review_previous" "$post_review_candidate" "$db_mode" "${FIRST_POST_REVIEW_RECORD_ENABLE:-0}" "$previous_sha" "$EXPECTED_PRODUCTION_SHA" ||
+  die "Post review recording requires explicit exact live record-only approval; aggregation/archive remain disabled."
+if [ "$post_review_previous" = 000 ] && [ "$post_review_candidate" = 100 ]; then
+  deploy_post_review_dark_source_compatible "$previous_target" "$release_dir" || die "Live release is not the reviewed compatible post review dark source."
+  deploy_post_review_live_flags_match 000 allow-absent || die "Live post review processes are not both dark."
+  post_review_first_record=true
+fi
+
 log_step "4/8" "Install exact dependencies from the shared pnpm store and generate Prisma"
 pnpm_store_dir="${shared_dir}/pnpm-store"
 test -w "${shared_dir}" || die "Shared directory is not writable for the pnpm store."
@@ -983,6 +997,13 @@ if [ "${shun_pack_dark}" = true ] && [ "${dark_pack_state}" = ALL_REVIEWED_B_APP
     deploy_verify_reviewed_shun_b2_drift "$?" || die "Installed schema drifted before the code-only switch."
   fi
   db_mode=skip-db
+fi
+
+if [ "$post_review_first_record" = true ]; then
+  # The deployment lock and exact CAS are already held. This proof issues
+  # only SELECTs and must run before stopping a process or touching current.
+  pnpm_with_timeout 45s exec tsx scripts/check-post-review-record-activation.ts ||
+    die "Read-only actual post review schema/ledger proof failed; refusing record-only activation."
 fi
 
 # Only manage an intentionally enabled worker; first rollout leaves gateway unchanged.
@@ -1235,6 +1256,13 @@ try {
   const matches = Array.isArray(config.apps) ? config.apps.filter(app => app.name === appName) : [];
   if (matches.length !== 1) throw new Error();
   const app = matches[0];
+  const postReviewFlags = Object.fromEntries([
+    'POST_REVIEW_AGGREGATE_RECORD_EVENTS', 'POST_REVIEW_AGGREGATE_ENABLED', 'POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED',
+  ].map(key => {
+    const configured = app.env?.[key];
+    if (configured !== undefined && configured !== 'true' && configured !== 'false') throw Error();
+    return [key, configured ?? 'false'];
+  }));
   // PM2 merges old process environments. Override a stale connection URL
   // explicitly from the selected release's existing shared configuration.
   const databaseUrl = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
@@ -1243,6 +1271,8 @@ try {
     ...app,
     env: {
       ...app.env,
+      // Always override inherited values, including rollback to a dark artifact.
+      ...postReviewFlags,
       NODE_ENV: 'production',
       ...(appName === 'easonfansclub' ? {
         PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
@@ -1290,6 +1320,10 @@ NODE
         if ! deploy_prescription_title_writes_proc_matches "$pm2_pid" "$title_writes_target_flag"; then sleep 1; continue; fi
         echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_WEB_FLAG=$title_writes_target_flag"
       fi
+      local post_review_target
+      post_review_target="$(deploy_post_review_flags "$(deploy_current_target "$current_link")")" || return 1
+      if ! deploy_post_review_proc_matches "$pm2_pid" "$post_review_target"; then sleep 1; continue; fi
+      echo "POST_REVIEW_PROCESS_FLAGS app=${app_name} flags=${post_review_target}"
       echo "PM2_RELEASE_SHA_MATCH app=${app_name} sha=${release_sha}"
       # systemd starts PM2 with `pm2 resurrect`, which only restores the dump
       # written by `pm2 save`. Persist here, at the single choke point every
@@ -1300,12 +1334,17 @@ NODE
       # deploy (root cause of the 2026-11-28 SHUN_ITEMS_ENABLED incident).
       if pm2 save >/dev/null 2>&1; then
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
+        if [ "$post_review_target" = 100 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
+          deploy_post_review_dump_matches "$app_name" "$post_review_target" || return 1
+          echo "POST_REVIEW_DUMP_FLAGS app=${app_name} flags=${post_review_target}"
+        fi
         if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then
           deploy_prescription_title_writes_dump_matches "$title_writes_target_flag" || return 1
           echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PM2_DUMP_FLAG=$title_writes_target_flag"
         fi
       else
         echo "WARN_PM2_SAVE_FAILED resurrect snapshot may be stale" >&2
+        if [ "$post_review_target" = 100 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then return 1; fi
         if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" || "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then return 1; fi
       fi
       return 0
@@ -1322,6 +1361,14 @@ reload_release_processes() {
   while IFS= read -r app_name; do
     reload_pm2 "${app_name}" "${release_sha}" || return 1
   done < <(deploy_release_pm2_names "${PM2_APP_NAME}")
+  local post_review_target
+  post_review_target="$(deploy_post_review_flags "$(deploy_current_target "$current_link")")" || return 1
+  if [ "$post_review_target" = 100 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
+    deploy_post_review_live_flags_match "$post_review_target" || return 1
+    deploy_post_review_dump_matches "$PM2_APP_NAME" "$post_review_target" || return 1
+    deploy_post_review_dump_matches instagram-sync-worker "$post_review_target" || return 1
+    echo "POST_REVIEW_BOTH_WRITERS_AND_DUMP=${post_review_target}"
+  fi
 }
 
 print_health_diagnostics() {

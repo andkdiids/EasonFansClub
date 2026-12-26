@@ -17,6 +17,23 @@ This is an additive, opt-in backend change. No existing moderation permission, P
 - The repository's existing first-prescription/salary activation uses reviewed ecosystem.config.js plus deploy-safety checks, explicit workflow_dispatch approval and expected live SHA. Apply the same protected mechanism in a separate release-control change before enabling these new flags: exact dark-compatible live artifact, exact DDL/ledger read-only validation, strict previous/candidate flag state, Web + video-worker process verification and failure rollback. Use reviewed release configuration, not a shell-injected env or ad-hoc pm2 restart. An explicit app-only rollout is permissible only after successful required full migration; prevent accidental first activation from an automatic push.
 - Use the same protected release path to disable activation on both processes if required. Disable archive execution, retain the table, and wait until the new processes and exact flag values are verified before any replay or marker reset. Do not edit active marker underneath a still-enabled process (its monotonic positive cache deliberately assumes this release invariant). The separately approved archive operation can use a private audited recipient manifest, scoped short batches and aggregate-only output; do not place recipient IDs in public logs or workflow input.
 
+## Protected first recording release (record-only)
+
+After the dark full release is proven live, merge the reviewed record-only candidate. This release deliberately configures both easonfansclub and instagram-sync-worker with RECORD_EVENTS=true and ENABLED=false / ARCHIVE_ENABLED=false (the exact POST_REVIEW_AGGREGATE_* names in ecosystem.config.js). It neither activates the aggregate projector nor runs historical repair.
+
+Use the official Deploy to Tencent Cloud workflow on ref main:
+
+- db_mode=skip-db (only because the dark predecessor already ran the required full migration);
+- expected_live_sha=the freshly observed, full 40-character compatible dark Web/Worker SHA;
+- first_post_review_record_enable=true;
+- all unrelated first-enable and recovery inputs remain false.
+
+The first-transition guard rejects an automatic push/default full, missing approval, wrong or incompatible live SHA, disagreeing writer flags, early aggregate/archive activation, or schema/ledger mismatch before process stops/current switch. Use the existing infra-only merge marker to avoid an intentionally rejected automatic push and dispatch only after the locked live and candidate SHAs are known. The actual read-only proof checks the complete queue table shape (eight columns, four visible indexes), exact applied migration checksum/ledger and absence of an aggregate control row. No DDL or data repair runs in this phase.
+
+Inspect the protected release output: POST_REVIEW_RECORD_ACTIVATION_SCHEMA/LEDGER=PASS, CONTROL=ABSENT; POST_REVIEW_PROCESS_FLAGS and POST_REVIEW_DUMP_FLAGS for both allowlisted services are 100; POST_REVIEW_BOTH_WRITERS_AND_DUMP=100 and exact live Web/Worker/Packet SHA. The flag tuple is record/aggregate/archive. Continue to observe real business transitions; a zero event count without new submissions is not itself a failure. Read only aggregate event-kind/processing counts, legacy notice counts and role-scoped real pending count; do not create fake production posts, replay events, print IDs or initiate historical backfill. Existing notification display remains legacy until a distinct separately approved activation.
+
+If deployment fails before switch, the guard makes no live change. If the internal official deploy rollback restores the dark release, it explicitly replaces stale PM2 flags on both services, verifies each process, and saves/verifies both reboot snapshots as 000. The separate external fallback intentionally reloads only Web and therefore refuses to cross a shared post-review flag boundary. For a cross-boundary reversal, use a reviewed record-off release setting both writers to false via the same official paired CAS deployment, first_post_review_record_enable=false. Keep the additive table and all real events intact. No ad-hoc shell env, PM2 restart or destructive database rollback. Aggregation activation and archive execution are separate reviewed stages.
+
 ## Owner-coordinated archive batch
 
 Use the existing secured release shell/database configuration, never a public terminal transcript. Pass one already-audited recipient scope via POST_REVIEW_ARCHIVE_RECIPIENT_ID; do not print it. Set POST_REVIEW_ARCHIVE_BATCHES to 1-10 and invoke:

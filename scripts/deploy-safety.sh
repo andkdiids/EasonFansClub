@@ -709,3 +709,103 @@ packet_http_start() {
   packet_http_stop || true
   return 1
 }
+
+# Post review record-only stage. The first two flags are shared by both real
+# Post writers; the archive flag is never enabled in application processes.
+# Never print arbitrary ecosystem configuration or process environment values.
+deploy_post_review_flags() {
+  node -e '
+    try {
+      const apps = require(require("node:path").resolve(process.argv[1], "ecosystem.config.js")).apps;
+      const keys = ["POST_REVIEW_AGGREGATE_RECORD_EVENTS", "POST_REVIEW_AGGREGATE_ENABLED", "POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED"];
+      const names = ["easonfansclub", "instagram-sync-worker"];
+      if (!Array.isArray(apps) || apps.some(a => !names.includes(a.name) && keys.some(k => a.env?.[k] !== undefined))) throw Error();
+      const tuples = names.map(name => {
+        const matches = apps.filter(a => a.name === name);
+        if (matches.length !== 1) throw Error();
+        return keys.map(key => {
+          const value = matches[0].env?.[key];
+          if (value !== undefined && value !== "false" && value !== "true") throw Error();
+          return value === "true" ? "1" : "0";
+        }).join("");
+      });
+      if (tuples[0] !== tuples[1]) throw Error();
+      process.stdout.write(tuples[0]);
+    } catch { process.exit(2); }
+  ' "$1"
+}
+
+deploy_post_review_record_transition_allowed() {
+  local previous="$1" candidate="$2" mode="$3" approval="$4" previous_sha="$5" expected_sha="$6"
+  # This reviewed release can record only. Aggregation and archival require
+  # their own later explicit release; no worker can enable them here.
+  [[ "$previous" =~ ^(000|100)$ && "$candidate" =~ ^(000|100)$ && "$approval" =~ ^[01]$ ]] || return 1
+  if [[ "$previous" == 000 && "$candidate" == 100 ]]; then
+    [[ "$mode" == skip-db && "$approval" == 1 && "$previous_sha" =~ ^[a-f0-9]{40}$ && "$previous_sha" == "$expected_sha" ]] || return 1
+  else
+    [[ "$approval" == 0 ]] || return 1
+  fi
+}
+
+deploy_post_review_dark_source_compatible() {
+  local prior="$1" candidate="$2" path
+  for path in lib/post-review-aggregate.ts prisma/migrations/20261227030000_post_review_queue_event/migration.sql; do
+    [[ -f "$prior/$path" && ! -L "$prior/$path" && -f "$candidate/$path" && ! -L "$candidate/$path" ]] || return 1
+    cmp -s -- "$prior/$path" "$candidate/$path" || return 1
+  done
+}
+
+deploy_post_review_proc_matches() {
+  node -e '
+    try {
+      const [pid, expected, absent] = process.argv.slice(1);
+      if (!/^[1-9][0-9]*$/.test(pid) || !/^[01]{3}$/.test(expected)) throw Error();
+      const keys = ["POST_REVIEW_AGGREGATE_RECORD_EVENTS", "POST_REVIEW_AGGREGATE_ENABLED", "POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED"];
+      const environment = require("node:fs").readFileSync("/proc/" + pid + "/environ", "utf8").split("\0");
+      for (const [index, key] of keys.entries()) {
+        const values = environment.filter(v => v.startsWith(key + "="));
+        if (absent === "allow-absent" && expected[index] === "0" && !values.length) continue;
+        if (values.length !== 1 || values[0] !== key + "=" + (expected[index] === "1" ? "true" : "false")) throw Error();
+      }
+    } catch { process.exit(1); }
+  ' "$1" "$2" "${3:-}"
+}
+
+deploy_post_review_live_flags_match() {
+  local state="$1" absence="${2:-}" pids pid
+  pids="$(pm2 jlist | node -e '
+    try {
+      const apps = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      const pids = ["easonfansclub", "instagram-sync-worker"].map(name => {
+        const matches = apps.filter(a => a.name === name);
+        if (matches.length !== 1 || matches[0].pm2_env?.status !== "online") throw Error();
+        const pid = Number(matches[0].pid);
+        if (!Number.isSafeInteger(pid) || pid < 1) throw Error();
+        return pid;
+      });
+      process.stdout.write(pids.join(" "));
+    } catch { process.exit(1); }
+  ')" || return 1
+  for pid in $pids; do
+    deploy_post_review_proc_matches "$pid" "$state" "$absence" || return 1
+  done
+}
+
+deploy_post_review_dump_matches() {
+  node -e '
+    try {
+      const [name, expected] = process.argv.slice(1);
+      if (!["easonfansclub", "instagram-sync-worker"].includes(name) || !/^[01]{3}$/.test(expected)) throw Error();
+      const path = require("node:path");
+      const dump = path.join(process.env.PM2_HOME || path.join(require("node:os").homedir(), ".pm2"), "dump.pm2");
+      const apps = JSON.parse(require("node:fs").readFileSync(dump, "utf8")).filter(a => (a.name ?? a.pm2_env?.name) === name);
+      if (apps.length !== 1) throw Error();
+      const app = apps[0];
+      const keys = ["POST_REVIEW_AGGREGATE_RECORD_EVENTS", "POST_REVIEW_AGGREGATE_ENABLED", "POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED"];
+      for (const [index, key] of keys.entries()) {
+        const values = [app.env?.[key], app[key], app.pm2_env?.env?.[key], app.pm2_env?.[key]].filter(v => v !== undefined);
+        if (!values.length || values.some(v => v !== (expected[index] === "1" ? "true" : "false"))) throw Error();
+      }
+    } catch { process.exit(1); }
+  ' "$1" "$2"
+}
