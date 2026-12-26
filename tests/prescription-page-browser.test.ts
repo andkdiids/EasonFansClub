@@ -207,7 +207,9 @@ test('每日处方双款式与双栏布局：响应式、款式持久化、处�
 
         if (isDesktop) {
           assert.ok(layout.shelfLeft >= layout.panelRight - 1, `${viewport.label} 处方架位于今日处方右侧：${layout.shelfLeft}/${layout.panelRight}`)
-          assert.ok(Math.abs(layout.shelfTop - layout.panelTop) <= 40, `${viewport.label} 双栏顶部对齐`)
+          const distribution = await page.locator('.rx-distribution').boundingBox()
+          assert.ok(distribution && Math.abs(distribution.y - layout.panelTop) <= 40, `${viewport.label} 右侧统计与左栏顶部对齐`)
+          assert.ok(distribution && layout.shelfTop >= distribution.y + distribution.height - 1, `${viewport.label} 处方架位于统计下方`)
           assert.ok(layout.boxWidth <= 462, `${viewport.label} 桌面处方图不过度放大：${layout.boxWidth}`)
           assert.ok(layout.boxWidth >= 160, `${viewport.label} 桌面处方图不致过小：${layout.boxWidth}`)
         } else {
