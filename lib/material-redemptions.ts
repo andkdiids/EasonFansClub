@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient, type MaterialRedemptionReminder } from '@prisma/client'
 import { accountAgeDays } from '@/lib/badge-metrics'
 import { calculateCheckinStreaks } from '@/lib/checkin'
 import { publicImageUrl } from '@/lib/images'
@@ -26,6 +26,7 @@ import { sanitizeText } from '@/lib/security'
 import { createNotification } from '@/lib/notification-write'
 import { autoCheckInActivityRegistrationInTransaction, verifyActivityRegistrationInTransaction } from '@/lib/activity-registration'
 import { ACTIVITY_MATERIAL_RULE, activityMaterialSchedule, isActivityMaterialRule, ActivityMaterialConfigurationError } from '@/lib/activity-material'
+import { normalizeMaterialReminderInput, serializeMaterialReminderAdmin, invalidateMaterialReminderCandidates } from '@/lib/material-reminders'
 
 export const MATERIAL_REDEMPTION_PERMISSION = 'material_redemption_manage' as const
 
@@ -96,6 +97,8 @@ const materialWithRulesInclude = {
 } satisfies Prisma.MaterialRedemptionInclude
 
 type MaterialWithRules = Prisma.MaterialRedemptionGetPayload<{ include: typeof materialWithRulesInclude }>
+// Only admin reads include reminder configuration; the hot exchange/list path remains unchanged.
+const materialAdminWithRulesInclude = { ...materialWithRulesInclude, reminder: true } satisfies Prisma.MaterialRedemptionInclude
 
 const materialOrderInclude = {
   material: { include: { linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true } } } },
@@ -338,9 +341,10 @@ export function getMaterialExchangeStateLabel(state: ReturnType<typeof getMateri
   return ({ DRAFT: '草稿', UPCOMING: '即将开始', ACTIVE: '兑换中', PAUSED: '已暂停', ENDED: '兑换结束', ARCHIVED: '已归档' } as const)[state]
 }
 
-export function serializeAdminMaterial(material: MaterialWithRules, now = new Date(), redeemedQuantity = 0) {
+export function serializeAdminMaterial(material: MaterialWithRules & { reminder?: MaterialRedemptionReminder | null }, now = new Date(), redeemedQuantity = 0) {
   return {
     ...serializePublicMaterial(material, now),
+    reminder: serializeMaterialReminderAdmin(material, material.reminder, now),
     exchangedQuantity: Math.max(0, material.stockTotal - material.stockRemaining),
     redeemedQuantity,
     rules: material.rules.map((rule) => ({
@@ -486,7 +490,7 @@ export async function listAdminMaterialRedemptions() {
   const [materials, redeemedStats] = await Promise.all([
     prisma.materialRedemption.findMany({
       orderBy: [{ createdAt: 'desc' }],
-      include: materialWithRulesInclude,
+      include: materialAdminWithRulesInclude,
     }),
     prisma.materialRedemptionOrder.groupBy({
       by: ['materialId'],
@@ -533,9 +537,10 @@ export async function createMaterialRedemption(adminId: string, body: Record<str
         status: initialStatus,
         publishedAt: initialStatus === 'PUBLISHED' ? new Date() : null,
         createdByAdminId: adminId,
+        reminder: { create: normalizeMaterialReminderInput(body.reminder, data.exchangeStartAt) },
         rules: { create: data.rules.map((rule, index) => ({ type: rule.type, operator: rule.operator, value: rule.value, sortOrder: index })) },
       },
-      include: materialWithRulesInclude,
+      include: materialAdminWithRulesInclude,
     })
     await writeMaterialAdminLog(tx, {
       adminId,
@@ -544,6 +549,7 @@ export async function createMaterialRedemption(adminId: string, body: Record<str
     })
     return created
   })
+  invalidateMaterialReminderCandidates()
   return serializeAdminMaterial(material)
 }
 
@@ -583,6 +589,7 @@ export async function updateMaterialRedemption(adminId: string, materialId: stri
     const nextStockRemaining = locked.stockRemaining + stockTotalDelta
     if (nextStockRemaining < 0 || nextStockRemaining > data.stockTotal) throw new MaterialRedemptionError('INVALID_STOCK_ADJUSTMENT', '库存调整后的剩余库存不合法', 400)
     await validateRuleReferences(tx, data.rules)
+    const reminder = body.reminder === undefined ? undefined : normalizeMaterialReminderInput(body.reminder, data.exchangeStartAt)
     const updated = await tx.materialRedemption.update({
       where: { id: materialId },
       data: {
@@ -601,8 +608,9 @@ export async function updateMaterialRedemption(adminId: string, materialId: stri
         linkedActivityId: data.linkedActivityId,
         status: nextStatus,
         publishedAt: nextStatus === 'PUBLISHED' ? locked.publishedAt || new Date() : locked.publishedAt,
+        ...(reminder ? { reminder: { upsert: { create: reminder, update: reminder } } } : {}),
       },
-      include: materialWithRulesInclude,
+      include: materialAdminWithRulesInclude,
     })
     await tx.materialRedemptionRule.deleteMany({ where: { materialId } })
     if (data.rules.length) await tx.materialRedemptionRule.createMany({ data: data.rules.map((rule, index) => ({ materialId, type: rule.type, operator: rule.operator, value: rule.value, sortOrder: index })) })
@@ -626,8 +634,9 @@ export async function updateMaterialRedemption(adminId: string, materialId: stri
         stockRemainingAfter: updated.stockRemaining,
       },
     })
-    return tx.materialRedemption.findUniqueOrThrow({ where: { id: materialId }, include: materialWithRulesInclude })
+    return tx.materialRedemption.findUniqueOrThrow({ where: { id: materialId }, include: materialAdminWithRulesInclude })
   })
+  invalidateMaterialReminderCandidates()
   return serializeAdminMaterial(material)
 }
 
