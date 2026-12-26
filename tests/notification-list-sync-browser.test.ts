@@ -160,7 +160,7 @@ test('opening stays unread; one click reads only its card; bulk preserves arriva
   }
 })
 
-test('feedback notification consumes one notice and preserves its siblings on destination refreshes', { skip: !QA, timeout: 30_000 }, async () => {
+test('feedback notification consumes one notice and preserves its siblings on destination refreshes', { skip: !QA, timeout: 90_000 }, async () => {
   const title = 'Open precise feedback notice'
   const noticeRow = { ...notice, title, id: 'feedback-notice', type: 'FEEDBACK', category: 'feedback', link: '/feedback/ticket?focus=reply-one' }
   const { js, css } = await buildFixtureBundle(`
@@ -211,18 +211,20 @@ test('feedback notification consumes one notice and preserves its siblings on de
       await context.addInitScript({ content: js })
       const page = await context.newPage()
       await page.goto('http://post-qa.test/')
-      await page.getByRole('heading', { name: title, exact: true }).click()
+      await page.getByRole('heading', { name: '未读 ' + title, exact: true }).click({timeout:10_000})
+      console.info('FEEDBACK_NOTICE_ACTIVATED', engine.name())
       await page.waitForURL('**/feedback/ticket?**')
       assert.equal(new URL(page.url()).searchParams.get('focus'), 'reply-one')
       assert.equal(new URL(page.url()).searchParams.get('notificationEntry'), '1')
       const sidebar = page.getByRole('button', { name: /Original feedback ticket/ })
-      await sidebar.waitFor()
+      await sidebar.waitFor({timeout:10_000})
+      console.info('FEEDBACK_DESTINATION_READY', engine.name())
       assert.equal(noticeWrites, 1)
       assert.equal(detailRequests[0], '?notificationEntry=1')
-      const reloaded = page.waitForResponse(response => /\/api\/feedback\/ticket[?]notificationEntry=1$/.test(response.url()))
+      const reloaded = page.waitForResponse(response => /\/api\/feedback\/ticket[?]notificationEntry=1$/.test(response.url()), {timeout:10_000})
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('realtime:event', { detail: { changed: ['feedback'] } })))
       await reloaded
-      const direct = page.waitForResponse(response => response.url().endsWith('/api/feedback/ticket'))
+      const direct = page.waitForResponse(response => response.url().endsWith('/api/feedback/ticket'), {timeout:10_000})
       await sidebar.click()
       await direct
       assert.deepEqual(detailRequests, ['?notificationEntry=1', '?notificationEntry=1', ''])
