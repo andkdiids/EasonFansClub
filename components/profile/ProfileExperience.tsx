@@ -39,7 +39,7 @@ import type { GrowthSummary } from '@/lib/growth'
 import type { ProfileBackgroundLikeSummary } from '@/lib/profile-background-likes'
 
 export type ProfileTabKey = 'works' | 'collection' | 'wall'
-export type WorksTabKey = 'posts' | 'salon' | 'music'
+export type WorksTabKey = 'posts' | 'salon' | 'music' | 'recent-messages'
 export type CollectionTabKey = 'badges' | 'achievements' | 'albums' | 'favorites'
 
 export type ProfileExperienceProfile = {
@@ -122,6 +122,7 @@ const WORKS_TABS: Array<{ key: WorksTabKey; label: string }> = [
   { key: 'posts', label: '帖子' },
   { key: 'salon', label: '沙龙' },
   { key: 'music', label: '贝多芬与我' },
+  { key: 'recent-messages', label: '挂号留言' },
 ]
 
 const COLLECTION_TABS: Array<{ key: CollectionTabKey; label: string; module: PublicProfileModuleKey }> = [
@@ -199,6 +200,26 @@ export function ProfileExperience({
   }, [profile.id, profile.followingCount, profile.followersCount, relationship.viewerId])
   const [tab, setTab] = useState<ProfileTabKey>(initialTab || 'works')
   const [worksTab, setWorksTab] = useState<WorksTabKey>(initialWorksTab)
+  const [recentMessagesPage, setRecentMessagesPage] = useState(initialWorksTab === 'recent-messages' ? initialPostsPage : 1)
+  const recentScope = useMemo(()=>({ownerId:profile.id,viewerId:relationship.viewerId || (isSelf ? profile.id : null)}),[profile.id,relationship.viewerId,isSelf])
+  const canViewRecentMessages = isSelf || (!isBlocked && profile.privacy.showCheckInMessages !== false && profile.privacy.profileCheckInMessageWindow !== 'ONLY_ME'
+    && profile.recordPreferences?.find(item=>item.key==='recent-messages')?.visible !== false)
+  function selectWorksTab(next:WorksTabKey) {
+    if (next===worksTab) return
+    setWorksTab(next)
+    try {
+      const url=new URL(window.location.href)
+      if(next==='recent-messages') {
+        setRecentMessagesPage(1)
+        url.searchParams.set('module','recent-messages')
+        url.searchParams.delete('page')
+      } else if(url.searchParams.get('module')==='recent-messages') {
+        url.searchParams.delete('module')
+        url.searchParams.delete('page')
+      }
+      window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash)
+    } catch { /* state remains usable */ }
+  }
   const [postToolbar, setPostToolbar] = useState<HTMLDivElement | null>(null)
   const [collectionTab, setCollectionTab] = useState<CollectionTabKey>(initialCollectionTab)
   const [visited, setVisited] = useState<ProfileTabKey[]>([initialTab || 'works'])
@@ -516,7 +537,7 @@ export function ProfileExperience({
                     role="tab"
                     aria-selected={worksTab === item.key}
                     className={`profile-v2-subtab${worksTab === item.key ? ' is-active' : ''}`}
-                    onClick={() => setWorksTab(item.key)}
+                    onClick={() => selectWorksTab(item.key)}
                   >
                     {item.label}
                   </button>
@@ -534,6 +555,19 @@ export function ProfileExperience({
                   <PublicUserModules uid={formatUid(profile.uid)} isSelf={isSelf} visibleModules={['salon']} initialModule="salon" hideTabBar />
                 </div>
               </ProfilePanelBoundary>
+            ) : worksTab === 'recent-messages' ? (
+              tab === 'works' ? <ProfilePanelBoundary label="挂号留言">
+                <div data-no-swipe className="min-w-0">
+                  {isSelf ? <div className="profile-v2-more justify-end"><Link href="/settings/privacy" className="text-sm font-semibold text-[var(--primary)]">设置挂号留言可见范围</Link></div> : null}
+                  {canViewRecentMessages ? <PublicUserModules
+                    key={JSON.stringify([recentScope.ownerId,recentScope.viewerId,profile.uid,profile.privacy.profileCheckInMessageWindow])}
+                    uid={formatUid(profile.uid)} isSelf={isSelf}
+                    visibleModules={['recent-messages']} recordPreferences={profile.recordPreferences}
+                    initialModule="recent-messages" initialPage={recentMessagesPage} hideTabBar embeddedRecentScope={recentScope}
+                    onRecentPageChange={setRecentMessagesPage} />
+                    : <p className="profile-v2-placeholder">该用户暂未公开挂号留言。</p>}
+                </div>
+              </ProfilePanelBoundary> : null
             ) : (
               <ProfilePanelBoundary label="贝多芬与我">
                 <StudioWorks uid={formatUid(profile.uid)} />
