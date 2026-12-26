@@ -1,0 +1,33 @@
+name: Post image viewer identity browser QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'components/ImageViewer.tsx'
+      - 'components/PostMediaCarousel.tsx'
+      - 'components/ForumFishModePostRow.tsx'
+      - 'components/WebAccountMedia.tsx'
+      - 'tests/post-image-viewer-identity-browser.test.ts'
+      - '.github/workflows/post-image-viewer-identity.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      POST_IMAGE_IDENTITY_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-image-viewer-identity-browser.test.ts tests/community-ux.test.ts tests/image-viewer-zoom.test.ts tests/post-detail-structure.test.ts tests/admin-post-review-image-viewer.test.ts
+      - run: pnpm exec tsx --test --test-concurrency=1 --test-name-pattern='图片轮播 10 秒|实况照片播放期间|多图轮播|实况照片：静态封面' tests/post-detail-chrome-browser.test.ts tests/post-detail-media-browser.test.ts

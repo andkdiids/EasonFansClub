@@ -13,9 +13,8 @@ const SWIPE_ACTIVATION_THRESHOLD_PX = 12
 const SWIPE_COMMIT_THRESHOLD_PX = 48
 
 /**
- * Post detail only: every picture gets a full ten seconds. The full-screen
- * viewer keeps its own (shorter) interval, and no other carousel on the site
- * reads this constant.
+ * Post detail only: every picture gets a full ten seconds when the
+ * full-screen viewer is closed. Full-screen reading is manual.
  */
 export const POST_DETAIL_CAROUSEL_INTERVAL_MS = 10_000
 
@@ -85,14 +84,15 @@ export function PostMediaCarousel({
   const activeIndexRef = useRef(0)
   const viewerOpenRef = useRef(false)
   const viewerItemIdRef = useRef<string | null>(null)
+  const viewerOpenerIdRef = useRef<string | null>(null)
   const itemsKey = items.map((item) => `${item.id}:${item.url}:${item.videoUrl || ''}:${item.broken ? 'broken' : 'ok'}`).join('|')
   const activeIsVideo = Boolean(items[currentIndex] && postVideoSourcesFromCover(items[currentIndex].url))
   const viewerGallery = items
-    .filter((item) => !item.broken && !failedImageIds.has(item.id) && !postVideoSourcesFromCover(item.url))
+    .filter((item) => !item.broken && !postVideoSourcesFromCover(item.url))
     .map((item, index) => ({
       id: item.id,
       src: item.url,
-      previewSrc: publicImageVariantUrl(item.url, index === currentIndex ? 'large' : 'card') || item.url,
+      previewSrc: publicImageVariantUrl(item.url, item.id === items[currentIndex]?.id ? 'large' : 'card') || item.url,
       alt: `帖子图片 ${index + 1}`,
       videoUrl: item.videoUrl,
     }))
@@ -131,6 +131,10 @@ export function PostMediaCarousel({
 
   useEffect(() => {
     activeIndexRef.current = 0
+    viewerOpenRef.current = false
+    viewerItemIdRef.current = null
+    viewerOpenerIdRef.current = null
+    setIsViewerOpen(false)
     setCurrentIndex(0)
     setFailedImageIds(new Set())
     setMeasuredSizes({})
@@ -210,13 +214,14 @@ export function PostMediaCarousel({
     return clearPageAutoPlayTimeout
   }, [activeIsVideo, clearPageAutoPlayTimeout, currentIndex, isCarouselVisible, isDragging, isPageVisible, isViewerOpen, items.length, itemsKey, livePlayingId, scrollToIndex])
 
-  const handleViewerIndexChange = useCallback((viewerIndex: number) => {
-    viewerItemIdRef.current = viewerGallery[viewerIndex]?.id || null
-  }, [viewerGallery])
+  const handleViewerIndexChange = useCallback((_viewerIndex: number, itemId?: string) => {
+    viewerItemIdRef.current = itemId || null
+  }, [])
 
-  const handleViewerOpenChange = useCallback((open: boolean) => {
+  const handleViewerOpenChange = useCallback((open: boolean, openerId: string) => {
     viewerOpenRef.current = open
     if (open) {
+      viewerOpenerIdRef.current = openerId
       clearPageAutoPlayTimeout()
       setIsViewerOpen(true)
       return
@@ -231,10 +236,12 @@ export function PostMediaCarousel({
       const viewport = viewportRef.current
       if (viewport) viewport.scrollTo({ left: nextIndex * viewport.clientWidth, behavior: 'auto' })
     }
+    viewerOpenerIdRef.current = null
     setIsViewerOpen(false)
   }, [clearPageAutoPlayTimeout, items])
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (viewerOpenRef.current || !event.currentTarget.contains(event.target as Node)) return
     if ((event.target as Element).closest('[data-post-video-player]')) return
     if (items.length <= 1 || (event.pointerType === 'mouse' && event.button !== 0)) return
     showControls()
@@ -250,6 +257,7 @@ export function PostMediaCarousel({
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (viewerOpenRef.current || !event.currentTarget.contains(event.target as Node)) return
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     const deltaX = event.clientX - drag.startX
@@ -274,6 +282,7 @@ export function PostMediaCarousel({
   }
 
   function finishPointerDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (viewerOpenRef.current || !event.currentTarget.contains(event.target as Node)) return
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     const deltaX = event.clientX - drag.startX
@@ -291,6 +300,7 @@ export function PostMediaCarousel({
   }
 
   function handlePointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    if (viewerOpenRef.current || !event.currentTarget.contains(event.target as Node)) return
     const drag = dragRef.current
     const wasHorizontal = drag?.pointerId === event.pointerId && drag.horizontal
     if (drag?.pointerId === event.pointerId && event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -305,6 +315,7 @@ export function PostMediaCarousel({
   }
 
   function handleClickCapture(event: React.MouseEvent<HTMLDivElement>) {
+    if (viewerOpenRef.current || !event.currentTarget.contains(event.target as Node)) return
     showControls()
     if (!suppressClickRef.current) return
     event.preventDefault()
@@ -348,7 +359,7 @@ export function PostMediaCarousel({
   const counterClassName = `post-media-carousel-counter${controlsVisible ? ' is-visible' : ''}`
 
   return (
-    <LivePhotoAutoplayProvider enabled={autoPlayLivePhoto} onActiveChange={setLivePlayingId}>
+    <LivePhotoAutoplayProvider enabled={autoPlayLivePhoto && !isViewerOpen} onActiveChange={setLivePlayingId}>
     <div
       ref={rootRef}
       className={`post-media-carousel${isMultiImage ? ' post-media-carousel-multiple' : ' post-media-carousel-single'}`}
@@ -374,7 +385,7 @@ export function PostMediaCarousel({
         <div className="post-media-carousel-track">
           {items.map((item, index) => {
             const postVideo = postVideoSourcesFromCover(item.url)
-            const failed = item.broken || failedImageIds.has(item.id)
+            const failed = item.broken || (failedImageIds.has(item.id) && viewerOpenerIdRef.current !== item.id)
             const previewSrc = publicImageVariantUrl(item.url, index === currentIndex ? 'large' : 'card') || item.url
             return (
               <div key={item.id} className="post-media-carousel-slide" aria-hidden={isMultiImage && index !== currentIndex}>
@@ -394,12 +405,13 @@ export function PostMediaCarousel({
                     showPlaybackDiagnostics={showPlaybackDiagnostics}
                     gallery={viewerGallery}
                     initialIndex={viewerGallery.findIndex((viewerItem) => viewerItem.id === item.id)}
-                    autoPlay={viewerGallery.length > 1}
+                    autoPlay={false}
+                    pauseInlineLivePhoto={isViewerOpen}
                     loading={index <= currentIndex + 1 ? 'eager' : 'lazy'}
                     fetchPriority={index === currentIndex ? 'high' : 'low'}
                     onError={() => markImageFailed(item.id)}
                     onMediaLoad={(size) => handleMediaLoad(item.id, size)}
-                    onOpenChange={handleViewerOpenChange}
+                    onOpenChange={(open) => handleViewerOpenChange(open, item.id)}
                     onIndexChange={handleViewerIndexChange}
                     buttonClassName="post-media-carousel-image-button"
                     imageClassName="post-media-carousel-image"
