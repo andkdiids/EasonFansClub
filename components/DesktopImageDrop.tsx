@@ -2,7 +2,6 @@
 
 import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react'
 import { DESKTOP_IMAGE_DROP_QUERY, hasExternalFileDrag, readDroppedFiles } from '@/lib/desktop-image-drop'
-import styles from './DesktopImageDrop.module.css'
 
 let subscriptions=0
 const desktop=()=>typeof window!=='undefined' && window.matchMedia(DESKTOP_IMAGE_DROP_QUERY).matches
@@ -67,10 +66,10 @@ export function useDesktopImageDrop({enabled=true,disabled,maxFiles,onFiles,onEr
       'data-image-drop-active':active||undefined,
       onDragEnterCapture:over,onDragOverCapture:over,onDragLeaveCapture:leave,onDropCapture:drop,
     }:{},
-    className:enabled?styles.zone:'',
+    className:enabled?'ecfc-desktop-image-drop-zone':'',
   }
 }
 
 export function DesktopImageDropHint({active}:Readonly<{active:boolean}>){
-  return <p className={styles.hint} data-image-drop-hint>{active?'松开鼠标，添加图片':'也可以将本地图片直接拖入这里，支持一次选择多张。'}</p>
+  return <p className="ecfc-desktop-image-drop-hint" data-image-drop-hint>{active?'松开鼠标，添加图片':'也可以将本地图片直接拖入这里，支持一次选择多张。'}</p>
 }
