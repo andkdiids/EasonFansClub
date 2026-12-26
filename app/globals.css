@@ -11511,3 +11511,14 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .guess-play-page .guess-result-overlay { inset:115px 0 0; }
   .guess-play-page .guess-play-footer { font-size:11px; }
 }
+
+/* A profile tab may create a containing block; the showcase is portaled to the
+   body and only its long list scrolls while the title and actions stay visible. */
+.badge-showcase-dialog { box-sizing:border-box; width:100%; min-width:0; max-height:calc(100vh - 40px); max-height:calc(100dvh - 40px); overflow:hidden; }
+.badge-showcase-dialog > :not(.badge-showcase-list) { flex-shrink:0; }
+.badge-showcase-list { width:100%; min-height:0; flex:1 1 auto; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; align-content:start; }
+.badge-showcase-actions { flex-shrink:0; }
+@media (max-width:767px) {
+  .badge-showcase-backdrop { min-height:100vh; max-height:100vh; min-height:100dvh; max-height:100dvh; }
+  .badge-showcase-dialog { max-height:calc(100vh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); max-height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); padding:20px 14px; overflow:hidden; }
+}
