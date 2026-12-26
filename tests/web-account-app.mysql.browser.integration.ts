@@ -15,6 +15,7 @@ import { chromium,webkit,type Page,type BrowserContext } from 'playwright'
 import { hashPassword } from '../lib/password'
 import { isIsolatedWebAccountQa } from '../lib/web-account-qa-env'
 import { webAccountCookieName } from '../lib/web-account-web-policy'
+import { createStoredPostDraft, postDraftLocalCopyPrefix } from '../lib/post-draft'
 
 const url=process.env.WEB_ACCOUNT_TEST_DATABASE_URL
 const parsed=url?new URL(url):null
@@ -350,6 +351,27 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
       assert.equal((await nativeDraftRequest('GET',draftQaPath)).status,404)
       await page.goto(origin+'/drafts',{waitUntil:'domcontentloaded',timeout:120000})
       await waitIdentity(page,a.id)
+      // The real legacy /drafts SSR path must expose browser-only deletion
+      // without forcing V2 enrollment or altering either account's cloud row.
+      const legacyA=await db.postDraft.findUniqueOrThrow({where:{userId:a.id}})
+      const legacyB=await db.postDraft.findUniqueOrThrow({where:{userId:b.id}})
+      const localKey=postDraftLocalCopyPrefix(a.id)+randomUUID()
+      const foreignKey=postDraftLocalCopyPrefix(b.id)+randomUUID()
+      const snapshot=JSON.stringify(createStoredPostDraft({boardId:'',title:'Synthetic legacy local copy',content:'isolated local data',richContent:null,imageUrls:[],pendingSticker:null,topicNames:[],expiryType:null},null))
+      await page.evaluate(([own,foreign,raw])=>{localStorage.setItem(own,raw);localStorage.setItem(foreign,raw)},[localKey,foreignKey,snapshot])
+      await page.reload({waitUntil:'domcontentloaded',timeout:120000})
+      const localRegion=page.getByRole('region',{name:'本机独立草稿'})
+      await localRegion.getByText('Synthetic legacy local copy',{exact:true}).waitFor({timeout:30000})
+      assert.equal(await localRegion.getByText('Synthetic legacy local copy',{exact:true}).count(),1)
+      await localRegion.getByRole('button',{name:'删除',exact:true}).click()
+      await page.getByRole('dialog',{name:'确认删除这份本机草稿？'}).getByRole('button',{name:'确认删除'}).click()
+      await localRegion.getByText('已删除 1 份本机草稿。').waitFor()
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),localKey),null)
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),foreignKey),snapshot)
+      assert.deepEqual(await db.postDraft.findUniqueOrThrow({where:{userId:a.id}}),legacyA)
+      assert.deepEqual(await db.postDraft.findUniqueOrThrow({where:{userId:b.id}}),legacyB)
+      assert.equal(await db.postDraftLifecycleEnrollment.count({where:{userId:a.id}}),0)
+      console.info('REAL_LEGACY_DRAFT_LOCAL_DELETE_NO_CLOUD_OR_FOREIGN_MUTATION=PASS')
       const confirmed=page.waitForEvent('dialog',{timeout:30000}).then(async dialog=>{assert.equal(dialog.type(),'confirm');assert.match(dialog.message(),/iOS App/);assert.match(dialog.message(),/發布任何新帖/);assert.match(dialog.message(),/不能切回舊版草稿箱/);await dialog.accept()})
       const enroll=page.waitForResponse(res=>res.url()===origin+draftQaPath&&res.request().method()==='POST',{timeout:30000})
       await page.getByRole('button',{name:'啟用新版草稿箱'}).click()
