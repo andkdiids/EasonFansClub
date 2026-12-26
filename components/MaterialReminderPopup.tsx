@@ -42,6 +42,7 @@ export function MaterialReminderPopup(){
   const timeOffset=useRef(0)
   const acked=useRef(new Set<string>())
   const acking=useRef(new Map<string,Promise<unknown>>())
+  const lastShownAttempt=useRef(new Map<string,number>())
   const wake=useRef<()=>void>(()=>undefined)
   const track=useRef<HTMLDivElement>(null),dialog=useRef<HTMLElement>(null)
   const lifecycle=useRef<AbortController|null>(null)
@@ -110,6 +111,9 @@ export function MaterialReminderPopup(){
   const markShown=useCallback((card:ClaimedMaterialReminder,nonce:string)=>{
     if(acked.current.has(card.exposureId)||acking.current.has(card.exposureId))return
     const id=card.exposureId
+    const now=Date.now()
+    if(now-(lastShownAttempt.current.get(id)||0)<1500)return
+    lastShownAttempt.current.set(id,now)
     presented.current.add(id)
     displayedBatch.current=nonce
     const promise=request({action:'shown',nonce,exposureId:id},undefined,lifecycle.current?.signal)
@@ -117,16 +121,31 @@ export function MaterialReminderPopup(){
     acking.current.set(id,promise)
   },[])
   useEffect(()=>{
-    if(!visible||!batch||!batch.cards[active])return
-    const card=batch.cards[active]
-    const frame=requestAnimationFrame(()=>{
-      const node=track.current?.children[active] as HTMLElement|undefined
-      if(!node||!safe())return
-      const rect=node.getBoundingClientRect(),viewport=track.current!.getBoundingClientRect()
-      if(Math.min(rect.right,viewport.right)-Math.max(rect.left,viewport.left)>=rect.width*.75)markShown(card,batch.nonce)
-    })
-    return ()=>cancelAnimationFrame(frame)
-  },[visible,active,batch,markShown])
+    const carousel=track.current
+    if(!visible||!batch||!carousel)return
+    let frame=0
+    const measure=()=>{
+      frame=0
+      if(!safe()||!carousel.isConnected)return
+      // Active index changes at the midpoint for navigation; impression
+      // requires the actual slide to reach the stronger visibility threshold.
+      // Keep measuring real scroll frames after that midpoint.
+      const index=Math.max(0,Math.min(batch.cards.length-1,Math.round(carousel.scrollLeft/Math.max(1,carousel.clientWidth))))
+      const node=carousel.children[index] as HTMLElement|undefined
+      const card=batch.cards[index],modal=dialog.current
+      if(!node||!card||!modal)return
+      const rect=node.getBoundingClientRect(),viewport=carousel.getBoundingClientRect(),panel=modal.getBoundingClientRect()
+      const width=Math.min(rect.right,viewport.right,panel.right,window.innerWidth)-Math.max(rect.left,viewport.left,panel.left,0)
+      const height=Math.min(rect.bottom,viewport.bottom,panel.bottom,window.innerHeight)-Math.max(rect.top,viewport.top,panel.top,0)
+      if(rect.width>0&&height>0&&width>=rect.width*.75)markShown(card,batch.nonce)
+    }
+    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)}
+    carousel.addEventListener('scroll',schedule,{passive:true})
+    window.addEventListener('resize',schedule)
+    document.addEventListener('visibilitychange',schedule)
+    schedule()
+    return ()=>{cancelAnimationFrame(frame);carousel.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);document.removeEventListener('visibilitychange',schedule)}
+  },[visible,batch,markShown])
   const dismiss=useCallback(async()=>{
     const current=latest.current
     if(!current||closeInFlight.current||clickInFlight.current)return

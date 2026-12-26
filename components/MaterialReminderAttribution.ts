@@ -15,14 +15,15 @@ export function useMaterialReminderAttribution(){
   return useCallback((orderId:string,exposureId=readReminderSource())=>{
     const signal=abort.current?.signal
     if(!signal||signal.aborted||!validReminderSource(exposureId)||!validReminderSource(orderId))return
+    const activeSignal:AbortSignal=signal
     // Separate from the actual exchange transaction and its success UI.
     void (async()=>{
-      for(let attempt=0;attempt<3&&!signal.aborted;attempt++){
+      for(let attempt=0;attempt<3&&!activeSignal.aborted;attempt++){
         try{
-          const response=await fetch('/api/material-redemptions/reminders',{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'attribute',exposureId,orderId})})
+          const response=await fetch('/api/material-redemptions/reminders',{method:'POST',credentials:'same-origin',signal:activeSignal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'attribute',exposureId,orderId})})
           if(response.ok||[400,401,403,404,409].includes(response.status))return
-        }catch{if(signal.aborted)return}
-        await new Promise<void>(resolve=>{const timer=window.setTimeout(done,1000*(attempt+1));function done(){window.clearTimeout(timer);signal.removeEventListener('abort',done);resolve()}signal.addEventListener('abort',done,{once:true})})
+        }catch{if(activeSignal.aborted)return}
+        await new Promise<void>(resolve=>{const timer=window.setTimeout(done,1000*(attempt+1));function done(){window.clearTimeout(timer);activeSignal.removeEventListener('abort',done);resolve()}activeSignal.addEventListener('abort',done,{once:true})})
       }
     })()
   },[])

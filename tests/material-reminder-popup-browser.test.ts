@@ -51,13 +51,24 @@ test('actual reminder controller defers busy operations, displays only visible s
           const popup=page.getByRole('dialog',{name:'物料兑换提醒'})
           await popup.waitFor({timeout:30000})
           await page.waitForFunction(()=>document.querySelector('[data-material-reminder-popup]')!==null)
-          await page.waitForTimeout(400)
+          const firstDeadline=Date.now()+3500
+          while(!shown.has('exposure-first')&&Date.now()<firstDeadline)await new Promise(resolve=>setTimeout(resolve,25))
           assert.equal(claims,retry?2:1);assert.equal(new Set(nonces).size,1);assert.deepEqual([...shown],['exposure-first'])
           const box=await popup.boundingBox();assert(box&&box.width<=width-16&&box.height<=684)
-          await popup.getByRole('button',{name:'下一项'}).click()
+          // Reproduce a slow swipe that changes the active index at 55%
+          // visibility, then only later reaches the real impression threshold.
+          const track=popup.locator('article').first().locator('..')
+          await track.evaluate(node=>{node.style.scrollSnapType='none';node.scrollLeft=node.clientWidth*.55})
           await popup.getByText('2 / 2').waitFor()
-          await page.waitForTimeout(450)
+          await page.waitForFunction(()=>new Promise<boolean>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))
+          assert.deepEqual([...shown],['exposure-first'],'midpoint is not an impression')
+          await track.evaluate(node=>{node.scrollLeft=node.scrollWidth-node.clientWidth})
+          await page.waitForFunction(()=>{const node=document.querySelector('[data-material-reminder-popup] article')?.parentElement;return Boolean(node&&Math.abs(node.scrollLeft-(node.scrollWidth-node.clientWidth))<2)},undefined,{timeout:3500})
+          const deadline=Date.now()+3500
+          while(!shown.has('exposure-second')&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25))
           assert.deepEqual([...shown].sort(),['exposure-first','exposure-second'])
+          assert.equal(claims,retry?2:1)
+          await track.evaluate(node=>{node.style.scrollSnapType=''})
           await popup.getByRole('button',{name:'上一项'}).click()
           await popup.getByText('1 / 2').waitFor()
           sold=true
