@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'components/DesktopImageDrop*'
+      - 'app/image-editor.css'
       - 'components/ContentImageUploader.tsx'
       - 'components/PostCreateForm.tsx'
       - 'components/PostEditForm.tsx'
