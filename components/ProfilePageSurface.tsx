@@ -98,7 +98,7 @@ export async function ProfilePageSurface({
   }
   const derivedTab: ProfileTabKey = initialTab
     || (initialModule && collectionModules[initialModule] ? 'collection' : 'works')
-  const derivedWorksTab = initialModule === 'salon' ? 'salon' as const : 'posts' as const
+  const derivedWorksTab = initialModule === 'salon' ? 'salon' as const : initialModule === 'recent-messages' ? 'recent-messages' as const : 'posts' as const
   const derivedCollectionTab = initialModule ? collectionModules[initialModule] : undefined
 
   const experienceProfile: ProfileExperienceProfile = {

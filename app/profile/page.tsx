@@ -28,7 +28,7 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: '个人主页' }
 
 type ProfilePageProps = {
-  searchParams?: Promise<{ edit?: string; backgroundLikes?: string; tab?: string }>
+  searchParams?: Promise<{ edit?: string; backgroundLikes?: string; tab?: string; module?: string; page?: string }>
 }
 
 export default async function ProfilePage({ searchParams }: ProfilePageProps) {
@@ -172,6 +172,8 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
         followingCount={connectionCounts.following}
         followersCount={connectionCounts.followers}
         initialTab={query?.tab === 'wall' ? 'wall' : query?.tab === 'collection' ? 'collection' : undefined}
+        initialModule={query?.module === 'recent-messages' ? 'recent-messages' : undefined}
+        initialPage={query?.module === 'recent-messages' ? Math.max(1, Math.trunc(Number(query.page)) || 1) : undefined}
         backgroundLikeSummary={backgroundLikeSummary}
         initialBackgroundLikeListOpen={query?.backgroundLikes === '1'}
       />

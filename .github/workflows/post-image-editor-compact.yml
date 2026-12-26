@@ -1,0 +1,44 @@
+name: Post image editor compact QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'components/ImageEditor.tsx'
+      - 'app/image-editor.css'
+      - 'app/layout.tsx'
+      - 'tests/fixtures/post-detail-harness.ts'
+      - 'components/UiIcon.tsx'
+      - 'components/PostCreateForm.tsx'
+      - 'components/PostEditForm.tsx'
+      - 'components/posts/PostMobileWorkflow*'
+      - 'components/posts/PostMobileCompose*'
+      - 'tests/post-image-editor-compact*.test.ts'
+      - '.github/workflows/post-image-editor-compact.yml'
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POST_IMAGE_EDITOR_COMPACT_QA: '1'
+      POST_IMAGE_EDITOR_COMPACT_QA_OUTPUT: /tmp/ecfc-image-editor-compact-qa
+      COMPOSER_MEDIA_V3_QA: '1'
+      PROFILE_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-image-editor-compact.test.ts tests/post-image-editor-compact-browser.test.ts tests/image-editor.test.ts tests/post-composer-media-v3-browser.test.ts tests/post-composer-media-picker-browser.test.ts tests/post-composer-preview-browser.test.ts tests/topic-activity-poster-background-ui.test.ts tests/topic-activity-image-upload-ui.test.ts tests/share-system.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: post-image-editor-compact-fixtures
+          path: /tmp/ecfc-image-editor-compact-qa
+          if-no-files-found: ignore
+          retention-days: 7

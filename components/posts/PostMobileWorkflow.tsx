@@ -159,7 +159,7 @@ export function MobilePostMediaStage({ items, workflow, disabled, onAdd }: { ite
   const index = Math.max(0, items.findIndex(item => item.key === workflow.selectedMediaKey))
   const current = items[index]
   const editable = current.local?.file && current.local.applyEdit ? current.local : null
-  const strip = <MobilePostMediaStrip items={items} showUploading={false} disabled={disabled} selectedKey={current.key}
+  const strip = <MobilePostMediaStrip items={items} compact={editingKey === current.key && Boolean(editable?.file)} showUploading={false} disabled={disabled} selectedKey={current.key}
     onMedia={key => {setEditingKey(null); workflow.openMedia(key)}} onStatus={() => {}} onAdd={onAdd}/>
   return <div className={mediaStyles.mediaWorkspace}>
     {editingKey === current.key && editable?.file ? <ImageEditor key={current.key} file={editable.file} inline initialTool={initialTool} inlineStrip={strip}
@@ -220,7 +220,7 @@ function WorkflowMediaImage({src, fallback, label}: {src: string; fallback: stri
   return <AccountMediaImage src={source} alt={label} draggable={false} onError={() => setFailed(previous => [...previous, source])} />
 }
 
-export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd, selectedKey }: {
+export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, onStatus, onAdd, selectedKey, compact = false }: {
   items: StripItem[]
   showUploading: boolean
   disabled: boolean
@@ -228,9 +228,10 @@ export function MobilePostMediaStrip({ items, showUploading, disabled, onMedia, 
   onStatus: () => void
   onAdd?: () => void
   selectedKey?: string
+  compact?: boolean
 }) {
   if (!items.length && !showUploading && !onAdd) return null
-  return <div className={"workflow-mobile workflow-media-strip " + mediaStyles.mediaStrip} aria-label="已选择媒体">
+  return <div className={"workflow-mobile workflow-media-strip " + mediaStyles.mediaStrip} data-editor-strip={compact || undefined} aria-label="已选择媒体">
     {items.map(({ key, url, local, remove, moveEarlier, moveLater, video: uploadVideo, retry }, index) => {
       const live = livePhotoIdFromMarker(url)
       const video = !!uploadVideo || url.startsWith('/api/media/post-video/')
