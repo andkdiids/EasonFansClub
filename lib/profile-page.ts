@@ -3,6 +3,8 @@ import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { getShanghaiDateKey } from '@/lib/checkin'
 import { prisma } from '@/lib/prisma'
 import { publicModerationText } from '@/lib/content-moderation'
+import type { Prisma } from '@prisma/client'
+import { profileCheckInMessageDayRange } from '@/lib/profile-checkin-message-window'
 
 export type ProfileWallVisibility = 'PUBLIC' | 'FRIENDS' | 'CLOSED'
 
@@ -86,8 +88,8 @@ export function getProfileRecordPagination(total: number, requestedPage: number,
   return { page, pageSize: safePageSize, total: safeTotal, totalPages, hasMore: page < totalPages }
 }
 
-async function mapProfileRecentMessages(rows: ProfileRecentMessageRow[], userId: string, viewerId?: string | null): Promise<ProfileRecentMessage[]> {
-  const todayKey = getShanghaiDateKey()
+async function mapProfileRecentMessages(rows: ProfileRecentMessageRow[], userId: string, viewerId?: string | null, now = new Date()): Promise<ProfileRecentMessage[]> {
+  const todayKey = getShanghaiDateKey(now)
   return rows.map((message) => ({
     id: message.id,
     date: message.date.toISOString(),
@@ -126,13 +128,33 @@ export async function loadProfileRecentMessagesPage(
   viewerId?: string | null,
   requestedPage = 1,
   pageSize = PROFILE_RECORD_PAGE_SIZE,
-): Promise<{ messages: ProfileRecentMessage[]; pagination: ProfileRecordPagination }> {
+  now = new Date(),
+): Promise<{ messages: ProfileRecentMessage[]; pagination: ProfileRecordPagination; visible: boolean }> {
+  const hidden = { messages: [], pagination: getProfileRecordPagination(0, requestedPage, pageSize), visible: false }
+  const isSelf = viewerId === userId
   try {
-    const total = await prisma.dailyMessage.count({ where: { userId, isDeleted: false } })
-    const pagination = getProfileRecordPagination(total, requestedPage, pageSize)
-    const rows = await prisma.dailyMessage.findMany({
-      where: { userId, isDeleted: false },
-      orderBy: { createdAt: 'desc' },
+    // Use a single consistent database snapshot for eligibility, count and page.
+    // No cached public result is shared across profiles, viewers or day boundaries.
+    return await prisma.$transaction(async tx => {
+      const owner = await tx.user.findFirst({ where: { id: userId, status:'ACTIVE', isDeleted:false, Profile:{ isNot:null } }, select:{id:true} })
+      if (!owner) return hidden
+      const where: Prisma.DailyMessageWhereInput = { userId, isDeleted:false }
+      if (!isSelf) {
+        const [privacy, preference, block] = await Promise.all([
+          tx.userPrivacySetting.findUnique({ where:{userId}, select:{showCheckInMessages:true,profileCheckInMessageWindow:true} }),
+          tx.profileRecordPreference.findUnique({ where:{userId_section:{userId,section:'recent-messages'}},select:{isVisible:true} }),
+          viewerId ? tx.block.findFirst({ where:{OR:[{blockerId:viewerId,blockedId:userId},{blockerId:userId,blockedId:viewerId}]},select:{id:true} }) : Promise.resolve(null),
+        ])
+        if (privacy?.showCheckInMessages === false || preference?.isVisible === false || block || privacy?.profileCheckInMessageWindow === 'ONLY_ME') return hidden
+        where.moderationStatus = 'APPROVED'
+        const range = profileCheckInMessageDayRange(now)
+        where.date = privacy?.profileCheckInMessageWindow === 'THREE_DAYS' ? range : { lt:range.lt }
+      }
+      const total = await tx.dailyMessage.count({ where })
+      const pagination = getProfileRecordPagination(total, requestedPage, pageSize)
+      const rows = await tx.dailyMessage.findMany({
+      where,
+      orderBy: [{ createdAt:'desc' },{ id:'desc' }],
       skip: (pagination.page - 1) * pagination.pageSize,
       take: pagination.pageSize,
       select: {
@@ -151,8 +173,8 @@ export async function loadProfileRecentMessagesPage(
         commentCount: true,
         CheckIn: { select: { userId: true, checkinDateKey: true, type: true, isMakeUp: true } },
         DailyMessageComment: {
-          where: { isDeleted: false },
-          orderBy: { createdAt: 'asc' },
+          where: { isDeleted: false, ...(isSelf ? {} : { moderationStatus:'NORMAL' as const, User:{status:'ACTIVE' as const,isDeleted:false} }) },
+          orderBy: [{ createdAt:'asc' },{ id:'asc' }],
           select: {
             id: true,
             parentId: true,
@@ -176,10 +198,11 @@ export async function loadProfileRecentMessagesPage(
       },
     })
 
-    return { messages: await mapProfileRecentMessages(rows, userId, viewerId), pagination }
+      return { messages: await mapProfileRecentMessages(rows,userId,viewerId,now), pagination, visible:true }
+    }, { isolationLevel:'RepeatableRead' })
   } catch (error) {
     console.error('[profile-page.recentMessages.page]', error)
-    return { messages: [], pagination: getProfileRecordPagination(0, requestedPage, pageSize) }
+    return hidden
   }
 }
 
