@@ -25,6 +25,7 @@ CREATE TABLE `MaterialReminderExposure` (
   `redemptionDate` CHAR(10) NOT NULL,
   `claimNonce` VARCHAR(64) NOT NULL,
   `claimedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `exchangeEndAt` DATETIME(3) NOT NULL,
   `shownAt` DATETIME(3) NULL,
   `clickedAt` DATETIME(3) NULL,
   `dismissedAt` DATETIME(3) NULL,
