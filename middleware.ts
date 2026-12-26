@@ -178,6 +178,9 @@ function isImmutablePublicPath(pathname: string) {
 function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (!/^Bearer\s+/i.test(request.headers.get('authorization') || '')) return false
   if (request.method === 'GET' && pathname === '/api/studio/frame-revenue') return true
+  // The delivery handler verifies the mobile session, campaign, rights and clip revision.
+  if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
+  if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
   if (request.method === 'GET' && new RegExp(`^/api/anywhere-door(?:/${socialId}(?:/comments)?)?$`).test(pathname)) return true
   if (request.method === 'POST' && new RegExp(`^/api/anywhere-door/${socialId}/(?:like|comments)$`).test(pathname)) return true

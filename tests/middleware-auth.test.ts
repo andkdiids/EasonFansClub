@@ -154,6 +154,21 @@ test('实况照片封面与视频对匿名访客放行，其余实况接口仍�
   }
 })
 
+test('Angel Gift CD passes only preview POST and scoped audio GET/HEAD to the Bearer route guard', async () => {
+  const preview = '/api/angel-gift/cd-preview'
+  const audio = preview + '/clip_1-V6/audio'
+  for (const [path, method] of [[preview, 'POST'], [audio + '?revision=r1', 'GET'], [audio, 'HEAD']]) {
+    const next = await middleware(makeMutationRequest(path, method, { bearer: 'route-test' }))
+    assert.equal(next.headers.get('x-middleware-next'), '1', method + ' ' + path)
+    assert.match(next.headers.get('cache-control') || '', /no-store/)
+    assert.equal((await middleware(makeMutationRequest(path, method))).status, 401)
+  }
+  for (const [path, method] of [[preview, 'GET'], [audio, 'POST'], [audio + '/extra', 'GET'],
+    [preview + '/invalid.id/audio', 'GET'], [preview + '/' + 'x'.repeat(81) + '/audio', 'GET']]) {
+    assert.equal((await middleware(makeMutationRequest(path, method, { bearer: 'route-test' }))).status, 401)
+  }
+})
+
 test('EasMusic 受保护音频与听歌统计允许 Bearer 到达路由认证，匿名仍被拦截', async () => {
   const routes: Array<[string, string]> = [
     ['/api/music/songs/song-1/playback/audio', 'GET'],
