@@ -40,6 +40,8 @@ function exact(left: unknown, right: unknown) {
 }
 
 async function main() {
+  const phase = process.argv[2] || 'record'
+  if (phase !== 'record' && phase !== 'aggregate') throw Error('INVALID_POST_REVIEW_ACTIVATION_PHASE')
   const url = process.env.DATABASE_URL
   if (!url || new URL(url).protocol !== 'mysql:') throw Error('MYSQL_CONFIGURATION_REQUIRED')
   // This dedicated proof performs SELECTs only and never emits a database URL,
@@ -96,6 +98,34 @@ async function main() {
     console.log('POST_REVIEW_RECORD_ACTIVATION_SCHEMA=PASS')
     console.log('POST_REVIEW_RECORD_ACTIVATION_LEDGER=PASS')
     console.log('POST_REVIEW_RECORD_ACTIVATION_CONTROL=ABSENT')
+    if (phase === 'aggregate') {
+      // Same actual Post/reviewer definitions as the durable projector. This
+      // is a read-only activation snapshot, not a frozen production count;
+      // the worker will independently recompute from its transactional view.
+      const { pendingPostReviewWhere, postReviewerWhere } = await import('../lib/post-review-aggregate')
+      const [processed, pendingEvents, pendingPostCount, reviewerCount] = await db.$transaction([
+        db.$queryRaw<Array<{ total: bigint | number }>>`
+          SELECT COUNT(*) AS total FROM PostReviewQueueEvent WHERE processedAt IS NOT NULL
+        `,
+        db.$queryRaw<Array<{ total: bigint | number; invalid: bigint | number }>>`
+          SELECT COUNT(*) AS total,
+            COUNT(CASE WHEN kind NOT IN ('ENTRY','EXIT') OR postId IS NULL THEN 1 END) AS invalid
+          FROM PostReviewQueueEvent WHERE processedAt IS NULL
+        `,
+        db.post.count({ where: pendingPostReviewWhere }),
+        db.user.count({ where: postReviewerWhere }),
+      ], { isolationLevel: 'RepeatableRead' })
+      if (Number(processed[0]?.total) !== 0 || Number(pendingEvents[0]?.invalid) !== 0) {
+        throw Error('QUEUE_RECORD_ONLY_STATE_MISMATCH')
+      }
+      // Precisely the existing worker bootstrap limits; do not introduce a
+      // new minimum natural-event count or unrelated historical data gate.
+      if (pendingPostCount > 2000 || reviewerCount > 256) throw Error('QUEUE_BOOTSTRAP_LIMIT_EXCEEDED')
+      console.log('POST_REVIEW_AGGREGATE_ACTIVATION_RECORD_STATE=PASS')
+      console.log('POST_REVIEW_AGGREGATE_ACTIVATION_UNPROCESSED=' + Number(pendingEvents[0].total))
+      console.log('POST_REVIEW_AGGREGATE_ACTIVATION_PENDING=' + pendingPostCount)
+      console.log('POST_REVIEW_AGGREGATE_ACTIVATION_REVIEWERS=' + reviewerCount)
+    }
   } finally {
     await db.$disconnect().catch(() => undefined)
   }
