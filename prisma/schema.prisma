@@ -683,9 +683,64 @@ model MaterialRedemption {
   linkedActivity   Activity?                  @relation("ActivityMaterialLink", fields: [linkedActivityId], references: [id], onDelete: SetNull)
   rules            MaterialRedemptionRule[]
   orders           MaterialRedemptionOrder[]
+  reminder         MaterialRedemptionReminder?
+  reminderExposures MaterialReminderExposure[]
 
   @@index([status, exchangeStartAt, exchangeEndAt])
   @@index([createdByAdminId, createdAt])
+}
+
+/// Historical material rows have no reminder configuration; only an explicit
+/// new material or admin edit creates one. Null offsets inherit the current
+/// exchange day's Beijing midnight / next midnight.
+model MaterialRedemptionReminder {
+  materialId         String   @id
+  enabled            Boolean  @default(true)
+  imageUrl           String?  @db.Text
+  title              String?  @db.VarChar(100)
+  description        String?  @db.VarChar(500)
+  startOffsetMinutes Int?
+  endOffsetMinutes   Int?
+  stoppedForDate     String?  @db.Char(10)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  material           MaterialRedemption @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@index([enabled, materialId])
+}
+
+/// A claim is a reservation of the one display opportunity for this exact
+/// owner/material/activity/exchange date. Only actual client-visible cards
+/// acknowledged via shownAt count as impressions.
+model MaterialReminderExposure {
+  id             String   @id @default(cuid())
+  userId         String
+  materialId     String
+  activityKey    String   @db.VarChar(191)
+  redemptionDate String   @db.Char(10)
+  claimNonce     String   @db.VarChar(64)
+  claimedAt      DateTime @default(now())
+  exchangeEndAt  DateTime
+  shownAt        DateTime?
+  clickedAt      DateTime?
+  dismissedAt    DateTime?
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  material       MaterialRedemption @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  attribution    MaterialReminderAttribution?
+
+  @@unique([userId, materialId, activityKey, redemptionDate], map: "MaterialReminderExposure_owner_scope_key")
+  @@index([userId, claimNonce], map: "MaterialReminderExposure_owner_nonce_idx")
+  @@index([materialId, activityKey, redemptionDate], map: "MaterialReminderExposure_material_day_idx")
+}
+
+/// Attribution is recorded independently after a real order is committed.
+/// It never creates an order or changes inventory/fees.
+model MaterialReminderAttribution {
+  orderId    String   @id
+  exposureId String   @unique
+  createdAt  DateTime @default(now())
+  order      MaterialRedemptionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  exposure   MaterialReminderExposure @relation(fields: [exposureId], references: [id], onDelete: Cascade)
 }
 
 model MaterialRedemptionRule {
@@ -735,6 +790,8 @@ model MaterialRedemptionOrder {
   redeemedByAdmin     User?                               @relation("MaterialRedemptionOrderRedeemedByAdmin", fields: [redeemedByAdminId], references: [id], onDelete: SetNull)
   cancelledByAdmin    User?                               @relation("MaterialRedemptionOrderCancelledByAdmin", fields: [cancelledByAdminId], references: [id], onDelete: SetNull)
   refundedByAdmin     User?                               @relation("MaterialRedemptionOrderRefundedByAdmin", fields: [refundedByAdminId], references: [id], onDelete: SetNull)
+
+  popupAttribution MaterialReminderAttribution?
 
   @@index([materialId, createdAt])
   @@index([userId, createdAt])
@@ -5366,6 +5423,7 @@ model Task {
 }
 
 model User {
+  materialReminderExposures MaterialReminderExposure[]
   DailyActionBadgeEvents DailyActionBadgeEvent[]
   webAccountSlots WebAccountSlot[]
   PostDraftLifecycle PostDraftLifecycle[]
