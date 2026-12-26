@@ -73,6 +73,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
   const [error, setError] = useState('')
   const [highlight,setHighlight] = useState<string|null>(null)
   const [focus,setFocus] = useState<string|null>(null)
+  const backdropRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLElement>(null)
   const controller = useRef<AbortController|null>(null)
@@ -107,7 +108,8 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       setHighlight(null)
       setLoading(true)
       setLoadingMore(false)
-      setRecords([])
+      // Keep the last committed rows visible during a replacement, explicitly
+      // marked as previous records. The new date must never reuse old totals.
       setPage(1)
       setTotalPages(1)
     } else {
@@ -140,6 +142,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       if (requestId !== requestIdRef.current) return
 
       if (replace) {
+        if (listRef.current) listRef.current.scrollTop = 0
         setFocus(payload.data.focusRecordId || null)
         if(!keepSummary)setSummary(payload.data.summary??null)
         snapshotRef.current=payload.data.snapshotAt??null
@@ -154,6 +157,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       })
     } catch (loadError) {
       if (requestId !== requestIdRef.current) return
+      if (replace) setRecords([])
       setError(loadError instanceof Error ? loadError.message : '挂号费记录加载失败')
     } finally {
       if (requestId === requestIdRef.current) {
@@ -163,9 +167,46 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
     }
   }, [])
 
+  // Use the actual visual viewport when available (including iOS 15.1 and
+  // the on-screen keyboard); no document-wide resize or layout writes.
+  useEffect(() => {
+    if (!open) return
+    const backdrop=backdropRef.current
+    if (!backdrop) return
+    const viewport=window.visualViewport
+    let frame=0
+    const update=()=>{
+      frame=0
+      if(!window.matchMedia('(max-width: 767px)').matches){
+        backdrop.style.removeProperty('--fee-viewport-height')
+        backdrop.style.removeProperty('--fee-viewport-top')
+        delete backdrop.dataset.feeCompactViewport
+        return
+      }
+      const unzoomed=!viewport||Math.abs(viewport.scale-1)<.01
+      const height=unzoomed?(viewport?.height??window.innerHeight):window.innerHeight
+      const top=unzoomed?(viewport?.offsetTop??0):0
+      backdrop.style.setProperty('--fee-viewport-height',Math.max(0,height)+'px')
+      backdrop.style.setProperty('--fee-viewport-top',Math.max(0,top)+'px')
+      backdrop.dataset.feeCompactViewport=height<480?'true':'false'
+    }
+    const schedule=()=>{if(!frame)frame=window.requestAnimationFrame(update)}
+    update()
+    viewport?.addEventListener('resize',schedule)
+    viewport?.addEventListener('scroll',schedule)
+    window.addEventListener('resize',schedule)
+    return()=>{
+      if(frame)window.cancelAnimationFrame(frame)
+      viewport?.removeEventListener('resize',schedule)
+      viewport?.removeEventListener('scroll',schedule)
+      window.removeEventListener('resize',schedule)
+    }
+  },[open])
   useEffect(() => {
     if (!open) {
       requestIdRef.current += 1
+      setRecords([])
+      setSummary(null)
       return
     }
     rangeRef.current = 'all'
@@ -177,6 +218,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
     setCalendarOpen(false)
     setCalendarMonth(getMonthKey(todayKey))
     setBalance(null)
+    setRecords([])
     void loadPage(1, true, 'all', '',recordId,'all')
     return () => { requestIdRef.current += 1; controller.current?.abort() }
   }, [loadPage, open, todayKey, recordId])
@@ -251,7 +293,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
   if (!open || typeof document === 'undefined') return null
 
   return createPortal(
-    <div className="growth-fee-history-backdrop" role="presentation" onClick={onClose}>
+    <div ref={backdropRef} className="growth-fee-history-backdrop" role="presentation" onClick={onClose}>
       <section
         className="growth-fee-history-dialog" data-fee-entry={recordId ? true : undefined}
         role="dialog"
@@ -300,8 +342,9 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
         {!calendarOpen&&<RegistrationFeeSourceSummary category={category} summary={summary} range={range} dateKey={customDate}
           onCategoryChange={selectCategory} loading={loading}/>}
         <div ref={listRef} className="growth-fee-history-list" role="list" aria-busy={loading || loadingMore} onScroll={handleListScroll}>
-          {loading ? <p className="growth-fee-history-status">加载中…</p> : null}
+          {loading ? <p className={records.length?"growth-fee-history-status fee-history-switch-notice":"growth-fee-history-status"} role="status">{records.length?"正在更新，以下为上次记录":"加载中…"}</p> : null}
           {!loading && !records.length && !error ? <p className="growth-fee-history-status">暂无挂号费记录</p> : null}
+          <div className="fee-history-items" role="presentation" data-switching={loading&&records.length>0} aria-hidden={loading&&records.length>0||undefined}>
           {records.map((record) => (
             <article ref={focus===record.id ? rowRef : undefined} data-reward-focus={focus===record.id || undefined} data-reward-highlight={highlight===record.id || undefined} className="growth-fee-history-record" role="listitem" key={record.id}>
               <div className="growth-fee-history-record-main">
@@ -312,6 +355,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
               <span className={record.amount >= 0 ? 'is-positive' : 'is-negative'}>{record.amount >= 0 ? '+' : ''}{record.amount}{highlight===record.id && <i className="fee-notice-coins" aria-hidden="true"><i/><i/><i/></i>}</span>
             </article>
           ))}
+          </div>
           {error ? <p className="growth-fee-history-error" role="alert">{error} <button type="button" onClick={()=>void loadPage(1,true,rangeRef.current,customDateRef.current,requestedRecordRef.current)}>重试</button></p> : null}
           {loadingMore ? <p className="growth-fee-history-status">加载更多…</p> : null}
           {!loading && !loadingMore && !error && records.length && page < totalPages ? <p className="growth-fee-history-status"><button type="button" onClick={()=>void loadPage(page+1,false)}>加载更多（也可上拉）</button></p> : null}

@@ -58,7 +58,7 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
     const sameScope=data.filter?.range===nextRange&&(nextRange!=='date'||data.filter.dateKey===nextDate)
     const keepSummary=replace&&reuseSummary&&sameScope&&Boolean(data.summary&&data.snapshotAt)
     const summarySnapshot=replace&&!keepSummary?undefined:data.snapshotAt
-    if(replace)setData(previous=>({...previous,records:[],summary:keepSummary?previous.summary:null,
+    if(replace)setData(previous=>({...previous,summary:keepSummary?previous.summary:null,
       snapshotAt:keepSummary?previous.snapshotAt:undefined,total:0,totalPages:1,page:1}))
     const params=new URLSearchParams({page:String(page),pageSize:String(REGISTRATION_FEE_HISTORY_PAGE_SIZE),range:nextRange,category:nextCategory})
     if(nextRange==='date'&&nextDate)params.set('date',nextDate)
@@ -73,6 +73,7 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
       setData(previous=>({...result,summary:result.summary??(replace&&!keepSummary?null:previous.summary)}))
     }catch(loadError){
       if(id!==requestId.current)return
+      if(replace)setData(previous=>({...previous,records:[]}))
       setError(loadError instanceof Error?loadError.message:'挂号费记录加载失败')
     }finally{
       if(id===requestId.current)setLoading(false)
@@ -101,8 +102,9 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
       <RegistrationFeeSourceSummary category={category} summary={data.summary??null} range={range} dateKey={date} onCategoryChange={selectCategory} loading={loading}/>
       {error ? <p className="mt-4 border border-[var(--danger)]/30 bg-[var(--surface-subtle)] px-3 py-2 text-sm font-bold text-[var(--danger)]" role="alert">{error} <button type="button" onClick={()=>void loadPage(1,range,date,category,true)}>重试</button></p> : null}
       <div aria-busy={loading}>
+      {loading&&data.records.length>0&&<p className="fee-history-switch-notice" role="status">正在更新，以下为上次记录</p>}
       {data.records.length ? (
-        <div className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+        <div className="fee-history-items mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]" data-switching={loading} aria-hidden={loading||undefined}>
           {data.records.map((record) => (
             <div key={record.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
               <div className="min-w-0">

@@ -11599,3 +11599,47 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .fee-source-summary-row{padding-inline:3px}
   .fee-source-summary-row-name,.fee-source-summary-row-values strong{font-size:11px}
 }
+
+/* fee-history-mobile-motion: keep the account ledger compact and avoid a
+   full-height sheet or flashing blank results while changing its filters. */
+.growth-fee-history-backdrop{animation:fee-history-backdrop-in .16s ease-out both}
+.growth-fee-history-dialog:not([data-fee-entry]){animation:fee-history-panel-in .22s cubic-bezier(.2,.75,.3,1) both}
+@keyframes fee-history-backdrop-in{from{opacity:0}to{opacity:1}}
+@keyframes fee-history-panel-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.fee-history-items{opacity:1;transition:opacity .18s ease-out}
+.fee-history-items[data-switching=true]{opacity:.56}
+.fee-history-switch-notice{position:sticky;top:0;z-index:1;margin:0;padding:6px 10px;text-align:center;font-size:11px;line-height:1.4;font-weight:750;color:var(--foreground-muted);background:var(--surface-elevated);border-bottom:1px solid var(--border)}
+.fee-source-summary[data-waiting=true]{min-height:148px;display:grid;align-items:center}
+.fee-source-summary[data-waiting=true][data-expanded=true]{min-height:328px;min-height:calc(148px + min(180px,25vh))}
+.fee-source-summary[data-waiting=true] .fee-source-summary-status::before{content:'';display:inline-block;box-sizing:border-box;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid var(--border-strong);border-top-color:var(--primary);border-radius:50%;animation:fee-history-spinner .85s linear infinite}
+@keyframes fee-history-spinner{to{transform:rotate(360deg)}}
+.fee-source-summary-more-wrap{max-height:0;min-height:0;overflow:hidden;opacity:0;visibility:hidden;pointer-events:none;transition:max-height .2s ease,opacity .16s ease,visibility 0s linear .2s}
+.fee-source-summary-more-wrap[data-expanded=true]{max-height:180px;max-height:min(180px,25vh);opacity:1;visibility:visible;pointer-events:auto;transition:max-height .2s ease,opacity .16s ease,visibility 0s}
+.fee-source-summary-row,.fee-source-summary-toggle,.fee-history-filters select{transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+@media(max-width:767px){
+  .growth-fee-history-backdrop{
+    top:var(--fee-viewport-top,0px);bottom:auto;height:100vh;height:100dvh;height:var(--fee-viewport-height,100vh);
+    grid-template-rows:minmax(0,1fr);
+    padding:26px 12px;
+    padding:max(26px,calc(env(safe-area-inset-top,0px) + 12px)) max(12px,env(safe-area-inset-right,0px)) max(26px,calc(env(safe-area-inset-bottom,0px) + 12px)) max(12px,env(safe-area-inset-left,0px));
+  }
+  .growth-fee-history-dialog{max-height:min(620px,100%);min-height:0}
+  .growth-fee-history-backdrop[data-fee-compact-viewport=true]{
+    padding-top:12px;padding-bottom:12px;
+    padding-top:max(12px,env(safe-area-inset-top,0px));padding-bottom:max(12px,env(safe-area-inset-bottom,0px));
+  }
+  .growth-fee-history-backdrop[data-fee-compact-viewport=true] .growth-fee-history-dialog{overflow-y:auto;overscroll-behavior:contain}
+  .growth-fee-history-backdrop[data-fee-compact-viewport=true] .growth-fee-history-list{min-height:100px}
+  .growth-fee-history-backdrop[data-fee-compact-viewport=true] .fee-source-summary-more-wrap[data-expanded=true],
+  .growth-fee-history-backdrop[data-fee-compact-viewport=true] .fee-source-summary-more{max-height:96px}
+  .growth-fee-history-backdrop[data-fee-compact-viewport=true] .fee-source-summary[data-waiting=true][data-expanded=true]{min-height:244px}
+}
+@media(max-width:767px) and (max-height:480px){
+  .growth-fee-history-backdrop{padding-top:12px;padding-bottom:12px;padding-top:max(12px,env(safe-area-inset-top,0px));padding-bottom:max(12px,env(safe-area-inset-bottom,0px))}
+  .growth-fee-history-dialog{overflow-y:auto;overscroll-behavior:contain}
+  .growth-fee-history-list{min-height:100px}
+}
+@media(prefers-reduced-motion:reduce){
+  .growth-fee-history-backdrop,.growth-fee-history-dialog,.growth-fee-history-dialog[data-fee-entry],.growth-fee-history-dialog:not([data-fee-entry]),.fee-source-summary[data-waiting=true] .fee-source-summary-status::before{animation:none}
+  .fee-history-items,.fee-source-summary-more-wrap,.fee-source-summary-more-wrap[data-expanded=true],.fee-source-summary-row,.fee-source-summary-toggle,.fee-history-filters select{transition:none}
+}
