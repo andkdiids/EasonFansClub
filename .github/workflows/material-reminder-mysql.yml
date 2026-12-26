@@ -88,6 +88,25 @@ jobs:
           NODE
           pnpm exec tsx tests/material-reminder.http.integration.ts | tee "$RUNNER_TEMP/material-reminder-qa.log"
           grep -F MATERIAL_REMINDER_REAL_MYSQL_HTTP_PASS "$RUNNER_TEMP/material-reminder-qa.log"
+      - name: Report allowlisted isolated activity failure classification
+        if: failure()
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),path=require('node:path')
+          const log=path.join(process.env.RUNNER_TEMP,'material-reminder-api.log')
+          if(!fs.existsSync(log)){console.log('ISOLATED_ACTIVITY_DIAGNOSTIC=no-api-log');process.exit(0)}
+          const content=fs.readFileSync(log,'utf8')
+          const markers=[...content.matchAll(/\[activities\.register\]/g)]
+          const classes=new Set(),codes=new Set()
+          for(const marker of markers){
+            const scope=content.slice(marker.index,marker.index+3500)
+            for(const name of ['PrismaClientKnownRequestError','PrismaClientValidationError','PrismaClientUnknownRequestError','PrismaClientInitializationError'])if(scope.includes(name))classes.add(name)
+            for(const code of ['P2000','P2002','P2003','P2025','P2034'])if(scope.includes(code))codes.add(code)
+            if(/column type|too long|value too long/i.test(scope))classes.add('COLUMN_WIDTH')
+          }
+          console.log('ISOLATED_ACTIVITY_DIAGNOSTIC',JSON.stringify({markers:markers.length,classes:[...classes],codes:[...codes]}))
+          NODE
       - name: Stop only isolated API
         if: always()
         shell: bash
