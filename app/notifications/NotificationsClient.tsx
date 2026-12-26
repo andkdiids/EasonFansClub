@@ -1356,7 +1356,7 @@ export function NotificationsClient({
                     aria-expanded={replyingKey === itemKey}
                     onClick={(event) => {
                       event.stopPropagation()
-                      if (replyingKey !== itemKey) void markRead(item)
+                      // Preserve unread ordering while composing. A successful reply marks this exact item read.
                       setReplyingKey((current) => current === itemKey ? null : itemKey)
                     }}
                     className="notification-plain-action notification-paired-action notification-quick-reply"
