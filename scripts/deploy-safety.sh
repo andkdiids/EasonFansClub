@@ -710,7 +710,7 @@ packet_http_start() {
   return 1
 }
 
-# Post review record-only stage. The first two flags are shared by both real
+# Post review staged recording/aggregation. The first two flags are shared by both real
 # Post writers; the archive flag is never enabled in application processes.
 # Never print arbitrary ecosystem configuration or process environment values.
 deploy_post_review_flags() {
@@ -736,15 +736,19 @@ deploy_post_review_flags() {
 }
 
 deploy_post_review_record_transition_allowed() {
-  local previous="$1" candidate="$2" mode="$3" approval="$4" previous_sha="$5" expected_sha="$6"
-  # This reviewed release can record only. Aggregation and archival require
-  # their own later explicit release; no worker can enable them here.
-  [[ "$previous" =~ ^(000|100)$ && "$candidate" =~ ^(000|100)$ && "$approval" =~ ^[01]$ ]] || return 1
-  if [[ "$previous" == 000 && "$candidate" == 100 ]]; then
-    [[ "$mode" == skip-db && "$approval" == 1 && "$previous_sha" =~ ^[a-f0-9]{40}$ && "$previous_sha" == "$expected_sha" ]] || return 1
-  else
-    [[ "$approval" == 0 ]] || return 1
-  fi
+  local previous="$1" candidate="$2" mode="$3" approval="$4" previous_sha="$5" expected_sha="$6" aggregate_approval="${7:-0}"
+  # Only the reviewed two-step forward sequence is allowed. Archive is not
+  # part of this rollout; a fresh dark release cannot skip the recording phase.
+  [[ "$previous" =~ ^(000|100|110)$ && "$candidate" =~ ^(000|100|110)$ && "$approval" =~ ^[01]$ && "$aggregate_approval" =~ ^[01]$ ]] || return 1
+  case "$previous:$candidate" in
+    000:100)
+      [[ "$mode" == skip-db && "$approval" == 1 && "$aggregate_approval" == 0 && "$previous_sha" =~ ^[a-f0-9]{40}$ && "$previous_sha" == "$expected_sha" ]] || return 1 ;;
+    100:110)
+      [[ "$mode" == skip-db && "$approval" == 0 && "$aggregate_approval" == 1 && "$previous_sha" =~ ^[a-f0-9]{40}$ && "$previous_sha" == "$expected_sha" ]] || return 1 ;;
+    000:000|100:100|110:110|100:000|110:100)
+      [[ "$approval" == 0 && "$aggregate_approval" == 0 ]] || return 1 ;;
+    *) return 1 ;;
+  esac
 }
 
 deploy_post_review_dark_source_compatible() {
