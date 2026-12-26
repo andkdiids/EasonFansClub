@@ -1,0 +1,11 @@
+.preview { position:relative; min-width:0; }
+.previewExpanded { min-height:21rem; }
+.zoomButton {
+  position:absolute; inset-block-start:0; inset-inline-end:0; z-index:4;
+  display:none; place-items:center; width:40px; height:40px;
+  box-sizing:border-box; border:1px solid var(--border-strong); border-radius:6px;
+  color:var(--foreground); background:var(--surface); cursor:pointer;
+}
+.zoomButton:hover { border-color:var(--primary); color:var(--primary); }
+.zoomButton:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+@media (min-width:1024px) and (any-pointer:fine) { .zoomButton { display:grid; } }
