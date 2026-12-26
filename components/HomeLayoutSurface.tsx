@@ -484,7 +484,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
     const posts = data.anywhereDoorItems?.length ? data.anywhereDoorItems : (data.anywhereDoor ? [data.anywhereDoor] : [])
     return <section className="community-panel home-first-row-panel home-anywhere-door-section" aria-label={homeText.anywhereDoor}>
       <header><h2>{homeText.anywhereDoor}</h2><Link href="/anywhere-door" className="home-module-entry">{homeText.anywhereDoorMore} {'>>'}</Link></header>
-      {posts.length ? <HomeSpotlightCarousel label={homeText.anywhereDoor} slides={posts} render={post => {
+      {posts.length ? <HomeSpotlightCarousel label={homeText.anywhereDoor} slides={posts} swipeEnabled render={post => {
         return <article className="home-anywhere-door-item home-spotlight-story">
           <Link href={post.href} className="home-spotlight-copy"><strong>{post.title}</strong><small>@{post.authorUsername}</small></Link>
           {post.media.length ? <div className="home-spotlight-media"><HomeAnywhereDoorMediaPreview media={post.media} mediaCount={post.mediaCount} title={post.title} href={post.href} /></div> : null}
