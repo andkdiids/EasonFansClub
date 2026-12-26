@@ -11,6 +11,9 @@ on:
       - 'prisma/schema.prisma'
       - 'prisma/migrations/20261227030000_post_review_queue_event/**'
       - 'tests/post-review-aggregate-mysql.test.ts'
+      - 'scripts/check-post-review-record-activation.ts'
+      - 'tests/post-review-record-activation.test.mjs'
+      - 'tests/post-review-record-activation-mysql.test.ts'
       - '.github/workflows/post-review-aggregate-mysql.yml'
   workflow_dispatch:
 permissions:
@@ -43,9 +46,20 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsx --test tests/post-review-record-activation.test.mjs
       - run: pnpm migration:check:mysql
       - run: pnpm exec prisma generate
-      - name: Apply the exact additive migration to the dedicated empty QA database
-        run: pnpm exec prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261227030000_post_review_queue_event/migration.sql
+      - name: Apply the exact additive migration with real Prisma ledger to the dedicated empty QA database
+        run: |
+          set -euo pipefail
+          qa_dir="$(mktemp -d "$RUNNER_TEMP/post-review-migration.XXXXXX")"
+          cp prisma/schema.prisma "$qa_dir/schema.prisma"
+          mkdir -p "$qa_dir/migrations/20261227030000_post_review_queue_event"
+          cp prisma/migrations/migration_lock.toml "$qa_dir/migrations/migration_lock.toml"
+          cp prisma/migrations/20261227030000_post_review_queue_event/migration.sql "$qa_dir/migrations/20261227030000_post_review_queue_event/migration.sql"
+          pnpm exec prisma migrate deploy --schema "$qa_dir/schema.prisma"
+      - name: Exercise the actual read-only production activation proof on isolated MySQL
+        run: pnpm exec tsx scripts/check-post-review-record-activation.ts
+      - run: pnpm exec tsx --test tests/post-review-record-activation-mysql.test.ts
       - run: pnpm exec prisma db push --skip-generate
       - run: pnpm exec tsx --test tests/post-review-aggregate-mysql.test.ts

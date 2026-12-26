@@ -120,6 +120,18 @@ title_writes_failed="$(deploy_prescription_title_writes_flag "$active_target")" 
 title_writes_restore="$(deploy_prescription_title_writes_flag "$rollback_target")" ||
   die "Rollback title write flag is indeterminate."
 
+# The external health fallback intentionally reloads only Web. It cannot
+# cross a flag shared by two Post writers; use a reviewed paired release to
+# disable recording instead of leaving the video worker on the old state.
+post_review_failed="$(deploy_post_review_flags "$active_target")" || die "Active post review flags are indeterminate."
+post_review_restore="$(deploy_post_review_flags "$rollback_target")" || die "Rollback post review flags are indeterminate."
+[[ "$post_review_failed" =~ ^(000|100)$ && "$post_review_restore" =~ ^(000|100)$ ]] || die "Unsupported post review runtime stage; use its reviewed paired rollback."
+[ "$post_review_failed" = "$post_review_restore" ] ||
+  die "POST_REVIEW_RECORD_ROLLBACK_REQUIRES_BOTH_WRITERS: deploy a reviewed record-off release through the official paired CAS path."
+if [ "$post_review_restore" = 100 ]; then
+  deploy_post_review_live_flags_match 100 || die "Post review writer flags do not agree before Web-only rollback."
+fi
+
 salary_force_off=false
 salary_failed_flag="$(deploy_frame_salary_web_flag "$active_target")" || die "Failed Web creator salary flag is indeterminate."
 salary_target_flag="$(deploy_frame_salary_web_flag "$rollback_target")" || die "Target Web creator salary flag is indeterminate."
@@ -167,6 +179,9 @@ verify_pm2_app() {
   fi
   if [ "$app_name" = "$PM2_APP_NAME" ] && [ "$salary_force_off" = true ]; then
     deploy_frame_salary_web_proc_matches "$pid" 0 || return 1
+  fi
+  if [ "$app_name" = "$PM2_APP_NAME" ] && [ "$post_review_restore" = 100 ]; then
+    deploy_post_review_proc_matches "$pid" "$post_review_restore" || return 1
   fi
   case "$app_name" in
     "$PM2_APP_NAME")
@@ -262,6 +277,13 @@ if [ "$title_writes_failed" != "$title_writes_restore" ]; then
   deploy_prescription_title_writes_dump_matches "$title_writes_restore" ||
     die "Restored Web reboot snapshot has an unexpected title-write flag."
   echo "SPECIAL_PRESCRIPTION_TITLE_WRITES_PM2_DUMP_FLAG=$title_writes_restore"
+fi
+if [ "$post_review_restore" = 100 ]; then
+  deploy_post_review_live_flags_match 100 || die "Record-only flags disagree after Web rollback."
+  pm2 save >/dev/null 2>&1 || die "Record-only reboot snapshot did not persist."
+  deploy_post_review_dump_matches "$PM2_APP_NAME" 100 && deploy_post_review_dump_matches instagram-sync-worker 100 ||
+    die "Record-only reboot snapshot has unexpected writer flags."
+  echo "POST_REVIEW_ROLLBACK_WRITERS_AND_DUMP=100"
 fi
 if ! printf '%s\n' "$EXPECTED_SHA" > "${active_target}/.deploy-failed"; then
   echo "WARNING: rollback verified, but the failed-candidate marker could not be written." >&2

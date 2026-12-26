@@ -129,6 +129,12 @@ on:
         required: false
         default: false
 
+      first_post_review_record_enable:
+        description: Enable only durable post-review queue recording after exact dark live schema verification
+        type: boolean
+        required: false
+        default: false
+
       video_runtime_probe:
         description: Check video worker prerequisites without deploying or writing
         type: boolean
@@ -477,6 +483,7 @@ jobs:
           FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES: ${{ inputs.first_special_prescription_title_writes && '1' || '0' }}
           FIRST_SPECIAL_PRESCRIPTION_ENABLE: ${{ inputs.first_special_prescription_enable && '1' || '0' }}
           FIRST_CREATOR_SALARY_ENABLE: ${{ inputs.first_creator_salary_enable && '1' || '0' }}
+          FIRST_POST_REVIEW_RECORD_ENABLE: ${{ inputs.first_post_review_record_enable && '1' || '0' }}
         run: |
           set -euo pipefail
 
@@ -489,6 +496,9 @@ jobs:
           fi
           if [[ "$FIRST_CREATOR_SALARY_ENABLE" == 1 ]]; then
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$deploy_db_mode" == skip-db && "$EXPLICIT_EXPECTED_LIVE_SHA" == "$EXPECTED_PRODUCTION_SHA" ]] || exit 2
+          fi
+          if [[ "$FIRST_POST_REVIEW_RECORD_ENABLE" == 1 ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$deploy_db_mode" == skip-db && "$EXPLICIT_EXPECTED_LIVE_SHA" =~ ^[0-9a-f]{40}$ && "$EXPLICIT_EXPECTED_LIVE_SHA" == "$EXPECTED_PRODUCTION_SHA" ]] || exit 2
           fi
           case "${deploy_db_mode}" in
             full|skip-db) ;;
@@ -563,7 +573,7 @@ jobs:
           set +e
           deploy_output="$(cat scripts/deploy-safety.sh scripts/deploy-production-git.sh \
             | timeout --foreground --signal=TERM --kill-after=7m 35m ssh "${SSH_OPTIONS[@]}" "${REMOTE_HOST}" \
-              env "TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE=${TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE}" "FIRST_CREATOR_SALARY_ENABLE=${FIRST_CREATOR_SALARY_ENABLE}" "FIRST_SPECIAL_PRESCRIPTION_ENABLE=${FIRST_SPECIAL_PRESCRIPTION_ENABLE}" "FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES=${FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES}" \
+              env "TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE=${TOPIC_LOTTERY_MIGRATION_APPROVAL_FILE}" "FIRST_CREATOR_SALARY_ENABLE=${FIRST_CREATOR_SALARY_ENABLE}" "FIRST_SPECIAL_PRESCRIPTION_ENABLE=${FIRST_SPECIAL_PRESCRIPTION_ENABLE}" "FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES=${FIRST_SPECIAL_PRESCRIPTION_TITLE_WRITES}" "FIRST_POST_REVIEW_RECORD_ENABLE=${FIRST_POST_REVIEW_RECORD_ENABLE}" \
               bash -s -- "${deploy_arguments[@]}")"
           deploy_status=$?
           set -e
