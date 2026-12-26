@@ -50,7 +50,7 @@ test('分类查询服务端按权限隔离审核，并排除私信与旧审核�
   const countRoute = read('app/api/notifications/unread-count/route.ts')
   assert.match(route, /const guard = await requireRequestUser\(request\)/)
   assert.match(route, /hasAdminPermission\(guard\.user\)/)
-  assert.match(route, /listUnifiedNotificationsPage\(guard\.user\.id, \{ unreadOnly, page: requestedPage, pageSize, category, canReview \}\)/)
+  assert.match(route, /listUnifiedNotificationsPage\(guard\.user\.id, \{ unreadOnly, page: requestedPage, pageSize, category, canReview, order: searchParams\.get\('order'\) === 'time' \? 'time' : undefined \}\)/)
   assert.match(summaryRoute, /hasAdminPermission\(guard\.user\)/)
   assert.match(countRoute, /hasAdminPermission\(guard\.user\)/)
 })
@@ -82,7 +82,7 @@ test('通知中心全部已读不消费聊天未读游标', () => {
   const client = read('app/notifications/NotificationsClient.tsx')
 
   assert.doesNotMatch(service, /conversationParticipant\.updateMany\([\s\S]*lastReadAt: now/)
-  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ \.\.\.getNotificationCategoryFilter\('all', canReview\), createdAt: \{ lt: cutoff \}/)
+  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ AND: \[getNotificationCategoryFilter\('all', canReview\), visibility\], createdAt: \{ lt: cutoff \}/)
   const batchClient = client.slice(client.indexOf('async function markBatchRead('), client.indexOf('async function clearNotifications('))
   assert.match(batchClient, /refreshUnreadSummary\(\)/)
   assert.doesNotMatch(batchClient, /updateSummary\(|setNotifications\(|directMessages:|messages:/)

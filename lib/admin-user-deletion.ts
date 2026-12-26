@@ -1,3 +1,4 @@
+import { recordDeletedAuthorPostReviews } from '@/lib/post-review-aggregate'
 import { canServiceExistingShunPack } from '@/lib/shun-pack-service-attestation'
 import type { Prisma, UserRole } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
@@ -252,6 +253,7 @@ async function deleteUserRows(tx: Tx, userId: string, deletePublicContent: boole
   deletedRows.dailyMessageComments = (await tx.dailyMessageComment.deleteMany({ where: { authorId: userId } })).count
   deletedRows.cultureComments = (await tx.cultureComment.deleteMany({ where: { userId } })).count
   deletedRows.dailyMessages = (await tx.dailyMessage.deleteMany({ where: { userId } })).count
+  await recordDeletedAuthorPostReviews(tx, userId)
   deletedRows.posts = (await tx.post.deleteMany({ where: { authorId: userId } })).count
 
   deletedRows.profile = (await tx.profile.deleteMany({ where: { userId } })).count

@@ -22,13 +22,17 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   if (!user) redirect('/login')
   const params = await searchParams
   const page = Math.max(1, Number.parseInt(params.page || '1', 10) || 1)
-  const canReview = await hasAdminPermission(user).catch(() => false)
+  const permission = await hasAdminPermission(user).catch(error => {
+    logNotificationError('page.permission', { userId: user.id }, error)
+    return null
+  })
+  const canReview = permission === true
   const requestedCategory = parseNotificationCategory(params.category)
   const category = requestedCategory === 'review' && !canReview ? 'all' : requestedCategory
 
   const initialSnapshotAt = Date.now()
   const [notificationsResult, appearanceResult] = await Promise.allSettled([
-    listUnifiedNotificationsPage(user.id, { page, pageSize: NOTIFICATION_PAGE_SIZE, category, canReview }),
+    permission === null ? Promise.reject(new Error('NOTIFICATION_PERMISSION_UNAVAILABLE')) : listUnifiedNotificationsPage(user.id, { page, pageSize: NOTIFICATION_PAGE_SIZE, category, canReview }),
     getSiteAppearance(),
   ])
 

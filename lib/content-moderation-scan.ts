@@ -1,3 +1,4 @@
+import { lockPostReviewMembership, recordPostReviewTransition } from '@/lib/post-review-aggregate'
 import { findMatchedBannedWords, getEnabledBannedWords, type ModerationWord } from '@/lib/content-moderation'
 import { generateUniqueViolationNickname } from '@/lib/nickname-violation'
 import { prisma } from '@/lib/prisma'
@@ -143,7 +144,11 @@ async function scanPosts(words: ModerationWord[], summary: ModerationScanSummary
       if (post.User.role === 'ADMIN' || post.User.role === 'SUPER_ADMIN') continue
       const rows = matched(`${post.title}\n${post.content}`, words)
       if (!rows.length) continue
-      await prisma.post.update({ where: { id: post.id }, data: violationData(rows), select: { id: true } })
+      await prisma.$transaction(async tx => {
+        const before = await lockPostReviewMembership(tx, post.id)
+        await tx.post.update({ where: { id: post.id }, data: violationData(rows), select: { id: true } })
+        await recordPostReviewTransition(tx, post.id, before)
+      })
       summary.posts += 1
     }
   }

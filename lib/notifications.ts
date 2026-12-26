@@ -11,6 +11,7 @@ import { effectiveSystemNotificationOrder, effectiveSystemNotificationWhere } fr
 import { Prisma, type NotificationType, type SystemNotificationType } from '@prisma/client'
 import { getReviewNotificationTarget, parseNotificationReplyTarget, type NotificationReplyTarget } from '@/lib/notification-target'
 import { resolveReplyLikeTargetId } from '@/lib/reply-like'
+import { getPostReviewProjectionScope, postReviewVisibilityWhere, postReviewVisibilitySql, POST_REVIEW_AGGREGATE_KEY, isPostReviewAggregationActive, markPostReviewAggregateRead } from '@/lib/post-review-aggregate'
 import { compareNotificationOrder } from '@/lib/notification-order'
 import { clampPaginationPage } from '@/lib/pagination'
 import { formatLikeNotificationText, loadLikeNotificationStats, parseLikeNotificationTarget, type LikeNotificationTargetKind } from '@/lib/like-notifications'
@@ -327,6 +328,8 @@ export type UnifiedNotification = {
   actorProfile: FriendDockUser | null
   /** actor 已被注销/停用时保留占位卡片，但不暴露内部状态。 */
   actorUnavailable: boolean
+  postReviewAggregate?: true
+  pendingPostCount?: number
   likeCount?: number | null
   likeTargetKind?: LikeNotificationTargetKind | null
   popup: boolean
@@ -358,6 +361,7 @@ export type UnreadSummary = {
   directMessages: number
   messages: number
   review: number
+  pendingPostCount?: number
   total: number
 }
 
@@ -492,7 +496,7 @@ export async function getUnreadSystemCategoryCounts(
   return { system: Number(row?.total ?? 0) - feedback, feedback }
 }
 
-async function loadUnreadSummary(userId: string, canReview = false): Promise<UnreadSummary> {
+async function loadUnreadSummary(userId: string, canReview: boolean, projection: Awaited<ReturnType<typeof getPostReviewProjectionScope>>): Promise<UnreadSummary> {
   // This endpoint is polled by the navigation/realtime fallback. It must stay
   // read-only and cheap; loading a list never acknowledges notifications.
   const now = new Date()
@@ -566,6 +570,7 @@ async function loadUnreadSummary(userId: string, canReview = false): Promise<Unr
       FROM Notification n
       WHERE n.recipientId = ${userId}
         AND n.readAt IS NULL
+        ${postReviewVisibilitySql(projection)}
     `,
     getUnreadSystemCategoryCounts(userId, now),
     getDirectMessageUnreadCount(userId),
@@ -602,15 +607,18 @@ async function loadUnreadSummary(userId: string, canReview = false): Promise<Unr
   // Direct messages have their own conversation read cursor and are rendered
   // by the notification center as a dedicated entry, not as Notification rows.
   const summary = buildUnreadSummary(personalCounts, systemCount, directMessages, systemFeedback)
-  return summary
+  return projection.pendingPostCount === undefined ? summary : { ...summary, pendingPostCount: projection.pendingPostCount }
 }
 
 export async function getUnreadSummary(userId: string, canReview = false): Promise<UnreadSummary> {
-  const inFlightKey = `${userId}:${canReview ? 'review' : 'standard'}`
+  const projection = await getPostReviewProjectionScope(userId, canReview)
+  // A changed Post permission must never share an in-flight projection
+  // from the old permission scope, even if another review permission remains.
+  const inFlightKey = `${JSON.stringify(userId)}:${canReview ? 'review' : 'standard'}:${projection.active}:${projection.canPostReview}:${projection.pendingPostCount ?? 'na'}`
   const inFlight = unreadSummaryInFlight.get(inFlightKey)
   if (inFlight) return inFlight
 
-  const request = loadUnreadSummary(userId, canReview)
+  const request = loadUnreadSummary(userId, canReview, projection)
   unreadSummaryInFlight.set(inFlightKey, request)
   try {
     return await request
@@ -621,8 +629,8 @@ export async function getUnreadSummary(userId: string, canReview = false): Promi
 
 /** Do not attach a post-mutation invalidation to a query started before it. */
 export async function getUnreadSummaryAfterCurrentLoad(userId: string, canReview = false): Promise<UnreadSummary> {
-  const inFlight = unreadSummaryInFlight.get(`${userId}:${canReview ? 'review' : 'standard'}`)
-  if (inFlight) await inFlight.catch(() => undefined)
+  const prefix = `${JSON.stringify(userId)}:`
+  await Promise.allSettled([...unreadSummaryInFlight.entries()].filter(([key]) => key.startsWith(prefix)).map(([, request]) => request))
   return getUnreadSummary(userId, canReview)
 }
 
@@ -654,6 +662,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   pageSize?: number
   category?: NotificationCategory
   canReview?: boolean
+  order?: 'time'
 } = {}): Promise<UnifiedNotificationPage> {
   // Reconciliation cleans up historical notification ghosts, but it is not
   // required to render the current page. It is scheduled only after the core
@@ -662,7 +671,9 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   const category = parseNotificationCategory(options.category)
   const canReview = options.canReview === true
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || 20) || 20, 1), MAX_NOTIFICATION_PAGE_SIZE)
-  const personalCategory = getNotificationCategoryFilter(category, canReview)
+  const projection = await getPostReviewProjectionScope(userId, canReview)
+  const visibility = postReviewVisibilityWhere(projection)
+  const personalCategory: Prisma.NotificationWhereInput = { AND: [getNotificationCategoryFilter(category, canReview), visibility] }
   const personalWhere = getNotificationVisibilityFilter(userId, {
     ...personalCategory,
     ...(options.unreadOnly ? { readAt: null } : {}),
@@ -717,6 +728,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         FROM Notification n
         WHERE n.recipientId = ${userId}
           ${personalCategorySql}
+          ${postReviewVisibilitySql(projection)}
           ${unreadPersonalSql}
         UNION ALL
         SELECT CAST(sn.id AS CHAR(191)) AS id, 'system' AS source,
@@ -732,7 +744,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
           ${systemCategorySql}
           ${unreadSystemSql}
       ) AS unified
-      ORDER BY unified.isRead ASC, unified.createdAt DESC, unified.source ASC, unified.id ASC
+      ORDER BY ${options.order === 'time' ? Prisma.empty : Prisma.sql`unified.isRead ASC,`} unified.createdAt DESC, unified.source ASC, unified.id ASC
       LIMIT ${pageSize} OFFSET ${offset}
     `)
   } catch (error) {
@@ -747,7 +759,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   const systemIds = rows.filter((row) => row.source === 'system').map((row) => row.id)
   const [personalResult, systemResult] = await Promise.allSettled([
     personalIds.length ? prisma.notification.findMany({
-      where: { recipientId: userId, id: { in: personalIds } },
+      where: { recipientId: userId, id: { in: personalIds }, AND: [visibility] },
       select: {
         id: true,
         type: true,
@@ -968,11 +980,12 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         typeLabel: getNotificationTypeLabel(item.type, link, 'personal', item.key),
         category: getNotificationCategory(item.type, link, item.key),
         title: likeTitle || resolveNotificationActorText(item.title, actorName) || getNotificationTypeLabel(item.type, link, 'personal', item.key),
-        content: likeTitle ? null : resolveNotificationActorText(item.content, actorName),
+        content: item.key === POST_REVIEW_AGGREGATE_KEY && projection.pendingPostCount !== undefined ? '当前有 ' + projection.pendingPostCount + ' 条帖子待审核' : likeTitle ? null : resolveNotificationActorText(item.content, actorName),
         imageUrl: publicImageUrl(item.imageUrl),
         activityId: item.activityId,
         activityTitle: item.Activity?.title || null,
         key: item.key,
+        ...(item.key === POST_REVIEW_AGGREGATE_KEY ? { postReviewAggregate: true as const, pendingPostCount: projection.pendingPostCount ?? item.aggregateCount ?? 0 } : {}),
         link,
         targetUrl: link,
         actorName,
@@ -1043,7 +1056,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
       replyLikeTargetId: null,
       replyLikeState: null,
     } satisfies UnifiedNotification]
-  }).sort(compareNotificationOrder)
+  }).sort(options.order === 'time' ? (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.source.localeCompare(b.source) || a.id.localeCompare(b.id) : compareNotificationOrder)
 
   const targets = merged.flatMap((item) => item.replyTarget ? [item.replyTarget] : [])
   const postTargets = targets.filter((target) => target.kind === 'post')
@@ -1491,7 +1504,11 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
   }
 
   const readAt = new Date()
-  const readScope = { ...getNotificationCategoryFilter('all', canReview), id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }
+  const projection = await getPostReviewProjectionScope(userId, canReview)
+  if (projection.canPostReview && await prisma.notification.findFirst({ where: { recipientId: userId, id, key: POST_REVIEW_AGGREGATE_KEY }, select: { id: true } })) {
+    return prisma.$transaction(tx => markPostReviewAggregateRead(tx, userId, { id, expectedCreatedAt, now: readAt }))
+  }
+  const readScope = { AND: [getNotificationCategoryFilter('all', canReview), postReviewVisibilityWhere({ ...projection, canPostReview: false })], id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }
   const result = await prisma.notification.updateMany({
     where: getUnreadNotificationWhere(userId, readScope),
     data: { isRead: true, readAt },
@@ -1533,9 +1550,12 @@ export async function markPersonalNotificationsForTargetRead(input: {
 
 export async function markNotificationCategoryRead(userId: string, category: Exclude<NotificationCategory, 'all'>, canReview = false, cutoff = new Date()) {
   if (category === 'review' && !canReview) return
+  const projection = await getPostReviewProjectionScope(userId, canReview)
+  const visibility = postReviewVisibilityWhere({ ...projection, canPostReview: false })
   const now = new Date()
 
   await prisma.$transaction(async (tx) => {
+    if (category === 'review' && projection.canPostReview) await markPostReviewAggregateRead(tx, userId, { cutoff, now })
     const unreadSystem = category === 'system' || category === 'feedback'
       ? await tx.systemNotification.findMany({
           where: { ...getSystemNotificationWhere(cutoff, category, userId, true), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
@@ -1544,7 +1564,7 @@ export async function markNotificationCategoryRead(userId: string, category: Exc
       : []
 
     await tx.notification.updateMany({
-      where: getUnreadNotificationWhere(userId, { ...getNotificationCategoryFilter(category, canReview), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
+      where: getUnreadNotificationWhere(userId, { AND: [getNotificationCategoryFilter(category, canReview), visibility], createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
       data: { isRead: true, readAt: now },
     })
     if (category === 'feedback') {
@@ -1563,30 +1583,29 @@ export async function markNotificationCategoryRead(userId: string, category: Exc
 }
 
 export async function markAllUnifiedNotificationsRead(userId: string, cutoff = new Date(), canReview = false) {
+  const projection = await getPostReviewProjectionScope(userId, canReview)
+  const visibility = postReviewVisibilityWhere({ ...projection, canPostReview: false })
   const now = new Date()
   const unreadSystem = await prisma.systemNotification.findMany({
     where: { ...getSystemNotificationWhere(cutoff, 'all', userId, true), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
     select: { id: true },
   })
 
-  await prisma.$transaction([
-    prisma.notification.updateMany({
-      where: getUnreadNotificationWhere(userId, { ...getNotificationCategoryFilter('all', canReview), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
+  await prisma.$transaction(async tx => {
+    if (projection.canPostReview) await markPostReviewAggregateRead(tx, userId, { cutoff, now })
+    await tx.notification.updateMany({
+      where: getUnreadNotificationWhere(userId, { AND: [getNotificationCategoryFilter('all', canReview), visibility], createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
       data: { isRead: true, readAt: now },
-    }),
-    prisma.feedback.updateMany({
+    })
+    await tx.feedback.updateMany({
       where: { userId, userUnread: true, updatedAt: { lt: cutoff } },
       data: { userUnread: false },
-    }),
-    ...(unreadSystem.length
-      ? [
-          prisma.systemNotificationRead.createMany({
-            data: unreadSystem.map((item) => ({ notificationId: item.id, userId, readAt: now })),
-            skipDuplicates: true,
-          }),
-        ]
-      : []),
-  ])
+    })
+    if (unreadSystem.length) await tx.systemNotificationRead.createMany({
+      data: unreadSystem.map((item) => ({ notificationId: item.id, userId, readAt: now })),
+      skipDuplicates: true,
+    })
+  })
 }
 
 /**
@@ -1606,7 +1625,7 @@ export async function markAllUnifiedNotificationsRead(userId: string, cutoff = n
  */
 export async function markModerationNotificationsRead(userId: string) {
   const readAt = new Date()
-  const pendingReviewNotifications = await prisma.notification.findMany({
+  const pendingReviewNotifications = await isPostReviewAggregationActive() ? [] : await prisma.notification.findMany({
     where: {
       recipientId: userId,
       readAt: null,

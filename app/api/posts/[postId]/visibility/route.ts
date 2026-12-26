@@ -1,3 +1,4 @@
+import { readPostReviewMembership, recordPostReviewTransition, requestPostReviewAggregateWake } from '@/lib/post-review-aggregate'
 import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { prisma } from '@/lib/prisma'
@@ -19,41 +20,51 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
   const visibility: PostVisibility = body.visibility
 
-  const post = await prisma.post.findUnique({
-    where: { id: postId },
-    select: {
-      id: true,
-      authorId: true,
-      isDeleted: true,
-      visibility: true,
-      moderationStatus: true,
-      User: { select: { uid: true } },
-    },
-  })
-  if (!post || post.isDeleted) return NextResponse.json({ message: '帖子不存在或已经被删除' }, { status: 404 })
-  if (post.authorId !== guard.user.id) {
-    return NextResponse.json({ message: '只能设置自己发布的帖子' }, { status: 403 })
-  }
-
   const canBypassReview = await hasAdminPermission(guard.user, 'post_manage')
-  const becomesPublic = post.visibility === 'PRIVATE' && visibility === 'PUBLIC'
-  const nextModerationStatus = becomesPublic && !canBypassReview && post.moderationStatus !== 'PENDING'
-    ? 'PENDING' as const
-    : post.moderationStatus
+  const result = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM Post WHERE id = ${postId} FOR UPDATE`
+    const post = await tx.post.findUnique({
+      where: { id: postId },
+      select: {
+        id: true,
+        authorId: true,
+        isDeleted: true,
+        visibility: true,
+        moderationStatus: true,
+        User: { select: { uid: true } },
+      },
+    })
+    if (!post || post.isDeleted) return NextResponse.json({ message: '帖子不存在或已经被删除' }, { status: 404 })
+    if (post.authorId !== guard.user.id) {
+      return NextResponse.json({ message: '只能设置自己发布的帖子' }, { status: 403 })
+    }
 
-  const updated = await prisma.post.update({
-    where: { id: postId },
-    data: {
-      visibility,
-      ...(becomesPublic && !canBypassReview ? {
-        moderationStatus: nextModerationStatus,
-        rejectionReason: null,
-        reviewedAt: null,
-        reviewedById: null,
-      } : {}),
-    },
-    select: { id: true, visibility: true, moderationStatus: true },
+    const reviewBefore = await readPostReviewMembership(tx, postId)
+    const becomesPublic = post.visibility === 'PRIVATE' && visibility === 'PUBLIC'
+    const nextModerationStatus = becomesPublic && !canBypassReview && post.moderationStatus !== 'PENDING'
+      ? 'PENDING' as const
+      : post.moderationStatus
+
+    const updated = await tx.post.update({
+      where: { id: postId },
+      data: {
+        visibility,
+        ...(becomesPublic && !canBypassReview ? {
+          moderationStatus: nextModerationStatus,
+          rejectionReason: null,
+          reviewedAt: null,
+          reviewedById: null,
+        } : {}),
+      },
+      select: { id: true, visibility: true, moderationStatus: true },
+    })
+
+    await recordPostReviewTransition(tx, postId, reviewBefore)
+    return { post, updated }
   })
+  if (result instanceof NextResponse) return result
+  const { post, updated } = result
+  requestPostReviewAggregateWake()
 
   revalidatePath('/profile')
   revalidatePath(`/user/${post.User.uid}`)
