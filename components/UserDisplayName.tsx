@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import { getBadgeStaticUrl } from '@/lib/badge-static-url'
+import { useAccountMediaURL } from '@/components/WebAccountMedia'
 import { getBadgeNicknameShineColor, isBadgeNicknameShineEnabled, normalizeBadgeColor } from '@/lib/badge-types'
 
 export type UserDisplayNameBadge = EquippedBadgeView
@@ -192,7 +193,7 @@ export function BadgeImage({ badge, size = 'inline', className = '', grayscale =
 }
 
 function StaticBadgeThumbnail({ badge }: { badge: UserDisplayNameBadge }) {
-  const source = getBadgeStaticUrl(badge.imageUrl)
+  const source = useAccountMediaURL(getBadgeStaticUrl(badge.imageUrl))
   const [failed, setFailed] = useState<string | null>(null)
   if (!source || failed === source) {
     return <span className="user-badge-placeholder badge-image-inline" aria-label={badge.name}>?</span>
@@ -200,7 +201,7 @@ function StaticBadgeThumbnail({ badge }: { badge: UserDisplayNameBadge }) {
   return (
     <span className="badge-visual badge-image-inline">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={source} alt={badge.name} onError={() => setFailed(source)} className="user-badge-image" loading="lazy" />
+      <img src={source} alt={badge.name} onError={() => setFailed(source)} className="user-badge-image" loading="lazy" referrerPolicy="no-referrer" />
     </span>
   )
 }
