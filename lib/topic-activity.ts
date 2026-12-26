@@ -1,3 +1,4 @@
+import { lockPostReviewMembership, recordPostReviewTransition } from '@/lib/post-review-aggregate'
 import { Prisma, type TopicActivityRewardGrantItemStatus, type TopicActivityRewardStatus, type TopicActivitySubmissionStatus } from '@prisma/client'
 import { grantBadgeWithTransaction } from '@/lib/badge-service'
 import { formatBeijingDateTimeDisplay } from '@/lib/registration-availability'
@@ -154,6 +155,7 @@ export async function syncActivityPostInTransaction(tx: Prisma.TransactionClient
     return post.id
   }
 
+  const reviewBefore = await lockPostReviewMembership(tx, activity.activityPostId)
   if (activity.status === 'CANCELLED' && activity.type === 'TOPIC_ACTIVITY') {
     await tx.post.updateMany({
       where: {
@@ -162,6 +164,7 @@ export async function syncActivityPostInTransaction(tx: Prisma.TransactionClient
       },
       data: { isDeleted: true, deletedAt: now, activityPinned: false, isLocked: true },
     })
+    await recordPostReviewTransition(tx, activity.activityPostId, reviewBefore)
     return activity.activityPostId
   }
 
@@ -179,6 +182,7 @@ export async function syncActivityPostInTransaction(tx: Prisma.TransactionClient
       deletedAt: null,
     },
   })
+  await recordPostReviewTransition(tx, activity.activityPostId, reviewBefore)
   return activity.activityPostId
 }
 

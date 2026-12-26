@@ -87,7 +87,7 @@ test('全部分类使用列对齐的派生表 UNION，并只按外层输出别�
   ])
   assert.match(union, /FROM \(\s*SELECT/)
   assert.match(union, /\) AS unified/)
-  assert.match(union, /ORDER BY unified\.isRead ASC, unified\.createdAt DESC, unified\.source ASC, unified\.id ASC/)
+  assert.match(union, /ORDER BY \$\{options\.order === 'time' \? Prisma\.empty : Prisma\.sql`unified\.isRead ASC,`\} unified\.createdAt DESC, unified\.source ASC, unified\.id ASC/)
   assert.doesNotMatch(union, /ORDER BY\s+(?:n|sn|snr)\./)
   assert.match(union, /CAST\(n\.id AS CHAR\(191\)\)/)
   assert.match(union, /CAST\(sn\.id AS CHAR\(191\)\)/)
@@ -96,7 +96,9 @@ test('全部分类使用列对齐的派生表 UNION，并只按外层输出别�
 test('全部分类的 count/list 共享分类入口、已读语义和系统通知读取状态', () => {
   const list = unifiedListBlock()
   const union = unifiedUnionBlock()
-  assert.match(list, /const personalCategory = getNotificationCategoryFilter\(category, canReview\)/)
+  assert.match(list, /const personalCategory: Prisma\.NotificationWhereInput = \{ AND: \[getNotificationCategoryFilter\(category, canReview\), visibility\] \}/)
+  assert.match(list, /const visibility = postReviewVisibilityWhere\(projection\)/)
+  assert.match(union, /\$\{postReviewVisibilitySql\(projection\)\}/)
   assert.match(list, /const personalCategorySql = getPersonalNotificationCategorySql\(category, canReview\)/)
   assert.match(list, /const systemWhere = getSystemNotificationWhere\(now, category, userId, options\.unreadOnly\)/)
   assert.match(list, /const systemCategorySql = getSystemNotificationCategorySql\(category\)/)
@@ -159,14 +161,14 @@ test('readAt 非空不会被普通未读过滤器选中', () => {
 test('单条已读接口写入 readAt 并限定 recipientId', () => {
   const route = read('app/api/notifications/[notificationId]/read/route.ts')
   assert.match(route, /markUnifiedNotificationReadWithState\(guard\.user\.id/)
-  assert.match(service, /const readScope = \{ \.\.\.getNotificationCategoryFilter\('all', canReview\), id, .*createdAt: expectedCreatedAt/)
+  assert.match(service, /const readScope = \{ AND: \[getNotificationCategoryFilter\('all', canReview\), postReviewVisibilityWhere\(\{ \.\.\.projection, canPostReview: false \}\)\], id, .*createdAt: expectedCreatedAt/)
   assert.match(service, /where: getUnreadNotificationWhere\(userId, readScope\)/)
   assert.match(service, /data: \{ isRead: true, readAt \}/)
 })
 
 test('全部已读使用 readAt 批量更新', () => {
   assert.match(service, /markAllUnifiedNotificationsRead\(userId: string, cutoff = new Date\(\), canReview = false\)/)
-  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ \.\.\.getNotificationCategoryFilter\('all', canReview\), createdAt: \{ lt: cutoff \}, updatedAt: \{ lt: cutoff \} \}\)[\s\S]*data: \{ isRead: true, readAt: now \}/)
+  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ AND: \[getNotificationCategoryFilter\('all', canReview\), visibility\], createdAt: \{ lt: cutoff \}, updatedAt: \{ lt: cutoff \} \}\)[\s\S]*data: \{ isRead: true, readAt: now \}/)
 })
 
 test('普通用户不能看到审核分类', () => {

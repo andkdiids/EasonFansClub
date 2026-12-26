@@ -80,5 +80,7 @@ test('mark-all-read and clear-all are server-side full-user operations', () => {
   assert.match(service, /markAllUnifiedNotificationsRead\(userId: string, cutoff = new Date\(\), canReview = false\)/)
   assert.match(service, /readAt: null[\s\S]*data: \{ isRead: true, readAt: now \}/)
   assert.match(route, /const clearAll = body\?\.all === true/)
-  assert.match(route, /notification\.deleteMany\(\{[\s\S]*where: \{ recipientId: guard\.user\.id \}/)
+  assert.match(route, /notification\.deleteMany\(\{[\s\S]*where: \{ recipientId: guard\.user\.id, \.\.\.clearable \}/)
+  assert.match(route, /const clearable = .*POST_REVIEW_AGGREGATE_KEY.*NOT: legacyPostReviewWhere/)
+  assert.match(route, /id: \{ in: ids \}, \.\.\.clearable/)
 })

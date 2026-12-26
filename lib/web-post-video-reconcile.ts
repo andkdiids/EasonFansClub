@@ -1,3 +1,4 @@
+import { lockPostReviewMembership, recordPostReviewTransition, isPostReviewAggregationActive } from '@/lib/post-review-aggregate'
 import {lockComposerOwner} from './post-composer-lifecycle'
 import {settleSubmittedDraft} from './post-draft-lifecycle-v2'
 import {reconcileComposerMediaPositions} from './composer-media-order'
@@ -51,6 +52,7 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
         scheduledPublishAt: true, expiryType: true}}},
     })
     const post = intent.Post
+    const reviewBefore = await lockPostReviewMembership(tx, post.id)
     const finish = async (state: 'READY' | 'FAILED' | 'CANCELLED') => {
       await tx.webPostVideoSubmission.update({where: {postId: post.id}, data: {state}})
       if (draftBound) {
@@ -65,6 +67,7 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
         }
         await settleSubmittedDraft(tx, post.authorId, post.id, state === 'READY')
       }
+      await recordPostReviewTransition(tx, post.id, reviewBefore)
     }
     if (post.isDeleted || post.status !== 'DRAFT' || post.publicationStatus !== 'WAITING_REVIEW' || post.publishedAt) {
       await finish('CANCELLED')
@@ -124,7 +127,7 @@ export async function reconcileOneWebVideoSubmission(now = new Date()) {
       status: plan.publishImmediately ? 'PENDING' : 'WAITING', availableAt: now}})
     await createPostModerationHistory(tx, {postId: post.id, actorId: post.authorId,
       action: 'SUBMITTED', status: plan.moderationStatus, titleSnapshot: post.title})
-    if (intent.requiresReview) {
+    if (intent.requiresReview && !await isPostReviewAggregationActive(tx)) {
       const reviewers = await tx.user.findMany({where: {status: 'ACTIVE', isDeleted: false, OR: [
         {role: 'SUPER_ADMIN'}, {role: 'ADMIN', AdminPermission: {some: {permissionKey: 'post_manage', enabled: true}}},
       ]}, select: {id: true}})

@@ -1112,6 +1112,16 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('MediaObjectInventory'))
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261226130000_media_object_inventory/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),
     '26264ce4201d2af74177ccfd4a1e786803aed8b499329c827b69efbc65d23075','exact observation-only additive DDL')
+  // Separate reviewed Post queue outbox. No existing model or relation changes.
+  assert.deepEqual(comparableBlocks.get('PostReviewQueueEvent'),[
+    'id BigInt @id @default(autoincrement())','eventKey String @unique @db.VarChar(64)','postId String?',
+    'kind String @db.VarChar(16)','createdAt DateTime @default(now())','processedAt DateTime?',
+    'checkpoint String? @db.VarChar(191)','state Json?',
+    '@@index([processedAt, id], map: "PostReviewQueueEvent_pending_idx")','@@index([postId, id], map: "PostReviewQueueEvent_post_idx")',
+  ], 'exact reviewed durable Post queue schema')
+  assert.ok(comparableBlocks.delete('PostReviewQueueEvent'))
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261227030000_post_review_queue_event/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),
+    'dc6fadc53cbc1cf7a1b99603968ad3c9a4bd423a17c78391beb3497b4e5105e4','exact reviewed Post queue additive DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

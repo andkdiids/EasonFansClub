@@ -1,3 +1,4 @@
+import { pendingPostReviewWhere } from '@/lib/post-review-aggregate'
 import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import { NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
@@ -98,9 +99,8 @@ function numericKeyword(keyword: string) {
 function postWhere(status: ReviewStatus | 'ALL', keyword: string): Prisma.PostWhereInput {
   const uid = numericKeyword(keyword)
   return {
-    isDeleted: false,
+    ...pendingPostReviewWhere,
     moderationStatus: status === 'ALL' ? { in: reviewStatuses } : status,
-    NOT: { WebVideoSubmission: { is: { state: { in: ['PROCESSING', 'FAILED'] } } } },
     ...(keyword ? {
       OR: [
         { id: keyword },

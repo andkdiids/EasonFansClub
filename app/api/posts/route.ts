@@ -1,3 +1,4 @@
+import { recordPostReviewTransition, isPostReviewAggregationActive, requestPostReviewAggregateWake } from '@/lib/post-review-aggregate'
 import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { checkPublishDraft, commitDraftPublication, DraftLifecycleConflict, draftLifecycleEnabled, draftLifecycleOwnerEnrolled, draftLifecycleId } from '@/lib/post-draft-lifecycle-v2'
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
@@ -673,9 +674,11 @@ export async function POST(request: Request) {
       const completedDraft = exactDraft || (freshDraftId ? { id: freshDraftId, version: 1 } : null)
       if (lifecycleDraft && retryPostId) await commitDraftPublication(tx,user.id,lifecycleDraft,retryPostId,holdForVideo)
       else await finalizeComposerDraft(tx, user.id, completedDraft)
+      await recordPostReviewTransition(tx, post.id, false)
       return { post }
     })
 
+    requestPostReviewAggregateWake()
     if (holdForVideo) {
       const detailUrl = '/posts/' + result.post.id
       return NextResponse.json({
@@ -700,6 +703,7 @@ export async function POST(request: Request) {
       }), user.id, board.id),
       moderationStatus !== 'APPROVED'
         ? runPostCreateSideEffect('moderation-notification', async () => {
+          if (await isPostReviewAggregationActive()) return
           const admins = await prisma.user.findMany({
             where: {
               role: { in: ['ADMIN', 'SUPER_ADMIN'] },

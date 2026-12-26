@@ -8781,3 +8781,18 @@ model MediaObjectInventory {
   @@unique([familyId, role])
   @@index([producer, observedAt])
 }
+
+/// Durable moderation queue membership changes, independent of publication/rewards.
+model PostReviewQueueEvent {
+  id          BigInt    @id @default(autoincrement())
+  eventKey    String    @unique @db.VarChar(64)
+  postId      String?
+  kind        String    @db.VarChar(16)
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+  checkpoint  String?   @db.VarChar(191)
+  state       Json?
+
+  @@index([processedAt, id], map: "PostReviewQueueEvent_pending_idx")
+  @@index([postId, id], map: "PostReviewQueueEvent_post_idx")
+}

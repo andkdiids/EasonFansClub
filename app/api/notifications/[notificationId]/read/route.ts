@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { markUnifiedNotificationReadWithState } from '@/lib/notifications'
+import { getUnreadSummaryAfterCurrentLoad, markUnifiedNotificationReadWithState } from '@/lib/notifications'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { emitRealtime } from '@/lib/realtime'
 import { logNotificationError } from '@/lib/notification-errors'
@@ -25,7 +25,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ not
   }
   let result
   try {
-    const canReview = source === 'personal' && await hasAdminPermission(guard.user).catch(() => false)
+    const canReview = source === 'personal' && await hasAdminPermission(guard.user)
     result = await markUnifiedNotificationReadWithState(guard.user.id, source, notificationId, expectedCreatedAt, canReview)
   } catch (error) {
     logNotificationError('mark-read', { userId: guard.user.id, notificationId, source }, error)
@@ -40,9 +40,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ not
   }
   emitRealtime(guard.user.id, 'notification')
   const readAt = result.readAt?.toISOString() || null
+  const unreadCount = await hasAdminPermission(guard.user).then(canReviewNow => getUnreadSummaryAfterCurrentLoad(guard.user!.id, canReviewNow)).then(summary => summary.total).catch(error => {
+    logNotificationError('mark-read.summary', { userId: guard.user!.id }, error)
+    return undefined
+  })
   return NextResponse.json({
     ok: true,
     readAt,
+    unreadCount,
     notification: {
       id: notificationId,
       source,

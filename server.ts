@@ -17,6 +17,7 @@ import { hasValidRequestOrigin } from './lib/security'
 import { ensureRuntimeObservability } from './lib/runtime-observability'
 import { startGlobalPointsGrantWorker } from './lib/global-points-grant-worker'
 import { startShunNotifyWorker } from './lib/shun-notify-worker'
+import { startPostReviewAggregateWorker } from './lib/post-review-aggregate-worker'
 import { startDailyActionBadgeWorker } from './lib/daily-action-badge-event'
 import { startMobilePushWorker } from './lib/mobile-push-sender'
 import { isDbMaintenanceAllowed, isDeploymentDbMaintenanceHeld } from './lib/deployment-db-maintenance-hold'
@@ -359,6 +360,7 @@ async function start() {
   const stopShunNotifyWorker = process.env.NODE_ENV === 'production'
     ? startShunNotifyWorker()
     : null
+  const stopPostReviewAggregateWorker = process.env.NODE_ENV === 'production' ? startPostReviewAggregateWorker() : null
   const stopDailyActionBadgeWorker = process.env.NODE_ENV === 'production'
     ? startDailyActionBadgeWorker()
     : null
@@ -619,6 +621,7 @@ async function start() {
     stopGlobalPointsGrantWorker?.()
     stopShunNotifyWorker?.()
     stopDailyActionBadgeWorker?.()
+    stopPostReviewAggregateWorker?.()
     stopMobilePushWorker?.()
     for (const socket of realtimeSockets) socket.close(1001, 'server shutdown')
     websocketServer.close()

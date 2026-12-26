@@ -1,3 +1,4 @@
+import { readPostReviewMembership, recordPostReviewTransition, isPostReviewAggregationActive, requestPostReviewAggregateWake } from '@/lib/post-review-aggregate'
 import { parseRejectedPostRecoveryScope } from '@/lib/rejected-post-retention'
 import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { randomUUID } from 'node:crypto'
@@ -600,6 +601,7 @@ export async function PATCH(request: Request, { params }: Params) {
     })
     if (!lockedExisting) throw new Error('POST_NOT_FOUND')
 
+    const reviewBefore = data.isDeleted !== undefined ? await readPostReviewMembership(tx, postId) : false
     phase = `${mutationKind}-update`
     const updated = await tx.post.update({
       where: { id: postId },
@@ -607,6 +609,7 @@ export async function PATCH(request: Request, { params }: Params) {
       select: { id: true, isPinned: true, isFeatured: true, isDeleted: true },
     })
 
+    if (data.isDeleted !== undefined) await recordPostReviewTransition(tx, postId, reviewBefore)
     if (data.isDeleted !== undefined && lockedExisting.isDeleted !== data.isDeleted) {
       const postCount = await tx.post.count({
         where: { boardId: lockedExisting.boardId, status: 'PUBLISHED', publicationStatus: 'PUBLISHED', publishedAt: { not: null }, isDeleted: false, moderationStatus: 'APPROVED' },
@@ -1079,6 +1082,7 @@ async function handleEditPost(
     if (lockedVideoEdit.additions.length && (!videoPolicy || lockedVideoEdit.retained + lockedVideoEdit.additions.length > videoPolicy.maxCount)) {
       throw new Error('video_edit_unavailable')
     }
+    const reviewBefore = await readPostReviewMembership(tx, postId)
     const updatedPost = await tx.post.update({
       where: { id: postId },
       data: {
@@ -1195,6 +1199,7 @@ async function handleEditPost(
       }
     }
 
+    await recordPostReviewTransition(tx, postId, reviewBefore)
     return {
       post: updatedPost,
       previousModerationStatus: lockedExisting.moderationStatus,
@@ -1214,6 +1219,7 @@ async function handleEditPost(
     }
   })
 
+  requestPostReviewAggregateWake()
   const reviewNotificationKey = canManagePosts ? null : `post-review:${postId}:${randomUUID()}`
   if (!canManagePosts) {
     setPhase('edit-moderation-history')
@@ -1243,7 +1249,7 @@ async function handleEditPost(
 
     setPhase('edit-review-notification')
     try {
-      const admins = await prisma.user.findMany({
+      const admins = await isPostReviewAggregationActive() ? [] : await prisma.user.findMany({
         where: {
           role: { in: ['ADMIN', 'SUPER_ADMIN'] },
           status: 'ACTIVE',

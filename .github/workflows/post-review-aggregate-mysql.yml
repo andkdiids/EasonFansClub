@@ -1,0 +1,51 @@
+name: Post review aggregation on isolated MySQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/post-review-aggregate*.ts'
+      - 'lib/notifications.ts'
+      - 'app/api/notifications/**'
+      - 'app/api/posts/**'
+      - 'app/api/admin/posts/review/**'
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20261227030000_post_review_queue_event/**'
+      - 'tests/post-review-aggregate-mysql.test.ts'
+      - '.github/workflows/post-review-aggregate-mysql.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  post-review-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: post-review-qa-only
+          MYSQL_DATABASE: ecfc_post_review_qa
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ppost-review-qa-only"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DATABASE_URL: mysql://root:post-review-qa-only@127.0.0.1:3306/ecfc_post_review_qa
+      POST_REVIEW_AGGREGATE_TEST_DATABASE_URL: mysql://root:post-review-qa-only@127.0.0.1:3306/ecfc_post_review_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm migration:check:mysql
+      - run: pnpm exec prisma generate
+      - name: Apply the exact additive migration to the dedicated empty QA database
+        run: pnpm exec prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261227030000_post_review_queue_event/migration.sql
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec tsx --test tests/post-review-aggregate-mysql.test.ts
