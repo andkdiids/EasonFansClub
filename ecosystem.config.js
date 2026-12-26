@@ -11,9 +11,9 @@ module.exports = {
         POST_DRAFT_LIFECYCLE_V2: "1",
         // Explicit owner-only recovery for newly rejected posts; no purge worker or historical notifications.
         POST_REJECTION_RETENTION_ENABLED: "true",
-        // Project real pending posts only after the protected 100→110 release; archive stays off.
+        // Temporary release hold: keep recording only until explicit protected 100→110 dispatch is available; archive stays off.
         POST_REVIEW_AGGREGATE_RECORD_EVENTS: "true",
-        POST_REVIEW_AGGREGATE_ENABLED: "true",
+        POST_REVIEW_AGGREGATE_ENABLED: "false",
         POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED: "false",
         // Best-effort observations of new normalized content image families only. No delete authority.
         MEDIA_OBJECT_INVENTORY_V1: "1",
@@ -59,7 +59,7 @@ module.exports = {
         POST_REJECTION_RETENTION_ENABLED: "false",
         // Video-ready transitions also write the durable queue event.
         POST_REVIEW_AGGREGATE_RECORD_EVENTS: "true",
-        POST_REVIEW_AGGREGATE_ENABLED: "true",
+        POST_REVIEW_AGGREGATE_ENABLED: "false",
         POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED: "false",
         MEDIA_OBJECT_INVENTORY_V1: "0",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
