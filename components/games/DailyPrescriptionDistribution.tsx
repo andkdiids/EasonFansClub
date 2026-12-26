@@ -39,6 +39,6 @@ export function DailyPrescriptionDistribution({refreshKey}:{refreshKey:number}){
       </div>)}
     </div>{data.outside.count>0?<p className="rx-distribution-note">常规区间外：{data.outside.count} 人（{percent(data.outside.percentTenths)}）</p>:null}
     {data.unverified>0?<p className="rx-distribution-note">另有 {data.unverified} 条领取记录未确认到账，未计入。</p>:null}
-    <p className="rx-distribution-note">{data.total?'按今日已确认到账人数统计 · 约每分钟更新':'今日暂无确认到账记录'}</p></>:<p className="rx-distribution-note" role="status">{unavailable?'统计暂不可用，不影响领取处方':'正在读取今日统计…'}</p>}
+    {!data.total?<p className="rx-distribution-note">今日暂无确认到账记录</p>:null}</>:<p className="rx-distribution-note" role="status">{unavailable?'统计暂不可用，不影响领取处方':'正在读取今日统计…'}</p>}
   </section>
 }
