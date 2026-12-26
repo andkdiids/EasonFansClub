@@ -125,9 +125,9 @@ test('the real composer opens one chooser, respects limits, and ignores a remove
         assert.equal(await page.getByRole('dialog',{name:'裁剪视频'}).count(),0)
         await page.waitForFunction(() => document.querySelector('progress')?.getAttribute('aria-label') === '视频上传进度')
         const reserveDeadline = Date.now()+5000
-        while ((reserves!==1||!releaseReservation)&&Date.now()<reserveDeadline) await new Promise(resolve=>setTimeout(resolve,25))
-        if (reserves!==1||!releaseReservation) await diagnostic('first-reserve-not-entered')
-        assert.equal(reserves,1)
+        while ((Number(reserves)!==1||!releaseReservation)&&Date.now()<reserveDeadline) await new Promise(resolve=>setTimeout(resolve,25))
+        if (Number(reserves)!==1||!releaseReservation) await diagnostic('first-reserve-not-entered')
+        assert.equal(Number(reserves),1)
         assert.ok(Boolean(releaseReservation))
         await page.getByRole('button',{name:'移除视频',exact:true}).click()
         releaseEnteredReservation()
