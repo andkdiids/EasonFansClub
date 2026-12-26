@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { buildFixtureBundle, productionCss, serveShell } from './fixtures/post-detail-harness'
-import { createStoredPostDraft, postDraftLocalCopyPrefix } from '../lib/post-draft'
+import { createStoredPostDraft, postDraftLocalCopyPrefix, postDraftStorageKey, postDraftConflictStorageKey } from '../lib/post-draft'
 import type { LifecycleDraftEntry } from '../lib/post-draft-lifecycle-client'
 
 const ids=['c7e7e1e6-53ac-4744-b760-cd179dc9d3ab','c2561c24-d146-48a7-aeb6-2066c384c01d','89ce7700-6297-42eb-8d42-f8c6bf096ff2']
@@ -170,4 +170,108 @@ test('V2 composer consumes remote terminal status and keeps async submission cac
       await ctx.close()
     }
   }finally{await browser.close()}
+})
+
+test('legacy draft box deletes exact browser snapshots offline without changing cloud or another owner', {
+  skip:process.env.PROFILE_QA!=='1',timeout:120_000,
+},async()=>{
+  const other=owner+'-other'
+  const cloud={id:'cloud-legacy-fixture',title:'云端保留',summary:'Cloud content',boardName:'QA',updatedAt,updatedAtLabel:updatedAt,imageCount:0,imageUrl:null,version:3}
+  const bundle=await buildFixtureBundle("import {createRoot} from 'react-dom/client'; import {DraftBox} from './components/DraftBox'; const owner=location.hash==='#other'?"+JSON.stringify(other)+":"+JSON.stringify(owner)+"; createRoot(document.getElementById('root')).render(<DraftBox key={owner} userId={owner} initialDraft={"+JSON.stringify(cloud)+"} />)")
+  const css=await productionCss()
+  const keys=ids.map(id=>postDraftLocalCopyPrefix(owner)+id)
+  const otherKey=postDraftLocalCopyPrefix(other)+ids[0]
+  const hiddenKey=postDraftStorageKey(owner)
+  const conflictKey=postDraftConflictStorageKey(owner)
+  const raw=(title:string,content=payload.content,serverDraftId?:string)=>JSON.stringify(createStoredPostDraft({...payload,title,content},serverDraftId?3:null,updatedAt,serverDraftId))
+  for(const [engine,width,theme] of [[chromium,1280,'light'],[webkit,320,'dark']] as const){
+    const browser=await engine.launch(engine===chromium&&process.env.ECFC_QA_BROWSER_PATH?{executablePath:process.env.ECFC_QA_BROWSER_PATH}:undefined)
+    try{
+      const ctx=await browser.newContext({viewport:{width,height:760},colorScheme:theme})
+      await serveShell(ctx,css+'\n'+bundle.css)
+      let requests=0
+      await ctx.route('**/api/posts/draft*',route=>{requests++;return route.abort()})
+      const page=await ctx.newPage()
+      await page.goto('http://post-qa.test/')
+      await page.evaluate(entries=>{for(const [key,value] of entries)localStorage.setItem(key,value)},[
+        [keys[0],raw('重复标题')],[keys[1],raw('重复标题')],[keys[2],raw('更新中')],
+        [otherKey,raw('另一账号')],[hiddenKey,raw('同步云端',payload.content,cloud.id)],[conflictKey,raw('冲突备份')],
+      ])
+      await page.addScriptTag({content:bundle.js})
+      const region=page.getByRole('region',{name:'本机独立草稿'})
+      await region.getByText('重复标题').first().waitFor()
+      assert.equal(await region.getByText('重复标题').count(),2)
+      assert.equal(await region.getByText('另一账号').count(),0)
+      assert.equal(await region.getByText('同步云端').count(),0)
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+      const first=region.getByRole('link',{name:/重复标题/}).filter({hasText:'重复标题'}).first()
+      const firstRow=first.locator('..')
+      await firstRow.getByRole('button',{name:'删除',exact:true}).click()
+      const single=page.getByRole('dialog',{name:'确认删除这份本机草稿？'})
+      await single.getByRole('button',{name:'取消'}).click()
+      assert.equal(await region.getByText('重复标题').count(),2)
+      await firstRow.getByRole('button',{name:'删除',exact:true}).click()
+      // Removal is browser-local and succeeds with no network.
+      await ctx.setOffline(true)
+      await single.getByRole('button',{name:'确认删除'}).click()
+      await region.getByText('重复标题').first().waitFor()
+      assert.equal(await region.getByText('重复标题').count(),1)
+      assert.equal((await page.evaluate(keys=>keys.filter(key=>localStorage.getItem(key)===null),keys.slice(0,2))).length,1)
+      await ctx.setOffline(false)
+      await region.getByRole('button',{name:'管理'}).click()
+      await region.getByRole('button',{name:'全选',exact:true}).click()
+      await region.getByRole('button',{name:'取消全选'}).click()
+      assert.equal(await region.getByRole('button',{name:'删除所选（0）'}).isDisabled(),true)
+      await region.getByRole('button',{name:'全选',exact:true}).click()
+      await region.getByRole('button',{name:'删除所选（3）'}).click()
+      const batch=page.getByRole('dialog',{name:'确认删除 3 份本机草稿？'})
+      // An edit in another tab changes content with exactly the same timestamp.
+      const tab=await ctx.newPage()
+      await tab.goto('http://post-qa.test/')
+      const changed=raw('更新中','新编辑，时间戳不变')
+      await tab.evaluate(([key,value])=>localStorage.setItem(key,value),[keys[2],changed])
+      // Simulate an independent storage failure and ensure other exact copies still delete.
+      await page.evaluate(key=>{
+        const original=Storage.prototype.removeItem
+        Storage.prototype.removeItem=function(current){if(current===key)throw new DOMException('blocked','SecurityError');return original.call(this,current)}
+      },conflictKey)
+      await batch.getByRole('button',{name:'确认删除'}).click()
+      await region.getByRole('alert').waitFor()
+      assert.match(await region.getByRole('alert').innerText(),/2 份/)
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),keys[2]),changed)
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),conflictKey),raw('冲突备份'))
+      assert.equal(await region.getByText('重复标题').count(),0)
+      assert.equal(await page.getByRole('heading',{name:'云端保留'}).count(),1)
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),hiddenKey),raw('同步云端',payload.content,cloud.id))
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),otherKey),raw('另一账号'))
+      await tab.goto('http://post-qa.test/#other')
+      await tab.addScriptTag({content:bundle.js})
+      await tab.getByRole('region',{name:'本机独立草稿'}).getByText('另一账号').waitFor()
+      assert.equal(await tab.getByText('更新中',{exact:true}).count(),0)
+      await tab.close()
+      // Reload unblocks storage and reselects only actual current copies.
+      await page.reload(); await page.addScriptTag({content:bundle.js})
+      await region.getByRole('button',{name:'管理'}).click()
+      await region.getByRole('button',{name:'全选',exact:true}).click()
+      await region.getByRole('button',{name:'删除所选（2）'}).click()
+      await page.getByRole('dialog',{name:'确认删除 2 份本机草稿？'}).getByRole('button',{name:'确认删除'}).click()
+      await region.getByText('已删除 2 份本机草稿。').waitFor()
+      assert.equal(await page.evaluate(keys=>keys.every(key=>localStorage.getItem(key)===null),[...keys,conflictKey]),true)
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),otherKey),raw('另一账号'))
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),hiddenKey),raw('同步云端',payload.content,cloud.id))
+      // A repeated confirmation after another tab has already removed
+      // the same exact snapshot is harmless and never deletes a different key.
+      await page.evaluate(([key,value])=>{localStorage.setItem(key,value);window.dispatchEvent(new Event('focus'))},[keys[0],raw('再次确认')])
+      await region.getByRole('button',{name:'完成',exact:true}).click()
+      await region.getByText('再次确认',{exact:true}).waitFor()
+      await region.getByRole('button',{name:'删除',exact:true}).click()
+      await page.evaluate(key=>localStorage.removeItem(key),keys[0])
+      await page.getByRole('dialog',{name:'确认删除这份本机草稿？'}).getByRole('button',{name:'确认删除'}).click()
+      await region.getByText('已删除 1 份本机草稿。').waitFor()
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),otherKey),raw('另一账号'))
+      assert.equal(requests,0)
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+      await ctx.close()
+    }finally{await browser.close()}
+  }
 })

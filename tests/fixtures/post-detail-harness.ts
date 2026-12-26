@@ -68,6 +68,7 @@ export function productionCss(): Promise<string> {
         'components/PostRepliesSection.tsx',
         'components/PostCreateForm.tsx',
         'components/DraftLifecycleBox.tsx',
+        'components/DraftBox.tsx',
         'components/posts/PostComposerPreview.tsx',
         'components/UserLocationPicker.tsx',
         'app/admin/feedback/AdminFeedbackPanel.tsx',

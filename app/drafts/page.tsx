@@ -72,7 +72,7 @@ export default async function DraftsPage() {
         </div>
       </section>
       {!lifecycle && draftLifecycleEnabled() && <DraftLifecycleOptIn />}
-      {lifecycle ? <DraftLifecycleBox key={user.id} userId={user.id} /> : <DraftBox initialDraft={draft} userId={user.id} key={draft?.id + '-' + draft?.version} />}
+      {lifecycle ? <DraftLifecycleBox key={user.id} userId={user.id} /> : <DraftBox initialDraft={draft} userId={user.id} key={user.id + '-' + draft?.id + '-' + draft?.version} />}
     </main>
   )
 }
