@@ -19,7 +19,7 @@ function serviceError(error: unknown, operation: string) {
     {
       ok: false,
       data: null,
-      error: unavailable ? '登录服务暂时不可用，请稍后再试' : '抽奖服务暂时不可用，请稍后再试',
+      error: unavailable ? '登录服务暂时不可用，请稍后再试' : operation === 'post' ? '医生还未上班，请稍后再来' : '抽奖服务暂时不可用，请稍后再试',
     },
     { status: unavailable ? 503 : 500 },
   )
