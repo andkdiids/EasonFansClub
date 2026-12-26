@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import Module from 'node:module'
 import test from 'node:test'
 import type { PostModerationStatus } from '@prisma/client'
@@ -145,6 +146,15 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     assert.equal(await q.isPostReviewAggregationActive(), false)
     const oldPage = await listUnifiedNotificationsPage(admin, { canReview: true, category: 'review' })
     assert.ok(oldPage.items.some(n => n.id === legacy.id))
+    // Use the real dedicated migration ledger and actual Post/permission
+    // rows to exercise the same SELECT-only bootstrap preflight as production.
+    const gate = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/check-post-review-record-activation.ts', 'aggregate'], {
+      encoding: 'utf8', timeout: 20_000, env: { ...process.env, DATABASE_URL: database! },
+    })
+    assert.equal(gate.status, 0, gate.stderr)
+    assert.match(gate.stdout, /POST_REVIEW_AGGREGATE_ACTIVATION_UNPROCESSED=1/)
+    assert.match(gate.stdout, /POST_REVIEW_AGGREGATE_ACTIVATION_PENDING=1/)
+    assert.match(gate.stdout, /POST_REVIEW_AGGREGATE_ACTIVATION_REVIEWERS=2/)
     process.env.POST_REVIEW_AGGREGATE_ENABLED = 'true'
     assert.equal(await q.isPostReviewAggregationActive(), false)
     await drain()
