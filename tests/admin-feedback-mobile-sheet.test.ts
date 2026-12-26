@@ -9,9 +9,9 @@ const styles = read('app/globals.css')
 test('移动端点击完整反馈卡片会立即打开详情 Sheet 并显示加载状态', () => {
   assert.match(panel, /onClick=\{\(\) => openFeedbackDetail\(item\.id\)\}/)
   assert.match(panel, /setMobileDetailOpen\(true\)/)
-  assert.match(panel, /data-mobile-open=\{mobileDetailOpen \? 'true' : 'false'\}/)
+  assert.match(panel, /data-mobile-open=\{mobileSheetOpen \? 'true' : 'false'\}/)
   assert.match(panel, /加载反馈详情中\.\.\./)
-  assert.match(panel, /role="dialog"/)
+  assert.match(panel, /role=\{mobileSheetOpen \? 'dialog' : 'region'\}/)
 })
 
 test('详情请求按当前选中 ID 防止旧反馈覆盖新反馈', () => {
@@ -22,9 +22,9 @@ test('详情请求按当前选中 ID 防止旧反馈覆盖新反馈', () => {
 })
 
 test('详情关闭保留列表滚动位置，并支持遮罩、返回按钮、Esc 与 Android 返回键', () => {
-  assert.match(panel, /savedScrollYRef = useRef<number \| null>\(null\)/)
-  assert.match(panel, /body\.style\.position = 'fixed'/)
-  assert.match(panel, /window\.scrollTo\(\{ top: restoreScrollY, behavior: 'auto' \}\)/)
+  assert.match(panel, /data-freeze-background-document=\{mobileSheetOpen \? '' : undefined\}/)
+  assert.doesNotMatch(panel, /body\.style\.(position|overflow)\s*=/)
+  assert.match(panel, /previousFocus\.focus\(\{ preventScroll: true \}\)/)
   assert.match(panel, /window\.history\.pushState\(\{ \.\.\.historyState, ecfcAdminFeedbackSheet: true \}/)
   assert.match(panel, /window\.addEventListener\('popstate', onPopState\)/)
   assert.match(panel, /if \(event\.key === 'Escape'\) requestCloseMobileDetail\(\)/)
@@ -91,6 +91,9 @@ test('移动端详情层高于底部导航并处理左右、底部 safe-area', (
 
 test('桌面端继续使用原有列表加详情双栏，弹层固定规则只在移动断点启用', () => {
   assert.match(panel, /grid gap-5 md:grid-cols-\[380px_1fr\]/)
+  assert.match(panel, /useSyncExternalStore\(subscribeMobileViewport, isMobileViewport, \(\) => false\)/)
+  assert.match(panel, /const mobileSheetOpen = isMobile && mobileDetailOpen/)
+  assert.match(panel, /aria-modal=\{mobileSheetOpen \? true : undefined\}/)
   assert.match(styles, /@media \(max-width:767px\) \{[\s\S]*admin-feedback-detail-shell\[data-mobile-open='true'\]\s*\{ position:fixed;/)
   assert.match(styles, /\.admin-feedback-detail-shell \{ min-width:0; \}/)
 })

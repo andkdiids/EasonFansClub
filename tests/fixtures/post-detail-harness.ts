@@ -70,6 +70,9 @@ export function productionCss(): Promise<string> {
         'components/DraftLifecycleBox.tsx',
         'components/posts/PostComposerPreview.tsx',
         'components/UserLocationPicker.tsx',
+        'app/admin/feedback/AdminFeedbackPanel.tsx',
+        'components/ui/Pagination.tsx',
+        'components/ReplyLengthCounter.tsx',
       ].join(','),
     ], { cwd: process.cwd(), maxBuffer: 32 * 1024 * 1024 })
     // The app layout loads this alongside globals.css. Fixtures mount the real

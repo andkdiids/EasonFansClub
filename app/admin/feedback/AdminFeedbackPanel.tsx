@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { ImageViewer } from '@/components/ImageViewer'
 import { ReplyLengthCounter } from '@/components/ReplyLengthCounter'
 import { Pagination } from '@/components/ui/Pagination'
@@ -48,6 +48,17 @@ const typeOptions = [
 ]
 
 const FEEDBACK_PAGE_SIZE = 20
+const mobileViewportQuery = '(max-width: 767px)'
+const isMobileViewport = () => window.matchMedia(mobileViewportQuery).matches
+function subscribeMobileViewport(change: () => void) {
+  const media = window.matchMedia(mobileViewportQuery)
+  if (typeof media.addEventListener === 'function') {
+    media.addEventListener('change', change)
+    return () => media.removeEventListener('change', change)
+  }
+  media.addListener?.(change)
+  return () => media.removeListener?.(change)
+}
 
 function formatTime(value?: string | null) {
   if (!value) return '暂无'
@@ -74,20 +85,25 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
   const detailRequestIdRef = useRef(0)
   const mobileSheetHistoryPushedRef = useRef(false)
   const previousHistoryStateRef = useRef<unknown>(null)
-  const savedScrollYRef = useRef<number | null>(null)
+  const mobileBackRef = useRef<HTMLButtonElement>(null)
   const replyDraftRef = useRef('')
-  const mobileDetailOpenRef = useRef(Boolean(initialFeedbackId))
+  const mobileDetailOpenRef = useRef(false)
   const actionBusyRef = useRef(false)
 
   const actionBusy = replying || updatingStatus
+  // The desktop detail is an inline region, not an overlay. Mark only a
+  // truly visible mobile sheet as modal so shared scroll locking never
+  // freezes the desktop list or reply panel.
+  const isMobile = useSyncExternalStore(subscribeMobileViewport, isMobileViewport, () => false)
+  const mobileSheetOpen = isMobile && mobileDetailOpen
 
   useEffect(() => {
     replyDraftRef.current = reply
   }, [reply])
 
   useEffect(() => {
-    mobileDetailOpenRef.current = mobileDetailOpen
-  }, [mobileDetailOpen])
+    mobileDetailOpenRef.current = mobileSheetOpen
+  }, [mobileSheetOpen])
 
   useEffect(() => {
     actionBusyRef.current = actionBusy
@@ -105,24 +121,13 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
   }, [])
 
   useEffect(() => {
-    if (!mobileDetailOpen) return
+    if (!mobileSheetOpen) return
 
-    const media = window.matchMedia('(max-width: 767px)')
-    if (!media.matches) return
-
-    const body = document.body
-    const savedScrollY = window.scrollY
-    const previousBodyStyle = {
-      position: body.style.position,
-      top: body.style.top,
-      left: body.style.left,
-      right: body.style.right,
-      width: body.style.width,
-      overflow: body.style.overflow,
-    }
-    savedScrollYRef.current = savedScrollY
+    // OverlayScrollBoundaries owns document freezing/restoration while the
+    // real modal is visible; a second fixed-body lock would capture a reset
+    // scroll offset and fight its cleanup.
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     previousHistoryStateRef.current = window.history.state
-
     const historyState = window.history.state && typeof window.history.state === 'object'
       ? window.history.state
       : {}
@@ -131,16 +136,7 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
       mobileSheetHistoryPushedRef.current = true
     }
 
-    body.style.position = 'fixed'
-    body.style.top = `-${savedScrollY}px`
-    body.style.left = '0'
-    body.style.right = '0'
-    body.style.width = '100%'
-    body.style.overflow = 'hidden'
-
-    const closeOnDesktopResize = () => {
-      if (!media.matches) requestCloseMobileDetail()
-    }
+    mobileBackRef.current?.focus({ preventScroll: true })
     const onPopState = () => {
       if (!mobileSheetHistoryPushedRef.current) return
       if (window.history.state?.ecfcAdminFeedbackSheet) return
@@ -151,30 +147,23 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
       if (event.key === 'Escape') requestCloseMobileDetail()
     }
 
-    media.addEventListener('change', closeOnDesktopResize)
     window.addEventListener('popstate', onPopState)
     window.addEventListener('keydown', onEscape)
 
     return () => {
-      media.removeEventListener('change', closeOnDesktopResize)
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('keydown', onEscape)
       if (mobileSheetHistoryPushedRef.current && window.history.state?.ecfcAdminFeedbackSheet) {
         mobileSheetHistoryPushedRef.current = false
-        window.history.replaceState(previousHistoryStateRef.current, '')
+        // A viewport resize keeps the selected feedback and unsent reply
+        // inline; remove the synthetic sheet entry instead of prompting.
+        if (!isMobileViewport()) window.history.go(-1)
+        else window.history.replaceState(previousHistoryStateRef.current, '')
       }
-      body.style.position = previousBodyStyle.position
-      body.style.top = previousBodyStyle.top
-      body.style.left = previousBodyStyle.left
-      body.style.right = previousBodyStyle.right
-      body.style.width = previousBodyStyle.width
-      body.style.overflow = previousBodyStyle.overflow
-      const restoreScrollY = savedScrollYRef.current
-      if (restoreScrollY !== null) window.scrollTo({ top: restoreScrollY, behavior: 'auto' })
-      savedScrollYRef.current = null
       previousHistoryStateRef.current = null
+      if (isMobileViewport() && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
     }
-  }, [mobileDetailOpen, requestCloseMobileDetail])
+  }, [mobileSheetOpen, requestCloseMobileDetail])
 
   useEffect(() => {
     loadList()
@@ -374,20 +363,21 @@ export function AdminFeedbackPanel({ initialFeedbackId }: { initialFeedbackId?: 
         <button
           type="button"
           className="admin-feedback-detail-backdrop"
-          data-open={mobileDetailOpen ? 'true' : 'false'}
+          data-open={mobileSheetOpen ? 'true' : 'false'}
           aria-label="关闭反馈详情"
           onClick={requestCloseMobileDetail}
         />
 
         <section
           className="admin-feedback-detail-shell rounded-[24px] border border-sky-100 bg-white/88 p-5 shadow-sm"
-          data-mobile-open={mobileDetailOpen ? 'true' : 'false'}
-          role="dialog"
-          aria-modal={mobileDetailOpen ? true : undefined}
+          data-mobile-open={mobileSheetOpen ? 'true' : 'false'}
+          role={mobileSheetOpen ? 'dialog' : 'region'}
+          aria-modal={mobileSheetOpen ? true : undefined}
+          data-freeze-background-document={mobileSheetOpen ? '' : undefined}
           aria-label="反馈详情"
         >
           <header className="admin-feedback-mobile-header">
-            <button type="button" onClick={requestCloseMobileDetail} disabled={actionBusy} className="admin-feedback-mobile-back" aria-label="返回反馈列表">‹ 返回</button>
+            <button ref={mobileBackRef} type="button" onClick={requestCloseMobileDetail} disabled={actionBusy} className="admin-feedback-mobile-back" aria-label="返回反馈列表">‹ 返回</button>
             <strong>反馈详情</strong>
             <button type="button" onClick={requestCloseMobileDetail} disabled={actionBusy} className="admin-feedback-mobile-close" aria-label="关闭反馈详情">×</button>
           </header>
