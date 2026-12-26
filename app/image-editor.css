@@ -1,0 +1,52 @@
+
+/* The editing workspace is deliberately dark in both site themes. Avoid
+   legacy bg-white utilities and their page-wide palette overrides. */
+.ecfc-image-editor { box-sizing:border-box; display:flex; flex-direction:column; min-width:0; min-height:0; max-width:100%; min-inline-size:0; max-inline-size:100%; color:#f4f7fb; background:#111722; color-scheme:dark; }
+.ecfc-image-editor > :is(header,main,footer,.ecfc-image-editor-strip) { box-sizing:border-box; min-width:0; max-width:100%; }
+.ecfc-image-editor-inline { width:100%; border:1px solid #354050; border-radius:8px; overflow:hidden; }
+.ecfc-image-editor-overlay { position:fixed; inset:0; z-index:100200; }
+.ecfc-image-editor .ecfc-image-editor-header { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:6px; padding:6px 10px; flex:none; min-width:0; border-bottom:1px solid #354050; background:#202a39; color:#f4f7fb; }
+.ecfc-image-editor-header strong { font-size:14px; font-weight:800; white-space:nowrap; }
+.ecfc-image-editor-header button { min-width:0; min-height:40px; padding:0 10px; font-size:13px; font-weight:750; white-space:nowrap; border-radius:6px; }
+.ecfc-image-editor .ecfc-image-editor-cancel { justify-self:start; color:#e1e8f0 !important; background:#293544 !important; border:1px solid #59677a !important; }
+.ecfc-image-editor .ecfc-image-editor-done { justify-self:end; color:#fff !important; background:#0369a1 !important; border:1px solid #56b9f1 !important; }
+.ecfc-image-editor .ecfc-image-editor-cancel:hover,.ecfc-image-editor .ecfc-image-editor-cancel:focus-visible { background:#384a61 !important; }
+.ecfc-image-editor .ecfc-image-editor-done:hover,.ecfc-image-editor .ecfc-image-editor-done:focus-visible { background:#075985 !important; }
+.ecfc-image-editor-canvas-stage { position:relative; display:flex; flex:1 1 0; min-height:0; min-width:0; align-items:center; justify-content:center; overflow:hidden; padding:12px; background:#101620; }
+.ecfc-image-editor-inline .ecfc-image-editor-canvas-stage { flex:none; height:clamp(9rem,35vh,22rem); height:clamp(9rem,35dvh,22rem); }
+.ecfc-image-editor-canvas { display:block; flex:0 1 auto; min-width:0; min-height:0; max-width:100%; max-height:100%; object-fit:contain; background:#000; }
+.ecfc-image-editor-history-controls { position:absolute; top:8px; right:8px; z-index:20; display:flex; gap:5px; pointer-events:none; }
+.ecfc-image-editor .ecfc-image-editor-icon-button { display:grid; place-items:center; width:36px; height:36px; min-width:0; border:1px solid #58667a !important; border-radius:6px; background:#202a39 !important; color:#f4f7fb !important; pointer-events:auto; }
+.ecfc-image-editor [data-image-editor-floating-delete] { color:#feb2b2 !important; }
+.ecfc-image-editor .ecfc-image-editor-strip { min-width:0; max-width:100%; background:#202a39; color:#e5edf6; padding:3px 7px; border-top:1px solid #354050; }
+.ecfc-image-editor .ecfc-image-editor-footer { flex:none; min-width:0; max-width:100%; background:#202a39; color:#e5edf6; border-top:1px solid #354050; padding-bottom:env(safe-area-inset-bottom,0px); }
+.ecfc-image-editor-overlay .ecfc-image-editor-footer { max-height:48vh; max-height:48dvh; overflow-y:auto; }
+.ecfc-image-editor-tools { box-sizing:border-box; display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:5px; width:min(100%,26rem); margin-inline:auto; min-width:0; max-width:100%; padding:7px; }
+.ecfc-image-editor .ecfc-image-editor-tool-button,.ecfc-image-editor .ecfc-image-editor-parameter-button,.ecfc-image-editor .ecfc-image-editor-reset { display:flex; align-items:center; justify-content:center; min-width:0; min-height:36px; border:1px solid #556579 !important; border-radius:6px; color:#eaf1fa !important; background:#303e50 !important; font-weight:750; }
+.ecfc-image-editor .ecfc-image-editor-tool-button { padding:4px; }
+.ecfc-image-editor-tool-icon { width:21px; height:21px; flex:none; }
+.ecfc-image-editor .ecfc-image-editor-tool-button[aria-pressed=true] { background:#075985 !important; border-color:#7dd3fc !important; color:#fff !important; }
+.ecfc-image-editor .ecfc-image-editor-icon-button:not(:disabled):hover,.ecfc-image-editor .ecfc-image-editor-tool-button:not(:disabled):hover,.ecfc-image-editor .ecfc-image-editor-parameter-button:not(:disabled):hover,.ecfc-image-editor .ecfc-image-editor-reset:not(:disabled):hover { background:#405067 !important; }
+.ecfc-image-editor .ecfc-image-editor-tool-button[aria-pressed=true]:not(:disabled):hover { background:#0369a1 !important; }
+.ecfc-image-editor button:focus-visible,.ecfc-image-editor input:focus-visible,.ecfc-image-editor select:focus-visible { outline:2px solid #7dd3fc; outline-offset:2px; }
+.ecfc-image-editor button:disabled { opacity:.42; cursor:not-allowed; }
+.ecfc-image-editor-parameters { box-sizing:border-box; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; min-width:0; max-width:100%; min-height:34px; padding:0 8px 6px; font-size:12px; font-weight:650; }
+.ecfc-image-editor-parameters > label { min-width:0; max-width:100%; flex-wrap:nowrap; }
+.ecfc-image-editor .ecfc-image-editor-parameters :is(span,label) { color:#d5dfea; }
+.ecfc-image-editor .ecfc-image-editor-parameters :is(input[type=range],input:not([type]),select) { min-width:0; max-width:100%; color:#f4f7fb !important; border-color:#59677a !important; background:#111a27 !important; accent-color:#38bdf8; }
+.ecfc-image-editor .ecfc-image-editor-parameters input[type=range] { width:clamp(4.5rem,22vw,7rem); }
+.ecfc-image-editor .ecfc-image-editor-select-input { min-height:32px; padding:3px 6px; }
+.ecfc-image-editor .ecfc-image-editor-parameter-button,.ecfc-image-editor .ecfc-image-editor-reset { padding:4px 9px; min-height:32px; font-size:12px; }
+.ecfc-image-editor .ecfc-image-editor-text-field { display:flex; align-items:center; gap:6px; flex:1 1 13rem; max-width:22rem; min-width:0; }
+.ecfc-image-editor .ecfc-image-editor-text-input { box-sizing:border-box; min-width:0; width:0; max-width:100%; flex:1 1 0; padding:5px 8px; min-height:32px; border:1px solid #59677a !important; }
+.ecfc-image-editor .ecfc-image-editor-text-input::placeholder { color:#b9c6d5 !important; }
+.ecfc-image-editor .ecfc-image-editor-swatch { width:25px; height:25px; flex:none; border:2px solid #8999aa !important; border-radius:5px; }
+.ecfc-image-editor .ecfc-image-editor-swatch[aria-pressed=true] { outline:2px solid #7dd3fc; outline-offset:1px; }
+.ecfc-image-editor-reset-row { display:flex; justify-content:center; padding:4px 8px 6px; border-top:1px solid #354050; }
+.ecfc-image-editor .ecfc-image-editor-reset { color:#ffe6ac !important; border-color:#a88b52 !important; }
+@media (min-width:640px) {
+  .ecfc-image-editor-canvas-stage { padding:24px; }
+}
+@media (max-width:359px) {
+  .ecfc-image-editor-tools { grid-template-columns:repeat(4,minmax(0,1fr)); width:min(100%,15rem); }
+}
