@@ -1,10 +1,12 @@
 .screen {
+  min-height: 100vh;
   min-height: 100svh;
   box-sizing: border-box;
   display: grid;
   place-items: center;
   position: relative;
   isolation: isolate;
+  overflow: hidden;
   overflow: clip;
   padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
   color: #f8dfc8;
@@ -35,13 +37,14 @@
 }
 
 .stage {
-  --card-length: clamp(234px, 51svh, 408px);
-  --pocket-mouth: clamp(40px, 7svh, 58px);
-  --packet-length: clamp(352px, 62svh, 520px);
+  --card-length: clamp(234px, 51vh, 408px);
+  --pocket-mouth: clamp(40px, 7vh, 58px);
+  --packet-length: clamp(352px, 62vh, 520px);
   width: min(100%, 306px);
   position: relative;
   display: grid;
   justify-items: center;
+  padding: clamp(45px, 8vh, 64px) 0;
   padding: clamp(45px, 8svh, 64px) 0;
 }
 
@@ -78,7 +81,7 @@
   --edge: #651525;
   --paper: #ba3845;
   --shade: #7a202e;
-  --hinge: clamp(72px, 12svh, 96px);
+  --hinge: clamp(72px, 12vh, 96px);
   position: relative;
   box-sizing: border-box;
   width: 100%;
@@ -433,3 +436,14 @@
 .pageBack:focus-visible { outline:1px solid currentColor; outline-offset:-3px; border-radius:5px; }
 .pageBack:active { transform:scale(.96); }
 @media (prefers-reduced-motion: reduce) { .pageBack { transition:none; } }
+
+/* Custom properties accept unknown unit tokens even on older iOS. Only
+ * override the vh dimensions after checking actual small-viewport support. */
+@supports (height: 100svh) {
+  .stage {
+    --card-length: clamp(234px, 51svh, 408px);
+    --pocket-mouth: clamp(40px, 7svh, 58px);
+    --packet-length: clamp(352px, 62svh, 520px);
+  }
+  .envelope { --hinge: clamp(72px, 12svh, 96px); }
+}
