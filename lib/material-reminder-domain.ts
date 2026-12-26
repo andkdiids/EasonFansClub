@@ -62,7 +62,7 @@ export function materialReminderWindow(material:MaterialReminderMaterial,config:
   // Inclusive original exchange deadline; store the reminder end as exclusive.
   const endExclusive=Math.min(midnight+(config.endOffsetMinutes??REMINDER_DAY_MINUTES)*REMINDER_MINUTE_MS,schedule.end.getTime()+1)
   const displayEndAt=new Date(endExclusive-1)
-  const state:ReminderState=!config.enabled||material.status!=='PUBLISHED'||!material.publishedAt
+  const state:ReminderState=!config.enabled||material.status!=='PUBLISHED'||!material.publishedAt||material.publishedAt>now
     ? 'DISABLED'
     : config.stoppedForDate===redemptionDate||endExclusive<=displayStartAt.getTime()||now.getTime()>=endExclusive
       ? 'ENDED'
