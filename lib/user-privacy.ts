@@ -6,6 +6,7 @@ export * from '@/lib/user-privacy-types'
 export const USER_PRIVACY_SELECT = {
   showCheckInHistory: true,
   showCheckInMessages: true,
+  profileCheckInMessageWindow: true,
   showPosts: true,
   profilePostWindow: true,
   showComments: true,
@@ -20,6 +21,7 @@ export const USER_PRIVACY_SELECT = {
 const HIDDEN_USER_PRIVACY_SETTINGS: UserPrivacySettings = {
   showCheckInHistory: false,
   showCheckInMessages: false,
+  profileCheckInMessageWindow: 'ONLY_ME',
   showPosts: false,
   profilePostWindow: 'ONLY_ME',
   showComments: false,
