@@ -32,7 +32,7 @@ function assertSummary(event: RealtimeEvent, review: number, total: number) {
 
 test('actual WebSocket initial/change/reconnect summaries match authenticated HTTP review counts and isolate accounts', {
   skip: !database, timeout: 90_000,
-}, async (t) => {
+}, async () => {
   process.env.DATABASE_URL = database!
   process.env.AUTH_SECRET = process.env.JWT_SECRET = randomUUID() + randomUUID()
   let session: string | null = null
@@ -154,9 +154,14 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
     assertSummary(await adminNext, 1, expectedTotal(admin, 2))
     await getHttp(admin, 1, 2)
 
-    // Temporary permission store failure is not an authoritative zero.
+    // The CI QA database is a dedicated disposable loopback MySQL service,
+    // and this suite runs with --test-concurrency=1. Prisma delegates are
+    // dynamic proxies, so exercise a real missing-table error, not a mock.
+    assert.equal(isolated?.hostname, '127.0.0.1')
+    assert.equal(isolated?.pathname, '/ecfc_unread_qa')
+    assert.deepEqual(await prisma.$queryRawUnsafe('SELECT DATABASE() AS db'), [{ db: 'ecfc_unread_qa' }])
     invalidateAdminPermissionCache(admin)
-    const permissionFailure = t.mock.method(prisma.adminPermission, 'findMany', async () => { throw new Error('fixture permission lookup failed') })
+    await prisma.$executeRawUnsafe('RENAME TABLE `AdminPermission` TO `AdminPermission_review_summary_qa_hidden`')
     try {
       await login(admin)
       const badSummary = await httpSummary(new Request('https://ecfc.fans/api/notifications/unread-summary'))
@@ -167,10 +172,13 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
       publisher.emit(admin, 'notification')
       assert.equal((await hinted).type, 'notification-changed')
     } finally {
-      permissionFailure.mock.restore()
+      await prisma.$executeRawUnsafe('RENAME TABLE `AdminPermission_review_summary_qa_hidden` TO `AdminPermission`')
       invalidateAdminPermissionCache(admin)
     }
     await getHttp(admin, 1, 2)
+    const recovered = nextFrame(adminSocket)
+    publisher.emit(admin, 'notification')
+    assertSummary(await recovered, 1, expectedTotal(admin, 2))
 
     // Revocation and reconnect both re-resolve permissions, never another user's counts.
     await prisma.adminPermission.updateMany({ where: { userId: admin }, data: { enabled: false } })
