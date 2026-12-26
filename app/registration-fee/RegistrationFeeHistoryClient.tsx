@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
 import { RegistrationFeeHistoryFilters, RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
-import { getBeijingDateKey } from '@/lib/beijing-time'
+import { formatBeijingDateTimeMinute, getBeijingDateKey } from '@/lib/beijing-time'
 import {
   REGISTRATION_FEE_HISTORY_PAGE_SIZE,
   type RegistrationFeeBreakdown, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange,
@@ -32,8 +32,9 @@ type RegistrationFeeHistory = {
   snapshotAt?:string
   filter?: {range:RegistrationFeeHistoryRange;dateKey:string|null;category:RegistrationFeeCategoryFilter}
 }
-function formatTime(value: string) {
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hour12: false, timeZone:'Asia/Shanghai' }).format(new Date(value))
+const amountFormat = new Intl.NumberFormat('zh-CN')
+function scrollToSection(section:HTMLElement|null) {
+  section?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})
 }
 
 export function RegistrationFeeHistoryClient({ initialData }: { initialData: RegistrationFeeHistory }) {
@@ -43,6 +44,8 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
   const [category,setCategory]=useState<RegistrationFeeCategoryFilter>(initialData.filter?.category??'all')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const pageTop=useRef<HTMLElement|null>(null)
+  const ledgerStart=useRef<HTMLDivElement|null>(null)
   const customDateInput=useRef<HTMLInputElement|null>(null)
   const controller=useRef<AbortController|null>(null)
   const requestId=useRef(0)
@@ -71,6 +74,8 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
       if(id!==requestId.current)return
       const result=payload.data
       setData(previous=>({...result,summary:result.summary??(replace&&!keepSummary?null:previous.summary)}))
+      // Paging from the footer should land at the new ledger, not its bottom.
+      if(!replace&&page!==data.page)window.requestAnimationFrame(()=>{if(id===requestId.current)scrollToSection(ledgerStart.current)})
     }catch(loadError){
       if(id!==requestId.current)return
       if(replace)setData(previous=>({...previous,records:[]}))
@@ -89,9 +94,13 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
   }
 
   return (
-    <section className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
+    <main ref={pageTop} className="site-page-main flat-page registration-fee-history-page mx-auto px-4 py-6 sm:px-5 sm:py-8">
+    <section className="registration-fee-history-ledger">
       <div className="fee-history-page-header">
-        <h1>挂号费记录</h1>
+        <div className="fee-history-page-heading">
+          <Link className="fee-history-back" href="/checkin"><span aria-hidden="true">←</span> 返回每日挂号</Link>
+          <h1>挂号费记录</h1>
+        </div>
         <p>当前余额 <strong>{data.currentBalance}</strong></p>
       </div>
       <RegistrationFeeHistoryFilters category={category} range={range} dateKey={date}
@@ -101,25 +110,36 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
           onChange={event=>{if(event.target.value)selectRange('date',event.target.value)}}/>:null}/>
       <RegistrationFeeSourceSummary category={category} summary={data.summary??null} range={range} dateKey={date} onCategoryChange={selectCategory} loading={loading}/>
       {error ? <p className="mt-4 border border-[var(--danger)]/30 bg-[var(--surface-subtle)] px-3 py-2 text-sm font-bold text-[var(--danger)]" role="alert">{error} <button type="button" onClick={()=>void loadPage(1,range,date,category,true)}>重试</button></p> : null}
-      <div aria-busy={loading}>
-      {loading&&data.records.length>0&&<p className="fee-history-switch-notice" role="status">正在更新，以下为上次记录</p>}
-      {data.records.length ? (
-        <div className="fee-history-items mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]" data-switching={loading} aria-hidden={loading||undefined}>
-          {data.records.map((record) => (
-            <div key={record.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
-              <div className="min-w-0">
-                <p className="text-sm font-black text-[var(--foreground)]">{record.sourceLabel}</p>
-                {record.description ? <p className="mt-1 whitespace-pre-wrap break-words text-xs font-bold text-[var(--foreground-muted)]">{record.description}</p> : null}
-                <time dateTime={record.createdAt} className="mt-1 block text-[11px] font-bold text-[var(--foreground-muted)]">{formatTime(record.createdAt)}</time>
-              </div>
-              <span className={`max-w-[42%] shrink-0 break-all text-right text-sm font-bold tabular-nums ${record.amount >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{record.amount >= 0 ? '+' : ''}{record.amount}</span>
+      <div ref={ledgerStart} className="fee-ledger-content" aria-busy={loading}>
+        {loading&&data.records.length>0&&<p className="fee-history-switch-notice" role="status">正在更新，以下为上次记录</p>}
+        {data.records.length ? (
+          <div className="fee-history-items fee-ledger-table" role="table" aria-label="挂号费流水"
+            data-switching={loading} aria-hidden={loading||undefined}>
+            <div className="fee-ledger-row fee-ledger-column-head" role="row">
+              <span role="columnheader">交易类型 / 说明</span>
+              <span role="columnheader">发生时间</span>
+              <span role="columnheader">挂号费</span>
             </div>
-          ))}
-        </div>
-      ) : <p className="mt-4 border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm font-bold text-[var(--foreground-muted)]">{loading?'加载中…':error?'':'暂无挂号费记录。'}</p>}
+            {data.records.map((record) => (
+              <div key={record.id} className="fee-ledger-row fee-ledger-entry" role="row">
+                <div className="fee-ledger-copy" role="cell">
+                  <strong>{record.sourceLabel}</strong>
+                  {record.description ? <span>{record.description}</span> : null}
+                </div>
+                <time className="fee-ledger-time" role="cell" dateTime={record.createdAt}>{formatBeijingDateTimeMinute(record.createdAt)}</time>
+                <span role="cell" className={'fee-ledger-amount '+(record.amount>=0?'fee-amount-positive':'fee-amount-negative')}>
+                  {record.amount>=0?'+':''}{amountFormat.format(record.amount)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : <p className="mt-4 border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm font-bold text-[var(--foreground-muted)]">{loading?'加载中…':error?'':'暂无挂号费记录。'}</p>}
       </div>
-      {data.total > data.pageSize ? <Pagination currentPage={data.page} totalPages={data.totalPages} onPageChange={(page) => void loadPage(page)} disabled={loading} ariaLabel="挂号费记录分页" className="mt-5" /> : null}
-      <Link href="/checkin" className="mt-5 inline-flex min-h-10 items-center border border-[var(--border)] px-4 text-sm font-black text-[var(--primary)]">返回每日挂号</Link>
+      {(data.records.length>0||data.total>data.pageSize)&&<footer className="fee-ledger-footer">
+        {data.total > data.pageSize ? <Pagination currentPage={data.page} totalPages={data.totalPages} onPageChange={(page) => void loadPage(page)} disabled={loading} ariaLabel="挂号费记录分页" className="fee-ledger-pagination" /> : null}
+        <button type="button" className="fee-ledger-top" onClick={()=>scrollToSection(pageTop.current)}><span aria-hidden="true">↑</span> 返回顶部</button>
+      </footer>}
     </section>
+    </main>
   )
 }
