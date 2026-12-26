@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
-import { cancelOwnedVideoUpload, completeOwnedVideoUpload, initializeOwnedVideoUpload, listResumableVideoParts, permitOwnedVideoParts, reserveWebPostVideo } from '@/lib/web-post-video-repository'
+import { cancelOwnedVideoReservation, cancelOwnedVideoUpload, completeOwnedVideoUpload, initializeOwnedVideoUpload, listResumableVideoParts, permitOwnedVideoParts, reserveWebPostVideo } from '@/lib/web-post-video-repository'
 import { getPrivatePostVideoStorage } from '@/lib/web-post-video-storage'
 import { getActiveWebPostVideoPolicy, isWebPostVideoProcessorConfigured } from '@/lib/web-post-video-runtime'
 import { signalWebPostVideoWork } from '@/lib/web-post-video-wake'
@@ -71,6 +71,11 @@ export async function POST(request: Request) {
       const ready = await initializeOwnedVideoUpload(row.id, owner, storage)
       return NextResponse.json({id: ready.id, state: ready.state, partBytes: ready.partBytes, partCount: ready.partCount, expiresAt: ready.expiresAt}, {headers})
     }
+    if (data.action === 'cancel' && typeof data.requestId === 'string' && isInteger(data.bytes) && data.asset === undefined) {
+      const state = await cancelOwnedVideoReservation(owner, {requestId: data.requestId, bytes: data.bytes}, policy)
+      if (state === 'CLEANUP') void signalWebPostVideoWork()
+      return NextResponse.json({state}, {headers})
+    }
     if (typeof data.asset !== 'string' || !idPattern.test(data.asset)) return fail('上传参数不正确', 400)
     if (data.action === 'parts' && Array.isArray(data.numbers) && data.numbers.length > 0 && data.numbers.length <= 4 && data.numbers.every(isInteger)
         && new Set(data.numbers).size === data.numbers.length) {
@@ -82,7 +87,9 @@ export async function POST(request: Request) {
       return NextResponse.json({uploadedParts}, {headers})
     }
     if (data.action === 'cancel') {
-      return NextResponse.json({state: await cancelOwnedVideoUpload(data.asset, owner)}, {headers})
+      const state = await cancelOwnedVideoUpload(data.asset, owner)
+      if (state === 'CLEANUP') void signalWebPostVideoWork()
+      return NextResponse.json({state}, {headers})
     }
     if (data.action === 'complete') {
       const trim = isInteger(data.startMs) && isInteger(data.endMs) ? {startMs: data.startMs, endMs: data.endMs}

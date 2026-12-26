@@ -18,6 +18,8 @@ test('mobile video stage has one preview and retries the real selected file in p
   const css = await productionCss() + '\n' + bundle.css.replace(/:global\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, '$1')
   const origin = 'http://localhost:19473'
   const asset = 'f60d70fc-46b2-4a43-a609-cf0b347601ea'
+  const failedAsset = 'd5a5c89b-0069-4d91-a259-a52344d3778d'
+  const replacement = 'd5a5c89b-0069-4d91-a259-a52344d3778e'
   const cos = 'https://fixture-1234567890.cos.ap-test.myqcloud.com/clip'
   const browser = await chromium.launch()
   try {
@@ -40,17 +42,22 @@ test('mobile video stage has one preview and retries the real selected file in p
           return route.fulfill({status:200,headers})
         })
         await context.route('**/api/media/post-video/upload**', async route => {
-          if (route.request().method() === 'GET') return route.fulfill({json:route.request().url().includes('?asset=')
-            ? {id:asset,state:'READY',durationMs:4000} : {enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}})
+          if (route.request().method() === 'GET') {
+            const requested = new URL(route.request().url()).searchParams.get('asset')
+            return route.fulfill({json:requested
+              ? requested === failedAsset ? {id:requested,state:'CLEANUP',failureCode:'PROCESSING_FAILED'} : {id:requested,state:'READY',durationMs:4000}
+              : {enabled:true,maxBytes:2_000_000,maxCount:3,maxDurationSeconds:15}})
+          }
           switch (route.request().postDataJSON().action) {
             case 'reserve':
               if (++reserves === 1) { await gate; return route.fulfill({status:503,json:{message:'隔离上传故障'}}) }
-              return route.fulfill({json:{id:asset,state:'UPLOADING',partBytes:clip.length,partCount:1}})
+              return route.fulfill({json:{id:reserves === 3 ? failedAsset : reserves === 4 ? replacement : asset,
+                state:'UPLOADING',partBytes:clip.length,partCount:1}})
             case 'parts': return route.fulfill({json:{parts:[{number:1,method:'PUT',url:cos,bytes:clip.length}]}})
             case 'complete': {
               const request = route.request().postDataJSON()
               assert.equal(request.coverTimeMs, dark ? 1200 : null)
-              return route.fulfill({json:{state:'READY'}})
+              return route.fulfill({json:{state:request.asset === failedAsset ? 'QUEUED' : 'READY'}})
             }
             default: throw Error('Unexpected request')
           }
@@ -110,6 +117,29 @@ test('mobile video stage has one preview and retries the real selected file in p
         assert.equal(await page.locator('[contenteditable="true"]').first().innerText(),'真实视频失败和重试时，保留正文。')
         assert.equal(reserves,2)
         assert.equal(sent,1)
+        if (desktop) {
+          // Actual editor interaction: worker gives up processing, user drops the
+          // failed card, then chooses a new video without losing their existing work.
+          const selectClip = async (name: string) => {
+            const choosing = page.waitForEvent('filechooser')
+            await page.getByRole('button',{name:'图片/视频',exact:true}).click()
+            await (await choosing).setFiles({name,mimeType:'video/mp4',buffer:clip})
+            await coverDialog.waitFor()
+            await coverDialog.getByRole('button',{name:'确定',exact:true}).click()
+            await coverDialog.waitFor({state:'detached'})
+          }
+          await selectClip('processing-fails.mp4')
+          const failed = page.locator('figure[aria-label="草稿视频"]').filter({hasText:'视频未处理完成，请移除后重新选择'})
+          await failed.waitFor()
+          await failed.getByRole('button',{name:'移除视频'}).click()
+          await failed.waitFor({state:'detached'})
+          await selectClip('replacement-video.mp4')
+          await page.waitForFunction(() => document.querySelectorAll('figure[aria-label="待发布视频"]').length === 2)
+          assert.equal(reserves,4)
+          assert.equal(sent,3)
+          assert.equal(await title.inputValue(),'等待上传不应丢失标题')
+          assert.equal(await page.locator('[contenteditable="true"]').first().innerText(),'真实视频失败和重试时，保留正文。')
+        }
       } finally { await context.close() }
     }
   } finally { await browser.close() }

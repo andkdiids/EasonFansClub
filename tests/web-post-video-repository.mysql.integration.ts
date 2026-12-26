@@ -9,7 +9,7 @@ if (process.env.DATABASE_URL !== localUrl || process.env.WEB_POST_VIDEO_MYSQL_QA
 
 test('video upload reservation and background lease are atomic in disposable MySQL', async () => {
   const { prisma } = await import('../lib/prisma')
-  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, finishWebPostVideo, listResumableVideoParts, cancelOwnedVideoUpload } =
+  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, finishWebPostVideo, listResumableVideoParts, cancelOwnedVideoUpload, cancelOwnedVideoReservation, assertWebPostVideoUploadCapacity } =
     await import('../lib/web-post-video-repository')
   const policy = {enabled: true, maxDurationSeconds: 15 as const, maxBytes: 1024, maxCount: 1, maxPixels: 2_000_000, maxFrameRate: 60, maxConcurrentUploads: 1, maxReservedUploadBytes: 1024}
   const owner = 'fixture-video-owner'
@@ -120,6 +120,74 @@ test('video upload reservation and background lease are atomic in disposable MyS
     assert.equal(retained?.uploadId, null)
     assert.equal(await completeOwnedVideoUpload(published.id, owner, null, policy, storage), 'READY')
     assert.equal(await cleanupOneWebPostVideo(provider, due), 'idle')
+
+    // A permanently retained, failed submission (including a soft-deleted held post)
+    // must not occupy slots or bytes forever. This reproduces both production blockers.
+    const failedIds = [randomUUID(), randomUUID()]
+    for (const id of failedIds) {
+      await prisma.webPostVideoAsset.create({data: {
+        id, ownerId: owner, requestId: randomUUID(), state: 'CLEANUP',
+        rawKey: 'web-post-video/raw/' + id, reservedBytes: 512, partBytes: 512, partCount: 1,
+        uploadId: 'retained-failed-source', failureCode: 'PROCESSING_FAILED', attempts: 4,
+        consumedByPostId: 'fixture-deleted-held-post-' + id, expiresAt: new Date(0), nextAttemptAt: new Date(0),
+      }})
+    }
+    const before = await prisma.webPostVideoAsset.findMany({where: {id: {in: failedIds}}, orderBy: {id: 'asc'}})
+    const full = {requestId: randomUUID(), bytes: 1024}
+    const newUpload = await reserveWebPostVideo(owner, full, policy)
+    assert.equal((await reserveWebPostVideo(owner, full, policy)).id, newUpload.id)
+    assert.equal(newUpload.state, 'INITIALIZING')
+    await assert.rejects(reserveWebPostVideo(owner, {requestId: randomUUID(), bytes: 1}, policy), /upload_quota/)
+    // Retrying a retained source cannot exceed the same active quota.
+    const {lockComposerOwner} = await import('../lib/post-composer-lifecycle')
+    await assert.rejects(prisma.$transaction(async tx => {
+      await lockComposerOwner(tx, owner)
+      await assertWebPostVideoUploadCapacity(tx, owner, 512, policy)
+    }), /upload_quota/)
+    await assert.rejects(cancelOwnedVideoUpload(failedIds[0], other), /video_unavailable/)
+    assert.equal(await cancelOwnedVideoUpload(failedIds[0], owner), 'CLEANUP')
+    assert.deepEqual(await prisma.webPostVideoAsset.findMany({where: {id: {in: failedIds}}, orderBy: {id: 'asc'}}), before)
+
+    // Reserve response lost: cancel with the same request id, including when
+    // cancellation races ahead of the first reserve. Never resurrect a cancelled upload.
+    let releaseInitialize!: () => void
+    let enteredInitialize!: () => void
+    const entered = new Promise<void>(resolve => { enteredInitialize = resolve })
+    let abortedSession = 0
+    const initialising = initializeOwnedVideoUpload(newUpload.id, owner, {
+      initializePrivate: async () => {
+        enteredInitialize()
+        await new Promise<void>(resolve => {releaseInitialize = resolve})
+        return 'late-storage-session'
+      },
+      abort: async (key, uploadId) => {
+        assert.equal(key, newUpload.rawKey)
+        assert.equal(uploadId, 'late-storage-session')
+        abortedSession++
+      },
+    })
+    await entered
+    const rejectLate = assert.rejects(initialising, /video_initialization_lease_lost/)
+    try {
+      assert.equal(await cancelOwnedVideoReservation(owner, full, policy), 'CLEANUP')
+      assert.equal(await cancelOwnedVideoReservation(owner, full, policy), 'CLEANUP')
+      const cancelling = await prisma.webPostVideoAsset.findUniqueOrThrow({where: {id: newUpload.id}})
+      assert.ok(cancelling.leaseUntil && cancelling.leaseUntil > new Date())
+    } finally {releaseInitialize()}
+    await rejectLate
+    assert.equal(abortedSession, 1)
+    assert.equal((await reserveWebPostVideo(owner, full, policy)).state, 'CLEANUP')
+    const late = {requestId: randomUUID(), bytes: 32}
+    assert.equal(await cancelOwnedVideoReservation(owner, late, policy), 'CLEANED')
+    assert.equal(await cancelOwnedVideoReservation(owner, late, policy), 'CLEANED')
+    const receipt = await reserveWebPostVideo(owner, late, policy)
+    assert.equal(receipt.state, 'CLEANED')
+    assert.equal(receipt.uploadId, null)
+    await assert.rejects(reserveWebPostVideo(owner, {...late, bytes:33}, policy), /video_request_conflict/)
+    assert.equal(await cancelOwnedVideoReservation(other, late, policy), 'CLEANED')
+    const independent = await reserveWebPostVideo(other, late, policy)
+    assert.notEqual(independent.id, receipt.id)
+    assert.equal(independent.state, 'CLEANED')
   } finally {
     await prisma.$disconnect()
   }

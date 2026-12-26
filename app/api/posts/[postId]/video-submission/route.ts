@@ -5,6 +5,8 @@ import {rejectInvalidRequestOrigin, resolveRequestAuth, unauthenticatedResponse}
 import {getActiveWebPostVideoPolicy} from '@/lib/web-post-video-runtime'
 import {parseRequestedWebPostVideoIds} from '@/lib/web-post-video-references'
 import {VideoPolicyError} from '@/lib/web-post-video-policy'
+import {lockComposerOwner} from '@/lib/post-composer-lifecycle'
+import {assertWebPostVideoUploadCapacity} from '@/lib/web-post-video-repository'
 
 type Params = {params: Promise<{postId: string}>}
 const headers = {'Cache-Control': 'private, no-store'}
@@ -67,6 +69,9 @@ export async function PATCH(request: Request, {params}: Params) {
   const now = new Date()
   try {
     await prisma.$transaction(async (tx) => {
+      // Reactivating a retained failed source consumes capacity again. Serialize
+      // the retry with other uploads and with the draft-aware submission worker.
+      await lockComposerOwner(tx, ownerId)
       const claim = await tx.webPostVideoSubmission.updateMany({where: {postId, state: 'FAILED',
         Post: {is: {authorId: ownerId, status: 'DRAFT', publicationStatus: 'WAITING_REVIEW', isDeleted: false, visibility: post.visibility}}},
       data: {state: 'PROCESSING', nextCheckAt: now}})
@@ -76,9 +81,12 @@ export async function PATCH(request: Request, {params}: Params) {
       if (!ids.includes(assetId) || (replacement && ids.includes(replacement))) throw new VideoPolicyError('wrong_video')
       const failedSource = {id: assetId, ownerId, consumedByPostId: postId, state: {in: ['CLEANUP', 'CLEANED', 'READY']},
         OR: [{leaseUntil: null}, {leaseUntil: {lte: now}}]}
-      if (action === 'retry') {
-        const updated = await tx.webPostVideoAsset.updateMany({where: {...failedSource, state: 'CLEANUP',
-          failureCode: 'PROCESSING_FAILED', uploadId: {not: null}}, data: {
+      if (action === 'retry' && policy?.enabled) {
+        const retryable = {...failedSource, state: 'CLEANUP', failureCode: 'PROCESSING_FAILED', uploadId: {not: null}}
+        const source = await tx.webPostVideoAsset.findFirst({where: retryable, select: {reservedBytes: true}})
+        if (!source) throw new VideoPolicyError('unavailable_asset')
+        await assertWebPostVideoUploadCapacity(tx, ownerId, source.reservedBytes, policy)
+        const updated = await tx.webPostVideoAsset.updateMany({where: retryable, data: {
           state: 'QUEUED', nextAttemptAt: now, attempts: 0, leaseUntil: null, leaseToken: null, failureCode: null,
         }})
         if (updated.count !== 1) throw new VideoPolicyError('unavailable_asset')
@@ -99,6 +107,9 @@ export async function PATCH(request: Request, {params}: Params) {
         data: {assetIds: ids.flatMap(id => id === assetId ? replacement ? [replacement] : [] : [id])}})
     })
   } catch (error) {
+    if (error instanceof VideoPolicyError && error.code === 'upload_quota') {
+      return NextResponse.json({message: '还有视频正在上传或处理中，请稍后重试'}, {status: 429, headers})
+    }
     if (error instanceof VideoPolicyError) return conflict()
     throw error
   }
