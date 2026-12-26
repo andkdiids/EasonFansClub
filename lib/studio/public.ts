@@ -121,8 +121,8 @@ export type PublicStudioProjectListOptions = Readonly<{
   viewerId?: string | null
 }>
 
-export async function listPublicStudioProjects(options: PublicStudioProjectListOptions = {}) {
-  const sort = options.sort === 'hot' ? 'hot' : 'latest'
+export async function listPublicStudioProjects(options: PublicStudioProjectListOptions = {}): Promise<{ projects: StudioGalleryProject[]; page: number; pageSize: number; total: number; hasMore: boolean; sort: StudioGallerySort; toolSlug: string | null }> {
+  const sort: StudioGallerySort = options.sort === 'hot' ? 'hot' : 'latest'
   const pageSize = normalizeGalleryPageSize(options.pageSize)
   const requestedPage = normalizeGalleryPage(options.page)
   const selectedTool = options.toolSlug && getStudioTool(options.toolSlug) ? options.toolSlug : null
