@@ -9,6 +9,8 @@ const legacyOwner = 'ecfcLegacyOwner'
 const legacyVersion = 'ecfcLegacyVersion'
 const id = '[a-zA-Z0-9_-]{1,191}'
 const protectedPaths = [
+  // The handler still independently verifies published public artwork and key bounds.
+  /^\/api\/badge-static$/,
   new RegExp('^/api/angel-gift/cd-preview/'+id+'/audio$'),
   new RegExp('^/api/music/songs/'+id+'/playback/audio$'),
   new RegExp('^/api/media/live-photo/'+id+'/(?:cover|video)$'),
