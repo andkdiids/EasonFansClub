@@ -11539,3 +11539,22 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .badge-showcase-backdrop { min-height:100vh; max-height:100vh; min-height:100dvh; max-height:100dvh; }
   .badge-showcase-dialog { max-height:calc(100vh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); max-height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); padding:20px 14px; overflow:hidden; }
 }
+
+.fee-history-page-dates{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;padding:10px 0}
+.fee-history-page-dates input,.fee-source-summary-filter select{min-width:0;min-height:30px;border:1px solid var(--border);border-radius:2px;color:var(--foreground);background:var(--surface);font:inherit;font-size:12px;padding:4px 8px}
+.fee-source-summary{min-width:0;flex:none;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface-subtle);text-align:center}
+.fee-source-summary-filter{display:flex;justify-content:center;align-items:center;gap:8px;margin-bottom:8px}
+.fee-source-summary-title{flex:none;font-size:11px;font-weight:900;color:var(--foreground-muted)}
+.fee-source-summary-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-items:center}
+.fee-source-summary-totals>div{min-width:0;padding:2px;display:grid;gap:3px;border-right:1px solid var(--border)}
+.fee-source-summary-totals>div:last-child{border:0}
+.fee-source-summary-totals span{font-size:11px;font-weight:850;color:var(--foreground-muted)}
+.fee-source-summary-totals strong{font-size:clamp(12px,3.6vw,19px);line-height:1.25;font-weight:950;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.fee-amount-positive{color:var(--success)}
+.fee-amount-negative{color:var(--danger)}
+.fee-source-summary-scope,.fee-source-summary-status{margin:5px 0;color:var(--foreground-muted);font-size:10px;font-weight:750;line-height:1.35}
+.fee-source-summary-chips{display:flex;gap:6px;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain;padding:4px 0;scrollbar-width:thin}
+.fee-source-summary-chip{flex:0 0 auto;min-width:76px;display:grid;gap:2px;justify-items:center;align-content:center;min-height:42px;padding:4px 8px;border:1px solid var(--border);border-radius:2px;background:var(--surface);color:var(--foreground);font-size:10px;font-weight:850;white-space:nowrap}
+.fee-source-summary-chip[aria-pressed=true]{border-color:var(--primary);background:var(--navigation-active)}
+.fee-source-summary-chip strong{font-size:13px;font-variant-numeric:tabular-nums}
+.fee-source-summary-chip small{font-size:9px}
