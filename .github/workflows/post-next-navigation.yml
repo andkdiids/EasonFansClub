@@ -1,0 +1,46 @@
+name: Post next navigation QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/posts/**/next/**'
+      - 'app/posts/**/page.tsx'
+      - 'components/ForumDiscoveryDetailTopbar.tsx'
+      - 'components/posts/PostNextButton.tsx'
+      - 'lib/post-next*.ts'
+      - 'lib/post-return-visit.ts'
+      - 'tests/post-next-navigation*.test.ts'
+      - '.github/workflows/post-next-navigation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-and-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: post-next-fixture-only
+          MYSQL_DATABASE: ecfc_post_next_qa
+        ports: ['33396:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:post-next-fixture-only@127.0.0.1:33396/ecfc_post_next_qa
+      POST_NEXT_ISOLATED_MYSQL_URL: mysql://root:post-next-fixture-only@127.0.0.1:33396/ecfc_post_next_qa
+      POST_NEXT_BROWSER_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-next-navigation.test.ts tests/post-next-navigation-admission.test.ts tests/post-next-navigation-browser.test.ts tests/post-next-navigation-mysql.test.ts

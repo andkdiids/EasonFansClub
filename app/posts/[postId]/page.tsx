@@ -1340,12 +1340,13 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
   )
 
   return (
-    <ForumDiscoveryDetailController hasReplyTarget={Boolean(focusId)}>
+    <ForumDiscoveryDetailController hasReplyTarget={Boolean(focusId)} postId={post.id}>
       <>
       <ForumDiscoveryDetailTopbar
         backHref={returnTo || undefined}
         fallbackHref={detailFallbackHref}
         author={authorIdentity}
+        next={user && canInteractWithPost && post.visibility === 'PUBLIC' ? { postId: post.id, viewerScope: 'viewer:' + user.id, returnTo } : null}
         share={canInteractWithPost ? { title: shareTitle, text: shareText, data: shareCardData } : null}
         management={canManagePost || canDeletePost || canEditPost || viewerIsAuthor ? {
           postId: post.id,

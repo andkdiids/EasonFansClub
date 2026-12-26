@@ -1,8 +1,11 @@
 // Ephemeral, tab-local return bookmarks. No feed rows or permissions are stored in history.
+import { publicListSource, normalizeNextPostIds, POST_NEXT_MAX_CAPTURED_IDS } from './post-next'
 type Entry = { key: string | null; index: number | null }
 type InnerScroll = { path: number[] | null; outsideShell: boolean; y: number; offset: number }
 type Visit = {
   source: string
+  listPostIds: string[]
+  nextScan: { postId: string; lastCheckedId: string } | null
   sourceEntry: Entry
   detail: string
   detailEntry: Entry | null
@@ -33,6 +36,7 @@ let serial = 0
 let departure: number | null = null
 let returned: number | null = null
 let activeDetail: number | null = null
+let detailReplacement: { id: number; target: string } | null = null
 let committed: { url: string; entry: Entry } | null = null
 let viewer = ''
 
@@ -66,6 +70,7 @@ function read(id: unknown) {
 export function resetPostReturnVisits(scope = viewer) {
   viewer = scope
   departure = returned = activeDetail = null
+  detailReplacement = null
   committed = null
   visits.clear()
 }
@@ -133,8 +138,17 @@ export function capturePostReturn(event: MouseEvent) {
   const outsideShell = !!scroller && !shell.contains(scroller)
   const path = scroller ? elementPath(outsideShell ? document.body : shell, scroller) : null
   const id = ++serial
+  const source = current()
+  const listPostIds = publicListSource(source)
+    ? [...(scope ? link.closest(scope) || shell : shell).querySelectorAll<HTMLAnchorElement>('a[href]')]
+      .filter(candidate => candidate.origin === window.location.origin && candidate.getClientRects().length > 0)
+      .map(candidate => /^\/posts\/([^/]+)\/?$/.exec(candidate.pathname)?.[1] ?? '')
+      .filter(id => /^[a-zA-Z0-9_-]{1,80}$/.test(id))
+    : []
   visits.set(id, {
-    source: current(), sourceEntry: historyEntry(), detail: route(target), detailEntry: null,
+    source, listPostIds: normalizeNextPostIds([...new Set(listPostIds)].slice(0, POST_NEXT_MAX_CAPTURED_IDS), POST_NEXT_MAX_CAPTURED_IDS) ?? [],
+    nextScan: null,
+    sourceEntry: historyEntry(), detail: route(target), detailEntry: null,
     anchor: target.pathname, anchorId: anchor.hasAttribute('data-post-return-anchor') ? anchor.id || null : null, scope, top: anchor.getBoundingClientRect().top, y: window.scrollY,
     inner: scroller ? { path, outsideShell, y: scroller.scrollTop, offset: relativeTop(anchor, scroller) } : null,
     at: Date.now(),
@@ -149,6 +163,7 @@ export function capturePostReturn(event: MouseEvent) {
 
 export function notePostReturnPop(event: PopStateEvent) {
   departure = null
+  detailReplacement = null
   const url = current()
   const entry = historyEntry()
   const marker = event.state?.[sourceKey]
@@ -181,6 +196,22 @@ export function finishPostNavigation() {
   const url = current()
   const entry = historyEntry()
   committed = { url, entry }
+  if (detailReplacement?.target === url) {
+    const replaced = read(detailReplacement.id)
+    const id = detailReplacement.id
+    detailReplacement = null
+    departure = returned = null
+    if (replaced && (replaced.sourceEntry.index === null || entry.index === null || entry.index === replaced.sourceEntry.index + 1)) {
+      replaced.detail = url
+      replaced.nextScan = null
+      replaced.detailEntry = entry
+      activeDetail = id
+      try { window.history.replaceState({ ...state(), [entryKey]: id }, '') } catch { /* in-memory return */ }
+      return
+    }
+  }
+  // A different navigation cancels an uncommitted replacement.
+  if (detailReplacement && activeDetail !== detailReplacement.id) detailReplacement = null
   if (read(returned)?.source !== url) returned = null
   const visit = read(departure)
   if (visit?.source === url) return
@@ -195,6 +226,29 @@ export function finishPostNavigation() {
   visit.detailEntry = entry
   activeDetail = id
   try { window.history.replaceState({ ...state(), [entryKey]: id }, '') } catch { /* use the in-memory return */ }
+}
+
+export function getPostBrowsingVisit(scope: string) {
+  if (typeof window === 'undefined' || scope !== viewer) return null
+  const id = detailVisitForEntry(current(), historyEntry())
+  const visit = read(id)
+  return visit ? { source: visit.source, listPostIds: visit.listPostIds, nextScan: visit.nextScan } : null
+}
+
+/** Resume after only a server-confirmed wholly unavailable batch. */
+export function recordPostNextBatch(scope: string, postId: string, lastCheckedId: string) {
+  if (scope !== viewer || !normalizeNextPostIds([lastCheckedId]) || new URL(window.location.href).pathname !== '/posts/' + encodeURIComponent(postId)) return
+  const visit = read(detailVisitForEntry(current(), historyEntry()))
+  if (visit) visit.nextScan = { postId, lastCheckedId }
+}
+
+/** Replace the detail history entry, not the captured list/source entry. */
+export function preparePostDetailReplacement(href: string) {
+  const id = detailVisitForEntry(current(), historyEntry())
+  if (id === null || !read(id)) return
+  const url = new URL(href, window.location.origin)
+  if (url.origin !== window.location.origin || !detailPath(url.pathname)) return
+  detailReplacement = { id, target: route(url) }
 }
 
 export function canGoBackToPostSource(expected?: string | null) {

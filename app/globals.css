@@ -10253,6 +10253,11 @@ body:has(.forum-discovery-detail-shell) .app-mobile-nav { display:none; }
 @container (max-width:380px){.post-detail-author-name .user-display-badge-list>:nth-child(n+6){display:none}}
 @container (max-width:350px){.post-detail-author-name .user-display-badge-list>:nth-child(n+5){display:none}}
 .post-detail-author-actions{display:flex;flex:none;align-items:center;gap:4px;margin-left:auto}
+.post-detail-next-button{display:inline-flex;min-height:38px;align-items:center;justify-content:center;gap:3px;flex:none;padding:0 8px;border:0;border-radius:4px;background:transparent;color:var(--foreground);font-size:13px;font-weight:700;white-space:nowrap;cursor:pointer}
+.post-detail-next-button:hover:not(:disabled){background:var(--navigation-active)}
+.post-detail-next-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.post-detail-next-button:disabled{color:var(--foreground-muted);cursor:default}
+@container (max-width:350px){.post-detail-next-button{font-size:12px;padding:0 4px}.post-detail-author-name .user-display-badge-list>:nth-child(n+4){display:none}}
 .post-detail-author-bar .post-management-menu{position:relative}
 .post-detail-author-bar .post-management-menu-trigger{display:grid;width:38px;height:38px;place-items:center;
   border:0;border-radius:50%;padding:0;color:var(--foreground);background:transparent;line-height:1;cursor:pointer}
