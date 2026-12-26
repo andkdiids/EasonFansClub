@@ -7,6 +7,8 @@ on:
       - 'components/FeedbackImageUploader.tsx'
       - 'lib/feedback.ts'
       - 'tests/feedback-first-attachment*'
+      - 'tests/admin-feedback-*'
+      - 'components/layout/OverlayScrollBoundaries.tsx'
       - '.github/workflows/feedback-first-attachment-mysql.yml'
 jobs:
   feedback:
@@ -37,3 +39,22 @@ jobs:
       - run: pnpm exec prisma db push --skip-generate
       - run: pnpm exec prisma generate
       - run: pnpm exec tsx --test tests/feedback-first-attachment.test.ts tests/feedback-first-attachment-mysql.test.ts
+  scroll-browser:
+    name: Feedback desktop and mobile scroll browser QA
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      ADMIN_FEEDBACK_SCROLL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/admin-feedback-mobile-sheet.test.ts tests/admin-feedback-scroll-browser.test.ts
