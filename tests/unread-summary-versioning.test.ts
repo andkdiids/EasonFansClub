@@ -91,11 +91,23 @@ test('slow HTTP and initial WS cannot override later live/optimistic state; a st
   await client.requestSummary()
   assert.deepEqual(results, [1, 0])
 
+  const hint: RealtimeEvent = { type: 'notification-changed', changed: ['notification'], updatedAt: new Date().toISOString() }
+  sockets[0].event(hint)
+  assert.equal(requests.length, 4)
+  requests[3].resolve(new Response(null, { status: 503 }))
+  await client.requestSummary()
+  assert.deepEqual(results, [1, 0], 'failed retry keeps the last successful summary')
+  sockets[0].event(hint)
+  assert.equal(requests.length, 5)
+  requests[4].resolve(Response.json(summary(5)))
+  await client.requestSummary()
+  assert.deepEqual(results, [1, 0, 5])
+
   const previousAccount = client.requestSummary()
   client.stop()
-  requests[3].resolve(Response.json(summary(42)))
+  requests[5].resolve(Response.json(summary(42)))
   await previousAccount
-  assert.deepEqual(results, [1, 0])
+  assert.deepEqual(results, [1, 0, 5])
 })
 
 test('publisher batches events during one account snapshot and never publishes it after invalidation', { timeout: 8000 }, async () => {

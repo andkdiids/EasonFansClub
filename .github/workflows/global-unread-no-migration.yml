@@ -51,7 +51,7 @@ jobs:
       - run: pnpm exec prisma generate
       - run: pnpm exec prisma db push --skip-generate
       - name: Exercise real follows and private HTTP routes without a migration
-        run: pnpm exec tsx --test tests/global-unread-no-migration-mysql.test.ts
+        run: pnpm exec tsx --test --test-concurrency=1 tests/global-unread-no-migration-mysql.test.ts tests/realtime-review-summary-mysql.test.ts
 
   unread-browser:
     runs-on: ubuntu-22.04

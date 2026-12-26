@@ -168,6 +168,9 @@ export class RealtimeClient {
           this.socketRevision++
         }
         this.options.onEvent(event, 'ws')
+        // A failed server-side summary may send a lightweight change hint.
+        // Never replace the known counts until the bounded HTTP read succeeds.
+        if (event.type === 'notification-changed') void this.requestSummary('manual')
       } catch {
         // Ignore the small application-level pong and malformed payloads.
       }
