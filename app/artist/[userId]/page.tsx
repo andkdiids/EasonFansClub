@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { getCurrentUser } from '@/lib/auth'
 import { notFound } from 'next/navigation'
 import { CreatorProfile } from '@/components/studio/CreatorProfile'
 import { creatorPath } from '@/lib/studio/artists'
@@ -17,7 +18,7 @@ export async function generateMetadata({ params }: Readonly<{ params: Promise<{ 
 
 export default async function CreatorPage({ params }: Readonly<{ params: Promise<{ userId: string }> }>) {
   const { userId } = await params
-  const page = await getPublicCreatorPage(userId)
+  const [page, viewer] = await Promise.all([getPublicCreatorPage(userId), getCurrentUser()])
   if (!page) notFound()
-  return <CreatorProfile creator={page.creator} projects={page.projects} />
+  return <CreatorProfile creator={page.creator} projects={page.projects} viewerId={viewer?.id || null} />
 }

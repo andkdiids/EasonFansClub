@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { MaterialReminderError } from '@/lib/material-reminders'
 import { prisma } from '@/lib/prisma'
 import { MaterialRedemptionError, serializeAdminMaterial, updateMaterialRedemption } from '@/lib/material-redemptions'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
@@ -8,7 +9,7 @@ export const dynamic = 'force-dynamic'
 type RouteContext = { params: Promise<{ materialId: string }> }
 
 function respondError(error: unknown) {
-  if (error instanceof MaterialRedemptionError) return NextResponse.json({ ok: false, code: error.code, message: error.message }, { status: error.status })
+  if (error instanceof MaterialReminderError || error instanceof MaterialRedemptionError) return NextResponse.json({ ok: false, code: error.code, message: error.message }, { status: error.status })
   console.error('[admin.material-redemption.detail]', error)
   return NextResponse.json({ ok: false, code: 'MATERIAL_REDEMPTION_SERVICE_UNAVAILABLE', message: '物料兑换服务暂时不可用，请稍后重试' }, { status: 500 })
 }
@@ -21,6 +22,7 @@ export async function GET(_request: Request, context: RouteContext) {
     where: { id: materialId },
     include: {
       rules: { orderBy: { sortOrder: 'asc' } },
+      reminder: true,
       linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true } },
     },
   })

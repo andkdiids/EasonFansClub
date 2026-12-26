@@ -19,5 +19,5 @@ export async function GET(request: Request) {
   const toolSlug = params.get('tool')?.trim() || null
   const viewer = await getCurrentUser().catch(() => null)
   const result = await listPublicStudioProjects({ sort, page, pageSize, toolSlug, viewerId: viewer?.id })
-  return NextResponse.json(result, { headers: { 'Cache-Control': viewer ? 'private, no-store' : 'public, max-age=30, stale-while-revalidate=120' } })
+  return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' } })
 }

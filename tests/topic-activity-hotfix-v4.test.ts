@@ -1122,6 +1122,61 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('PostReviewQueueEvent'))
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261227030000_post_review_queue_event/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),
     'dc6fadc53cbc1cf7a1b99603968ad3c9a4bd423a17c78391beb3497b4e5105e4','exact reviewed Post queue additive DDL')
+  // Exact additive reminder configuration, owner exposures and order attribution.
+  // Only relationship-only inverses are removed from old model comparisons.
+  for (const [name, relations] of [
+    ['User', ['materialReminderExposures MaterialReminderExposure[]']],
+    ['MaterialRedemption', ['reminder MaterialRedemptionReminder?', 'reminderExposures MaterialReminderExposure[]']],
+    ['MaterialRedemptionOrder', ['popupAttribution MaterialReminderAttribution?']],
+  ] as const) {
+    const fields = comparableBlocks.get(name)!
+    for (const relation of relations) assert.equal(fields.filter(field => field === relation).length, 1)
+    comparableBlocks.set(name, fields.filter(field => !relations.some(relation => relation === field)))
+  }
+  assert.deepEqual(comparableBlocks.get('MaterialRedemptionReminder'), [
+    "materialId String @id",
+    "enabled Boolean @default(true)",
+    "imageUrl String? @db.Text",
+    "title String? @db.VarChar(100)",
+    "description String? @db.VarChar(500)",
+    "startOffsetMinutes Int?",
+    "endOffsetMinutes Int?",
+    "stoppedForDate String? @db.Char(10)",
+    "createdAt DateTime @default(now())",
+    "updatedAt DateTime @updatedAt",
+    "material MaterialRedemption @relation(fields: [materialId], references: [id], onDelete: Cascade)",
+    "@@index([enabled, materialId])",
+  ])
+  assert.ok(comparableBlocks.delete('MaterialRedemptionReminder'))
+  assert.deepEqual(comparableBlocks.get('MaterialReminderExposure'), [
+    "id String @id @default(cuid())",
+    "userId String",
+    "materialId String",
+    "activityKey String @db.VarChar(191)",
+    "redemptionDate String @db.Char(10)",
+    "claimNonce String @db.VarChar(64)",
+    "claimedAt DateTime @default(now())",
+    "exchangeEndAt DateTime",
+    "shownAt DateTime?",
+    "clickedAt DateTime?",
+    "dismissedAt DateTime?",
+    "user User @relation(fields: [userId], references: [id], onDelete: Cascade)",
+    "material MaterialRedemption @relation(fields: [materialId], references: [id], onDelete: Cascade)",
+    "attribution MaterialReminderAttribution?",
+    "@@unique([userId, materialId, activityKey, redemptionDate], map: \"MaterialReminderExposure_owner_scope_key\")",
+    "@@index([userId, claimNonce], map: \"MaterialReminderExposure_owner_nonce_idx\")",
+    "@@index([materialId, activityKey, redemptionDate], map: \"MaterialReminderExposure_material_day_idx\")",
+  ])
+  assert.ok(comparableBlocks.delete('MaterialReminderExposure'))
+  assert.deepEqual(comparableBlocks.get('MaterialReminderAttribution'), [
+    "orderId String @id",
+    "exposureId String @unique",
+    "createdAt DateTime @default(now())",
+    "order MaterialRedemptionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)",
+    "exposure MaterialReminderExposure @relation(fields: [exposureId], references: [id], onDelete: Cascade)",
+  ])
+  assert.ok(comparableBlocks.delete('MaterialReminderAttribution'))
+  assert.equal(execFileSync('git', ['hash-object', 'prisma/migrations/20261227061000_material_redemption_popup_v1/migration.sql'], gitOptions).trim(), '6bbb6883b253a30f4c4bbaf3070fb00237ec3e8f', 'exact reviewed additive reminder DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
