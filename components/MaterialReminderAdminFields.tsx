@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback,useEffect,useState } from 'react'
+import { useCallback,useEffect,useRef,useState } from 'react'
 import { formatBeijingDateTimeMinute } from '@/lib/beijing-time'
 import type { MaterialReminderCard,ReminderState } from '@/lib/material-reminder-domain'
 
@@ -32,6 +32,8 @@ export function MaterialReminderAdminFields({value,onChange,materialId,saved,tit
   const [error,setError]=useState('')
   const [ending,setEnding]=useState(false)
   const [revision,setRevision]=useState(0)
+  const currentMaterial=useRef(materialId)
+  currentMaterial.current=materialId
   const update=(key:keyof MaterialReminderForm,val:string|boolean)=>onChange({...value,[key]:val})
   useEffect(()=>{
     setStats(null);setError('')
@@ -54,8 +56,9 @@ export function MaterialReminderAdminFields({value,onChange,materialId,saved,tit
       })
       const data=await response.json() as AdminResponse
       if(!response.ok||!data.ok)throw Error(data.message||'结束提醒失败')
-      setStats(data);onRefresh()
-    }catch(reason){setError(reason instanceof Error?reason.message:'结束提醒失败')}
+      if(currentMaterial.current===materialId)setStats(data)
+      onRefresh()
+    }catch(reason){if(currentMaterial.current===materialId)setError(reason instanceof Error?reason.message:'结束提醒失败')}
     finally{setEnding(false)}
   },[materialId,ending,onRefresh])
   const current=stats?.config??saved
