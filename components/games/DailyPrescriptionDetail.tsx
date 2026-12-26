@@ -205,7 +205,6 @@ export function DailyPrescriptionDetail() {
               {claiming ? '正在领取处方…' : loading || !themeReady ? '正在读取…' : '领取今日处方'}
             </button>
           </MusicPrescriptionPrinter>
-          <DailyPrescriptionDistribution refreshKey={shelfVersion} />
           {status?.draw ? (
             <p className="daily-prescription-theme-hint" data-prescription-theme-hint="true">
               当前展示 {displayTheme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}
@@ -215,7 +214,10 @@ export function DailyPrescriptionDetail() {
         </div>
       </section>
 
-      <PrescriptionShelf theme={displayTheme} refreshKey={shelfVersion} pendingDate={claimPrint?.dateKey} />
+      <div className="daily-prescription-sidebar">
+        <DailyPrescriptionDistribution refreshKey={shelfVersion} />
+        <PrescriptionShelf theme={displayTheme} refreshKey={shelfVersion} pendingDate={claimPrint?.dateKey} />
+      </div>
     </div>
   )
 }

@@ -4032,6 +4032,8 @@ body:has(.game-detail-page) .site-footer-info { color:rgba(226,232,240,.62); bor
 .daily-prescription-page-heading span { display:block; margin-top:9px; color:var(--foreground-muted); font-size:13px; line-height:1.7; }
 .daily-prescription-experience { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:18px; margin-top:4px; }
 .daily-prescription-main { min-width:0; }
+.daily-prescription-sidebar { display:flex; flex-direction:column; min-width:0; min-height:0; gap:18px; }
+.daily-prescription-sidebar > .rx-distribution { margin:0 auto; }
 .daily-prescription-panel { --rx-preview-width:min(360px, calc((100vh - 210px) * 0.703125)); box-sizing:border-box; display:flex; width:100%; margin:0; flex-direction:column; border:0; padding:0; color:var(--foreground); background:transparent; }
 @supports (height:100dvh) { .daily-prescription-panel { --rx-preview-width:min(360px, calc((100dvh - 210px) * 0.703125)); } }
 .daily-prescription-panel .prescription-artwork { width:100%; max-width:var(--rx-preview-width); margin:10px auto 0; box-shadow:0 8px 24px rgba(15,23,42,.14); }
@@ -4132,7 +4134,16 @@ body:has(.game-detail-page) .site-footer-info { color:rgba(226,232,240,.62); bor
   .daily-prescription-experience { grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr); gap:26px; }
   .prescription-shelf-grid, .prescription-shelf-skeleton { grid-template-columns:repeat(3, minmax(0, 1fr)); }
   .daily-prescription-panel { --rx-preview-width:min(100%, 460px); }
-  .prescription-shelf { position:sticky; top:16px; max-height:calc(100dvh - 32px); overflow:auto; }
+  .daily-prescription-sidebar { gap:12px; }
+  .daily-prescription-sidebar > .rx-distribution { width:100%; max-width:none; margin:0; padding:14px; border-radius:0 !important; flex:none; }
+  .daily-prescription-sidebar > .prescription-shelf { min-height:0; border-radius:0 !important; }
+}
+/* The right column is a single bounded region. Only the history shelf scrolls;
+   keep the statistics visible above it and never stretch the printer. Short
+   landscape windows can use normal page scrolling instead. */
+@media (min-width:1024px) and (min-height:540px) {
+  .daily-prescription-sidebar { position:sticky; top:16px; max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); }
+  .daily-prescription-sidebar > .prescription-shelf { flex:1 1 auto; overflow:auto; }
 }
 @media (min-width:768px) and (max-width:1023px) {
   .daily-prescription-panel { --rx-preview-width:min(100%, 420px); }
