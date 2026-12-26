@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { MusicPrescriptionPrinter } from './MusicPrescriptionPrinter'
+import { DailyPrescriptionDistribution } from './DailyPrescriptionDistribution'
 import { PrescriptionShelf } from './PrescriptionShelf'
 import { PrescriptionThemeSelector } from './PrescriptionThemeSelector'
 import { SavePrescriptionButton } from './SavePrescriptionButton'
@@ -204,6 +205,7 @@ export function DailyPrescriptionDetail() {
               {claiming ? '正在领取处方…' : loading || !themeReady ? '正在读取…' : '领取今日处方'}
             </button>
           </MusicPrescriptionPrinter>
+          <DailyPrescriptionDistribution refreshKey={shelfVersion} />
           {status?.draw ? (
             <p className="daily-prescription-theme-hint" data-prescription-theme-hint="true">
               当前展示 {displayTheme === 'CLINIC_MINIMAL' ? '简洁版' : '标准版'}
