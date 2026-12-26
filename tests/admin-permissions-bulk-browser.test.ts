@@ -28,7 +28,7 @@ test('real admin manager: numeric UID order, expand and search persistence, hidd
         for(const theme of ['day','midnight']){
           const ctx=await browser.newContext({viewport:{width,height:850},colorScheme:theme==='day'?'light':'dark'})
           try{
-            let requests:unknown[]=[]
+            const requests:unknown[]=[]
             let fail=true
             await serveShell(ctx,css)
             await ctx.route('**/api/admin/admins/permissions/bulk',route=>{
