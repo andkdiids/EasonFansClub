@@ -482,7 +482,14 @@ export function ImageEditor({ file, inline = false, initialTool = 'select', inli
       setHistory(restored)
       setHistoryIndex(interaction.baseIndex)
     } else {
-      const nextHistory = [...historyRef.current.slice(0, interaction.baseIndex), cloneImageEditorState(current)]
+      // A live drag replaces the current history slot for preview. Restore its
+      // original snapshot before appending the committed gesture; this also
+      // discards the abandoned redo branch after editing an undone state.
+      const nextHistory = [
+        ...historyRef.current.slice(0, interaction.baseIndex),
+        cloneImageEditorState(interaction.baseState),
+        cloneImageEditorState(current),
+      ]
       const nextIndex = nextHistory.length - 1
       historyRef.current = nextHistory
       historyIndexRef.current = nextIndex
@@ -570,7 +577,9 @@ export function ImageEditor({ file, inline = false, initialTool = 'select', inli
     const point = currentPoint(event)
     if (!point) return
     event.preventDefault()
-    if (inline || event.pointerType !== 'mouse') event.currentTarget.setPointerCapture(event.pointerId)
+    // Capture desktop mouse gestures too: the live annotation's floating
+    // controls or a pointer leaving the canvas must not steal the pointerup.
+    event.currentTarget.setPointerCapture(event.pointerId)
     if (inline) activePointer.current = event.pointerId
     if (interactionFrameRef.current !== null) window.cancelAnimationFrame(interactionFrameRef.current)
     interactionFrameRef.current = null

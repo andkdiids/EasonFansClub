@@ -66,7 +66,17 @@ test('actual composer editor has eight clear icon tools, compact width, and unch
           try {
             await context.addInitScript({content:'globalThis.__name = target => target;'})
             await serveShell(context, css)
-            await context.route('**/api/posts/draft', route => route.fulfill({ json: { draft: null } }))
+            // Preserve the real GET/PUT draft contract; a fake null PUT receipt
+            // produces a draft error banner and shifts the canvas during a gesture.
+            let fixtureDraft: Record<string, unknown> | null=null
+            let draftVersion=0
+            await context.route('**/api/posts/draft',route=>{
+              if(route.request().method()==='PUT'){
+                const body=route.request().postDataJSON() as Record<string,unknown>
+                fixtureDraft={...body,id:'compact-image-fixture-draft',version:++draftVersion,updatedAt:new Date().toISOString()}
+              }
+              return route.fulfill({json:{draft:fixtureDraft}})
+            })
             await context.route('**/api/media/post-video/upload**', route => route.fulfill({ json: { enabled: false } }))
             let uploadCount = 0
             await context.route('**/accepted-photo-*.png', route => route.fulfill({ body: photo, contentType: 'image/jpeg' }))
@@ -146,23 +156,130 @@ test('actual composer editor has eight clear icon tools, compact width, and unch
             await assertEditorWidth(editor, page, label + '-text', output)
             await tools.getByRole('button',{name:'画笔',exact:true}).click()
             await canvas.scrollIntoViewIfNeeded()
-            const pixel = () => canvas.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(180,120,1,1).data))
+            if(mobile) await page.getByText('已保存',{exact:true}).waitFor({timeout:15_000})
+            // Preserve actual pointer delivery diagnostics if a pixel regression fails.
+            await canvas.evaluate(el=>{
+              const eventLog:string[]=[]
+              el.setAttribute('data-qa-pointer-events','[]')
+              for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']){
+                el.addEventListener(type,event=>{
+                  const p=event as PointerEvent
+                  eventLog.push(type+':'+p.pointerType+':'+p.button+':'+p.buttons+':'+Math.round(p.clientX)+','+Math.round(p.clientY))
+                  el.setAttribute('data-qa-pointer-events',JSON.stringify(eventLog.slice(-24)))
+                })
+              }
+            })
+            const pixel = (y=120) => canvas.evaluate((el, sampleY)=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(180,sampleY,1,1).data),y)
+            const waitPixel = async (sampleY: number, value: number[], equal: boolean) => {
+              try { await page.waitForFunction(({y,expected,shouldEqual})=>{
+                const el=document.querySelector<HTMLCanvasElement>('canvas[aria-label="图片编辑画布"]')
+                if (!el || el.width!==360 || el.height!==240) return false
+                const sample=el.getContext('2d')!.getImageData(180,y,1,1).data
+                return Array.from(sample).every((channel,index)=>channel===expected[index])===shouldEqual
+              },{y:sampleY,expected:value,shouldEqual:equal},{timeout:10_000}) } catch(error) {
+                const details=await canvas.evaluate(el=>{
+                  const rect=el.getBoundingClientRect()
+                  const settings=el as HTMLCanvasElement
+                  return {width:settings.width,height:settings.height,rect:{x:rect.x,y:rect.y,w:rect.width,h:rect.height},
+                    viewport:[innerWidth,innerHeight],hit:document.elementFromPoint(rect.x+rect.width*.5,rect.y+rect.height*.5)?.outerHTML.slice(0,300),events:el.getAttribute('data-qa-pointer-events')}
+                })
+                console.error('IMAGE_EDITOR_PIXEL_FAILURE',label,JSON.stringify({sampleY,expected:value,equal,actual:await pixel(sampleY),details,undoDisabled:await editor.getByRole('button',{name:'撤销',exact:true}).isDisabled()}))
+                if(output) await page.screenshot({path:join(output,label+'-pixel-failure.png')})
+                throw error
+              }
+              if (equal) assert.deepEqual(await pixel(sampleY),value)
+              else assert.notDeepEqual(await pixel(sampleY),value)
+            }
+            const stroke = async (fraction: number, hold=false) => {
+              // Use the actual settled canvas layout, not a rectangle sampled
+              // while the previous toolbar/render/scroll frame is still updating.
+              await canvas.scrollIntoViewIfNeeded()
+              await canvas.evaluate(async el=>{
+                let prior='', stable=0
+                for(let frame=0;frame<60 && stable<4;frame++){
+                  await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
+                  const r=el.getBoundingClientRect()
+                  const key=[r.x,r.y,r.width,r.height].map(n=>Math.round(n*100)).join(':')
+                  stable=key===prior?stable+1:0
+                  prior=key
+                }
+                if(stable<4)throw new Error('Image editor canvas geometry did not stabilize')
+              })
+              const box=(await canvas.boundingBox())!
+              await page.mouse.move(box.x+box.width*.28,box.y+box.height*fraction)
+              await page.mouse.down()
+              await page.mouse.move(box.x+box.width*.72,box.y+box.height*fraction,{steps:6})
+              if(!hold) await page.mouse.up()
+            }
             const before = await pixel()
-            const box=(await canvas.boundingBox())!
-            await page.mouse.move(box.x+box.width*.28,box.y+box.height*.5)
-            await page.mouse.down()
-            await page.mouse.move(box.x+box.width*.72,box.y+box.height*.5,{steps:6})
-            await page.mouse.up()
-            await editor.getByRole('button',{name:'撤销',exact:true}).waitFor()
-            assert.notDeepEqual(await pixel(),before)
-            await editor.getByRole('button',{name:'撤销',exact:true}).click()
-            assert.deepEqual(await pixel(),before)
-            await editor.getByRole('button',{name:'重做',exact:true}).click()
-            assert.notDeepEqual(await pixel(),before)
+            const undo = editor.getByRole('button',{name:'撤销',exact:true})
+            const redo = editor.getByRole('button',{name:'重做',exact:true})
+            await stroke(.5)
+            await waitPixel(120,before,false)
+            const firstStroke = await pixel()
+            if(await undo.isDisabled()){
+              console.error('IMAGE_EDITOR_GESTURE_NOT_COMMITTED',label,await canvas.getAttribute('data-qa-pointer-events'))
+              if(output) await page.screenshot({path:join(output,label+'-gesture-not-committed.png')})
+            }
+            await undo.click({timeout:10_000})
+            await waitPixel(120,before,true)
+            await redo.click({timeout:10_000})
+            await waitPixel(120,firstStroke,true)
+            if (multi || (!mobile && width===1280 && theme==='day')) {
+              const secondBefore=await pixel(180)
+              await stroke(.75)
+              await waitPixel(180,secondBefore,false)
+              const secondStroke=await pixel(180)
+              await undo.click({timeout:10_000})
+              await waitPixel(180,secondBefore,true)
+              await waitPixel(120,firstStroke,true)
+              await undo.click({timeout:10_000})
+              await waitPixel(120,before,true)
+              await redo.click({timeout:10_000})
+              await waitPixel(120,firstStroke,true)
+              await redo.click({timeout:10_000})
+              await waitPixel(180,secondStroke,true)
+              await undo.click({timeout:10_000})
+              await waitPixel(180,secondBefore,true)
+              // A different edit after undo must discard only the redo branch.
+              const alternateBefore=await pixel(60)
+              await stroke(.25)
+              await waitPixel(60,alternateBefore,false)
+              const alternateStroke=await pixel(60)
+              assert.equal(await redo.isDisabled(),true)
+              await waitPixel(180,secondBefore,true)
+              await waitPixel(120,firstStroke,true)
+              await undo.click({timeout:10_000})
+              await waitPixel(60,alternateBefore,true)
+              await redo.click({timeout:10_000})
+              await waitPixel(60,alternateStroke,true)
+              // A real in-progress mouse gesture followed by pointercancel
+              // restores the saved snapshot without making a phantom history entry.
+              await canvas.evaluate(el=>el.addEventListener('pointerdown',event=>{
+                el.setAttribute('data-qa-active-pointer',String((event as PointerEvent).pointerId))
+              },{once:true}))
+              await stroke(.75,true)
+              await waitPixel(180,secondBefore,false)
+              await canvas.evaluate(el=>{
+                const pointerId=Number(el.getAttribute('data-qa-active-pointer'))
+                el.removeAttribute('data-qa-active-pointer')
+                el.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId,isPrimary:true}))
+              })
+              await page.mouse.up()
+              await waitPixel(180,secondBefore,true)
+              await waitPixel(60,alternateStroke,true)
+              await undo.click({timeout:10_000})
+              await waitPixel(60,alternateBefore,true)
+              await waitPixel(120,firstStroke,true)
+              await redo.click({timeout:10_000})
+              await waitPixel(60,alternateStroke,true)
+              console.info('IMAGE_EDITOR_HISTORY_PASS', label, 'two strokes, undo/redo, redo branch, pointercancel')
+            }
             await tools.getByRole('button',{name:'旋转',exact:true}).click()
             await page.waitForFunction(()=>document.querySelector<HTMLCanvasElement>('canvas[aria-label="图片编辑画布"]')?.width===240)
             await editor.getByRole('button',{name:'恢复原图',exact:true}).click()
             await page.waitForFunction(()=>document.querySelector<HTMLCanvasElement>('canvas[aria-label="图片编辑画布"]')?.width===360)
+            await waitPixel(120,before,true)
             if(output) await page.screenshot({path:join(output,engine+'-'+width+'-'+theme+'-editor.png')})
             await done.click()
             await editor.waitFor({state:'detached'})
