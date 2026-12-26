@@ -7,7 +7,7 @@ import {
 } from '@/lib/material-reminders'
 
 export const dynamic='force-dynamic'
-const headers={'Cache-Control':'private, no-store'}
+const headers={'Cache-Control':'private, no-store, max-age=0',Vary:'Cookie, Authorization'}
 function fail(error:unknown){
   if(error instanceof MaterialReminderError)return NextResponse.json({ok:false,code:error.code,message:error.message},{status:error.status,headers})
   console.error('[material-reminder]',error instanceof Error?error.name:'unknown')
