@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import type { ShareCardData } from '@/lib/share-card'
 import { PostManagementMenu } from '@/components/PostActions'
 import { ShareButton } from '@/components/share/ShareButton'
+import { PostNextButton } from '@/components/posts/PostNextButton'
 
 export type PostDetailAuthorBarManagement = Readonly<{
   postId: string
@@ -39,12 +40,14 @@ export function ForumDiscoveryDetailTopbar({
   author,
   share = null,
   management = null,
+  next = null,
   backHref,
   fallbackHref = '/forum',
 }: Readonly<{
   author?: ReactNode
   share?: PostDetailAuthorBarShare | null
   management?: PostDetailAuthorBarManagement | null
+  next?: { postId: string; viewerScope: string; returnTo?: string | null } | null
   backHref?: string
   fallbackHref?: string
 }>) {
@@ -64,9 +67,10 @@ export function ForumDiscoveryDetailTopbar({
     <header className="forum-discovery-detail-topbar post-detail-author-bar">
       <button type="button" onClick={goBack} className="forum-discovery-detail-back" aria-label="返回上一页">‹</button>
       <div className="post-detail-author-identity">{author}</div>
-      {share || management ? (
+      {share || management || next ? (
         <div className="post-detail-author-actions">
-          <PostManagementMenu
+          {next ? <PostNextButton key={next.postId + ':' + next.viewerScope} postId={next.postId} viewerScope={next.viewerScope} returnTo={next.returnTo} /> : null}
+          {share || management ? <PostManagementMenu
             postId={management?.postId ?? ''}
             initialIsPinned={management?.isPinned ?? false}
             initialIsFeatured={management?.isFeatured ?? false}
@@ -80,7 +84,7 @@ export function ForumDiscoveryDetailTopbar({
             redirectTo={management?.redirectTo ?? '/forum'}
             trigger="paper-plane"
             leadingItem={share ? { label: '分享帖子', onSelect: () => setShareOpen(true) } : null}
-          />
+          /> : null}
         </div>
       ) : null}
       {share ? (
