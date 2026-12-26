@@ -27,6 +27,7 @@ import {
   type RenderedImageEditorCanvas,
 } from '@/lib/image-editor-browser'
 import { UiIcon } from '@/components/UiIcon'
+import editorStyles from './ImageEditor.module.css'
 
 type ImageEditorProps = Readonly<{
   file: File
@@ -237,12 +238,8 @@ function sameState(left: ImageEditorState, right: ImageEditorState) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-function buttonClass(active = false) {
-  return `min-h-10 shrink-0 border px-3 text-xs font-black transition ${active ? 'border-sky-300 bg-sky-500 text-white' : 'border-white/15 bg-white/[0.06] text-white/85 hover:bg-white/15'}`
-}
-
 function iconButtonClass() {
-  return 'grid size-10 place-items-center rounded-md border border-white/15 bg-slate-950/55 text-white/70 opacity-75 shadow-lg backdrop-blur-sm transition hover:border-white/35 hover:bg-slate-900/80 hover:text-white hover:opacity-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30'
+  return editorStyles.iconButton
 }
 
 export function ImageEditor({ file, inline = false, initialTool = 'select', inlineStrip, onCancel, onComplete }: ImageEditorProps) {
@@ -893,51 +890,51 @@ export function ImageEditor({ file, inline = false, initialTool = 'select', inli
 
   const editorDisabled = !decoded || Boolean(decodeError) || exporting
   const layer = (
-    <div data-image-editor-overlay={!inline || undefined} data-workflow-inline-editor={inline || undefined} className={inline ? 'flex min-h-0 flex-col rounded-lg bg-slate-950 text-white' : 'fixed inset-0 z-[100200] flex min-h-0 flex-col bg-slate-950 text-white'} style={inline ? undefined : { zIndex: 100200 }} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-label="图片编辑">
-      <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-white/10 px-3 py-2 sm:px-5">
-        <button type="button" onClick={onCancel} disabled={exporting} className="min-h-10 px-2 text-sm font-black text-white/75 disabled:opacity-40">取消</button>
-        <strong className="text-sm font-black tracking-wide">图片编辑</strong>
-        <button type="button" onClick={() => void complete()} disabled={editorDisabled} className="min-h-10 bg-sky-500 px-4 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-40">{exporting ? '导出中…' : '完成'}</button>
+    <div data-image-editor-overlay={!inline || undefined} data-workflow-inline-editor={inline || undefined} className={`${editorStyles.editor} ${inline ? editorStyles.inline : editorStyles.overlay}`} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-label="图片编辑">
+      <header className={editorStyles.header}>
+        <button type="button" onClick={onCancel} disabled={exporting} className={editorStyles.cancel}>取消</button>
+        <strong>图片编辑</strong>
+        <button type="button" onClick={() => void complete()} disabled={editorDisabled} className={editorStyles.done}>{exporting ? '导出中…' : '完成'}</button>
       </header>
 
-      <main ref={mainRef} style={inline ? {position:"relative", height:"clamp(9rem,35dvh,22rem)", flex:"none"} : undefined} className={'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6' + (inline ? ' h-[clamp(9rem,35dvh,22rem)] flex-none' : '')}>
-        <div className="pointer-events-none absolute right-3 top-3 z-20 flex gap-2" style={inline ? {position:"absolute",top:8,right:8,zIndex:20,display:"flex",gap:4,pointerEvents:"none"} : undefined}>
+      <main ref={mainRef} className={editorStyles.canvasStage}>
+        <div className={editorStyles.historyControls}>
           <button type="button" onClick={undo} disabled={historyIndex <= 0 || exporting} className={`${iconButtonClass()} pointer-events-auto`} style={inline ? {pointerEvents:"auto"} : undefined} aria-label="撤销" title="撤销"><UiIcon name="undo" className="size-5" /></button>
           <button type="button" onClick={redo} disabled={historyIndex >= history.length - 1 || exporting} className={`${iconButtonClass()} pointer-events-auto`} style={inline ? {pointerEvents:"auto"} : undefined} aria-label="重做" title="重做"><UiIcon name="redo" className="size-5" /></button>
         </div>
         {decodeError ? <div className="max-w-sm space-y-3 text-center"><p className="text-sm font-bold text-rose-300">{decodeError}</p><p className="text-xs font-bold text-white/55">这张图片无法在当前浏览器中编辑，可以取消并按原有流程继续上传。</p></div> : null}
         {!decodeError && !decoded ? <p className="text-sm font-bold text-white/65">正在准备图片…</p> : null}
-        {decoded ? <canvas ref={canvasRef} className="block max-h-full max-w-full bg-black object-contain shadow-2xl" style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', transform: inline ? 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')' : undefined }} onContextMenu={(event) => event.preventDefault()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onMouseMove={handleMouseMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerCancel} onLostPointerCapture={inline ? handlePointerCancel : undefined} aria-label="图片编辑画布" /> : null}
+        {decoded ? <canvas ref={canvasRef} className={editorStyles.canvas} style={{ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', transform: inline ? 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')' : undefined }} onContextMenu={(event) => event.preventDefault()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onMouseMove={handleMouseMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerCancel} onLostPointerCapture={inline ? handlePointerCancel : undefined} aria-label="图片编辑画布" /> : null}
         {selectedId && floatingSelection ? <>
           <button type="button" data-image-editor-floating-delete onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); removeSelected() }} disabled={exporting} className={`${iconButtonClass()} fixed z-30 text-rose-200`} style={{ left: floatingSelection.deleteLeft, top: floatingSelection.deleteTop }} aria-label="删除当前标注" title="删除当前标注"><UiIcon name="trash" className="size-5" /></button>
           <button type="button" data-image-editor-floating-copy onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); copySelected() }} disabled={exporting} className={`${iconButtonClass()} fixed z-30`} style={{ left: floatingSelection.copyLeft, top: floatingSelection.copyTop }} aria-label="复制当前标注" title="复制当前标注"><span className="relative grid size-6 place-items-center"><UiIcon name="copy" className="size-5" /><span aria-hidden="true" className="absolute -right-2 -top-2 text-[9px] font-black leading-none text-sky-200">+1</span></span></button>
         </> : null}
       </main>
 
-      {inlineStrip ? <div className="bg-[var(--surface)] text-[var(--foreground)]">{inlineStrip}</div> : null}
-      <footer ref={footerRef} className="shrink-0 border-t border-white/10 bg-slate-900/95 pb-[env(safe-area-inset-bottom)]">
-        <div className="flex gap-2 overflow-x-auto px-3 py-2 sm:justify-center">
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'select')} onClick={() => chooseTool('select')}>选择</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'crop')} onClick={() => chooseTool('crop')}>裁剪</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(false)} onClick={rotate}>旋转</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'draw')} onClick={() => chooseTool('draw')}>画笔</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'shape')} onClick={() => chooseTool('shape')}>形状</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'arrow')} onClick={() => chooseTool('arrow')}>箭头</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'text')} onClick={() => chooseTool('text')}>文字</button>
-          <button type="button" disabled={editorDisabled} className={buttonClass(tool === 'mosaic')} onClick={() => chooseTool('mosaic')}>马赛克</button>
+      {inlineStrip ? <div className={editorStyles.strip}>{inlineStrip}</div> : null}
+      <footer ref={footerRef} className={editorStyles.footer}>
+        <div className={editorStyles.tools} role="group" aria-label="图片编辑工具">
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'select'} aria-label="选择" title="选择" onClick={() => chooseTool('select')}><UiIcon name="select" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'crop'} aria-label="裁剪" title="裁剪" onClick={() => chooseTool('crop')}><UiIcon name="crop" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-label="旋转" title="旋转" onClick={rotate}><UiIcon name="rotate" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'draw'} aria-label="画笔" title="画笔" onClick={() => chooseTool('draw')}><UiIcon name="brush" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'shape'} aria-label="形状" title="形状" onClick={() => chooseTool('shape')}><UiIcon name="shape" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'arrow'} aria-label="箭头" title="箭头" onClick={() => chooseTool('arrow')}><UiIcon name="arrow-diagonal" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'text'} aria-label="文字" title="文字" onClick={() => chooseTool('text')}><UiIcon name="text" className={editorStyles.toolIcon} /></button>
+          <button type="button" disabled={editorDisabled} className={editorStyles.toolButton} aria-pressed={tool === 'mosaic'} aria-label="马赛克" title="马赛克" onClick={() => chooseTool('mosaic')}><UiIcon name="mosaic" className={editorStyles.toolIcon} /></button>
         </div>
 
-        <div className="flex min-h-12 flex-wrap items-center gap-2 px-3 pb-2 text-xs font-bold sm:justify-center">
+        <div className={editorStyles.parameters}>
           {tool === 'select' ? <span className="text-white/55">{selectedId ? '已选择标注，可拖动调整' : '选择模式'}</span> : null}
           {tool === 'crop' ? <>
-            <label className="flex items-center gap-2 text-white/75">比例<select value={cropRatio} onChange={(event) => setCropRatio(event.target.value as CropRatio)} className="min-h-9 border border-white/15 bg-slate-800 px-2 text-xs text-white"><option value="free">自由</option><option value="1:1">1:1</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="16:9">16:9</option></select></label>
-            <button type="button" onClick={clearCrop} disabled={!state.crop || exporting} className={buttonClass(false)}>清除裁剪</button>
+            <label className="flex items-center gap-2 text-white/75">比例<select value={cropRatio} onChange={(event) => setCropRatio(event.target.value as CropRatio)} className={editorStyles.selectInput}><option value="free">自由</option><option value="1:1">1:1</option><option value="4:3">4:3</option><option value="3:4">3:4</option><option value="16:9">16:9</option></select></label>
+            <button type="button" onClick={clearCrop} disabled={!state.crop || exporting} className={editorStyles.parameterButton}>清除裁剪</button>
           </> : null}
-          {tool === 'shape' ? <label className="flex items-center gap-2 text-white/75">形状<select value={shape} onChange={(event) => setShape(event.target.value as ImageEditorShape)} className="min-h-9 border border-white/15 bg-slate-800 px-2 text-xs text-white"><option value="rect">矩形</option><option value="ellipse">圆 / 椭圆</option></select></label> : null}
-          {tool === 'text' ? <label className="flex min-w-56 flex-1 items-center gap-2 text-white/75 sm:flex-none">文字<input value={textDraft} onChange={(event) => changeTextDraft(event.target.value)} placeholder="点击图片放置文字" maxLength={120} className="min-h-9 min-w-0 flex-1 border border-white/15 bg-slate-800 px-2 text-white placeholder:text-white/35 sm:w-64" /></label> : null}
+          {tool === 'shape' ? <label className="flex items-center gap-2 text-white/75">形状<select value={shape} onChange={(event) => setShape(event.target.value as ImageEditorShape)} className={editorStyles.selectInput}><option value="rect">矩形</option><option value="ellipse">圆 / 椭圆</option></select></label> : null}
+          {tool === 'text' ? <label className={editorStyles.textField}>文字<input value={textDraft} onChange={(event) => changeTextDraft(event.target.value)} placeholder="点击图片放置文字" maxLength={120} className={editorStyles.textInput} /></label> : null}
           {tool === 'draw' || tool === 'shape' || tool === 'arrow' || tool === 'text' ? <>
             <span className="ml-1 text-white/55">颜色</span>
-            {COLORS.map((candidate) => <button key={candidate} type="button" onClick={() => changeColor(candidate)} aria-label={`选择颜色 ${candidate}`} className={`size-7 border-2 ${color === candidate ? 'border-white' : 'border-white/20'}`} style={{ backgroundColor: candidate }} />)}
+            {COLORS.map((candidate) => <button key={candidate} type="button" onClick={() => changeColor(candidate)} aria-label={`选择颜色 ${candidate}`} aria-pressed={color === candidate} className={editorStyles.swatch} style={{ backgroundColor: candidate }} />)}
           </> : null}
           {tool === 'draw' || tool === 'shape' || tool === 'arrow' ? <label className="ml-1 flex items-center gap-2 text-white/55">粗细<input type="range" min="2" max="48" value={strokeWidth} onChange={(event) => changeWidth(Number(event.target.value))} /></label> : null}
           {tool === 'text' ? <label className="flex items-center gap-2 text-white/55">字号<input type="range" min="12" max="120" value={fontSize} onChange={(event) => changeFontSize(Number(event.target.value))} /></label> : null}
@@ -947,8 +944,8 @@ export function ImageEditor({ file, inline = false, initialTool = 'select', inli
           </> : null}
         </div>
 
-        <div className="flex items-center justify-center gap-2 border-t border-white/10 px-3 py-2">
-          <button type="button" onClick={restoreOriginal} disabled={editorDisabled} className="min-h-10 border border-amber-300/35 px-3 text-xs font-black text-amber-200 disabled:opacity-40">恢复原图</button>
+        <div className={editorStyles.resetRow}>
+          <button type="button" onClick={restoreOriginal} disabled={editorDisabled} className={editorStyles.reset}>恢复原图</button>
         </div>
         {error ? <p className="px-3 pb-2 text-center text-xs font-bold text-rose-300" role="alert">{error}</p> : null}
       </footer>
