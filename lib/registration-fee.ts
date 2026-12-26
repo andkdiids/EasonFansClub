@@ -1,8 +1,9 @@
-import type { PointActionType, Prisma } from '@prisma/client'
+import { Prisma, type PointActionType } from '@prisma/client'
 import { formatBeijingDateTimeMinute } from '@/lib/beijing-time'
 import { getShanghaiDateKey, getShanghaiDayRange, parseBeijingDate, shiftShanghaiDateKey } from '@/lib/checkin'
 import { prisma } from '@/lib/prisma'
-import { REGISTRATION_FEE_HISTORY_PAGE_SIZE } from '@/lib/registration-fee-constants'
+import { REGISTRATION_FEE_HISTORY_PAGE_SIZE, isRegistrationFeeCategoryFilter, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange } from '@/lib/registration-fee-constants'
+import { buildRegistrationFeeBreakdown, feeAggregateNumber, registrationFeeSourceCategorySql, type FeeAggregateRow } from '@/lib/registration-fee-sources'
 
 export { REGISTRATION_FEE_HISTORY_PAGE_SIZE }
 
@@ -346,7 +347,7 @@ export function getShunLedgerDisplay(record: Pick<RegistrationFeeRecord, 'action
   return null
 }
 
-export type RegistrationFeeHistoryRange = 'all' | 'today' | 'yesterday' | 'week' | 'date'
+export type { RegistrationFeeHistoryRange } from '@/lib/registration-fee-constants'
 
 export class RegistrationFeeHistoryQueryError extends Error {
   constructor(message = 'INVALID_REGISTRATION_FEE_HISTORY_QUERY') {
@@ -472,6 +473,35 @@ export async function getTodayRegistrationFeeSummary(userId: string, now = new D
   }
 }
 
+function registrationFeeSnapshotTime(input: string | undefined, now: Date) {
+  if (input === undefined) return now
+  const parsed = new Date(input)
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== input || parsed > now) {
+    throw new RegistrationFeeHistoryQueryError('INVALID_REGISTRATION_FEE_HISTORY_SNAPSHOT')
+  }
+  return parsed
+}
+
+function registrationFeeHistoryScope(userId: string, window: ReturnType<typeof getRegistrationFeeHistoryWindow>, asOf: Date) {
+  const end = window.end && window.end < asOf ? window.end : asOf
+  const lower = window.start ? Prisma.sql`AND createdAt >= ${window.start}` : Prisma.empty
+  // Every aggregate and page is owner-scoped before any category expression.
+  // The existing (userId, createdAt) index bounds reads to this user's window.
+  return Prisma.sql`userId = ${userId} AND points <> 0 AND createdAt < ${end} ${lower}`
+}
+
+async function getFeeBreakdown(scope: Prisma.Sql, asOf: Date) {
+  const rows = await prisma.$queryRaw<FeeAggregateRow[]>`
+    SELECT ${registrationFeeSourceCategorySql} AS category, COUNT(*) AS count,
+      SUM(CASE WHEN points > 0 THEN points ELSE 0 END) AS income,
+      SUM(CASE WHEN points < 0 THEN -CAST(points AS SIGNED) ELSE 0 END) AS expense
+    FROM PointLog
+    WHERE ${scope}
+    GROUP BY category
+  `
+  return buildRegistrationFeeBreakdown(rows, asOf)
+}
+
 export async function getRegistrationFeeHistory(userId: string, options: {
   page?: number
   pageSize?: number
@@ -479,9 +509,17 @@ export async function getRegistrationFeeHistory(userId: string, options: {
   dateKey?: string
   now?: Date
   recordId?: string | null
+  category?: RegistrationFeeCategoryFilter
+  asOf?: string
+  includeSummary?: boolean
 } = {}) {
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || REGISTRATION_FEE_HISTORY_PAGE_SIZE) || REGISTRATION_FEE_HISTORY_PAGE_SIZE, 1), 50)
-  if (options.recordId && /^[a-zA-Z0-9_-]{1,128}$/.test(options.recordId)) {
+  const category = options.category ?? 'all'
+  if (!isRegistrationFeeCategoryFilter(category)) throw new RegistrationFeeHistoryQueryError('INVALID_REGISTRATION_FEE_HISTORY_CATEGORY')
+  if (options.includeSummary === false && !options.asOf) throw new RegistrationFeeHistoryQueryError('REGISTRATION_FEE_HISTORY_SNAPSHOT_REQUIRED')
+  const asOf = registrationFeeSnapshotTime(options.asOf, options.now || new Date())
+  const snapshotAt = asOf.toISOString()
+  if (category === 'all' && options.recordId && /^[a-zA-Z0-9_-]{1,128}$/.test(options.recordId)) {
     const focus = await prisma.pointLog.findFirst({where:{id:options.recordId,userId,points:{gt:0}},select:registrationFeeRecordSelect})
     if (focus) {
       const around = (dir:'asc'|'desc') => {
@@ -490,33 +528,41 @@ export async function getRegistrationFeeHistory(userId: string, options: {
           {createdAt:{[cmp]:focus.createdAt}}, {createdAt:focus.createdAt,id:{[cmp]:focus.id}},
         ]},orderBy:[{createdAt:dir},{id:dir}],take:5,select:registrationFeeRecordSelect})
       }
-      const [user,newer,older] = await Promise.all([prisma.user.findUniqueOrThrow({where:{id:userId},select:{points:true}}),around('asc'),around('desc')])
+      const allScope=registrationFeeHistoryScope(userId,getRegistrationFeeHistoryWindow({range:'all'}),asOf)
+      const [user,newer,older,summary] = await Promise.all([
+        prisma.user.findUniqueOrThrow({where:{id:userId},select:{points:true}}),around('asc'),around('desc'),
+        options.includeSummary === false ? null : getFeeBreakdown(allScope,asOf),
+      ])
       const rows = [...newer.reverse(),focus,...older]
-      return {currentBalance:user.points, records:rows.map(serializeRegistrationFeeRecord),page:1,pageSize,total:rows.length,totalPages:1,focusRecordId:focus.id,filter:{range:'all' as const,dateKey:null,timezone:'Asia/Shanghai' as const}}
+      return {currentBalance:user.points, records:rows.map(serializeRegistrationFeeRecord),page:1,pageSize,total:rows.length,totalPages:1,
+        focusRecordId:focus.id,summary,snapshotAt,filter:{range:'all' as const,dateKey:null,timezone:'Asia/Shanghai' as const,category}}
     }
   }
   const requestedPage = Math.max(1, Math.trunc(options.page || 1) || 1)
-  const window = getRegistrationFeeHistoryWindow({ range: options.range, dateKey: options.dateKey, now: options.now })
-  // Keep the full non-zero ledger here so reversals and manual balance
-  // corrections retain their correct negative sign in the history page.
-  const where = { userId, points: { not: 0 } } as Prisma.PointLogWhereInput
-  if (window.start && window.end) where.createdAt = { gte: window.start, lt: window.end }
-  const [user, total] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { points: true } }),
-    prisma.pointLog.count({ where }),
+  const window = getRegistrationFeeHistoryWindow({ range: options.range, dateKey: options.dateKey, now: asOf })
+  const scope=registrationFeeHistoryScope(userId,window,asOf)
+  const filteredScope=category==='all'?scope:Prisma.sql`${scope} AND (${registrationFeeSourceCategorySql}) = ${category}`
+  const [user,summary,countRows] = await Promise.all([
+    prisma.user.findUnique({where:{id:userId},select:{points:true}}),
+    options.includeSummary === false ? null : getFeeBreakdown(scope,asOf),
+    // Next pages are tied to the original snapshot and do not repeat the
+    // category income/expense aggregation. Count only the filtered rows.
+    options.includeSummary === false ? prisma.$queryRaw<Array<{count:bigint}>>`SELECT COUNT(*) AS count FROM PointLog WHERE ${filteredScope}` : null,
   ])
   if (!user) throw new Error('USER_NOT_FOUND')
-
+  const total=summary
+    ? category==='all'?summary.total.count:(summary.sources.find(item=>item.category===category)?.count ?? 0)
+    : feeAggregateNumber(countRows?.[0]?.count ?? 0)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const page = Math.min(requestedPage, totalPages)
-  const records = await prisma.pointLog.findMany({
-    where,
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip: (page - 1) * pageSize,
-    take: pageSize,
-    select: registrationFeeRecordSelect,
-  })
-
+  const records = await prisma.$queryRaw<RegistrationFeeRow[]>`
+    SELECT id, userId, businessKey, reversalOfBusinessKey, points, action, reason, createdAt,
+      postId, replyId, checkInId, activityId, activityRegistrationId, badgeId, dailyDrawId
+    FROM PointLog
+    WHERE ${filteredScope}
+    ORDER BY createdAt DESC, id DESC
+    LIMIT ${pageSize} OFFSET ${(page-1)*pageSize}
+  `
   return {
     currentBalance: user.points,
     records: records.map(serializeRegistrationFeeRecord),
@@ -524,6 +570,8 @@ export async function getRegistrationFeeHistory(userId: string, options: {
     pageSize,
     total,
     totalPages,
-    filter: { range: window.range, dateKey: window.dateKey, timezone: 'Asia/Shanghai' as const },
+    summary,
+    snapshotAt,
+    filter: { range: window.range, dateKey: window.dateKey, timezone: 'Asia/Shanghai' as const, category },
   }
 }

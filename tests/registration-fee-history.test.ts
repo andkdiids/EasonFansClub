@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { getShanghaiWeekKey } from '../lib/community-rewards'
 import { getRegistrationFeeHistoryWindow } from '../lib/registration-fee'
+import { GROWTH_TASKS } from '../lib/growth-tasks/registry'
+import { DAILY_FEE_GROWTH_TASK_CODES, buildRegistrationFeeBreakdown } from '../lib/registration-fee-sources'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 
@@ -47,13 +49,28 @@ test('Growth 面板把余额、记录入口和动态每日进度放在正确区�
   assert.doesNotMatch(panel, /<div className="growth-summary-line"><span>今日<\/span>/)
   assert.match(panel, /growth-core-title-progress[\s\S]*completedToday[\s\S]*totalTodayTasks/)
   assert.match(dialog, /createPortal/)
-  assert.match(dialog, /今日/)
-  assert.match(dialog, /昨日/)
-  assert.match(dialog, /本周/)
+  const filterDefinitions=read('lib/registration-fee-constants.ts')
+  assert.match(filterDefinitions,/全部历史/)
+  assert.match(filterDefinitions,/今日/)
+  assert.match(filterDefinitions,/昨日/)
+  assert.match(filterDefinitions,/本周/)
+  assert.match(dialog,/REGISTRATION_FEE_DATE_OPTIONS/)
   assert.match(dialog, /选择日期/)
   assert.match(dialog, /onScroll=\{handleListScroll\}/)
   assert.match(dialog, /range: nextRange/)
   assert.doesNotMatch(dialog, /type="date"/)
   assert.match(route, /searchParams\.get\('range'\)/)
   assert.match(route, /searchParams\.get\('date'\)/)
+})
+
+
+test('daily source codes track the real growth registry and unknown category aggregation never loses signed movements',()=>{
+  const codes=GROWTH_TASKS.filter(task=>task.frequency==='daily'&&!['DAILY_CHECKIN','DAILY_PRESCRIPTION'].includes(task.code)).map(task=>task.code).sort()
+  assert.deepEqual(codes,[...DAILY_FEE_GROWTH_TASK_CODES].sort())
+  const summary=buildRegistrationFeeBreakdown([
+    {category:'checkin',count:2n,income:14n,expense:7n},
+    {category:'future',count:2n,income:8n,expense:9n},
+  ],new Date('2026-09-10T00:00:00.000Z'))
+  assert.deepEqual(summary.total,{count:4,income:22,expense:16,net:6})
+  assert.deepEqual(summary.sources.find(source=>source.category==='other'),{category:'other',count:2,income:8,expense:9,net:-1})
 })

@@ -405,6 +405,7 @@ jobs:
           NODE
           export ANYWHERE_DOOR_QA_SOURCE_SHA="$(git rev-parse HEAD)"
           pnpm exec tsx tests/anywhere-door-feed-preview.mysql.integration.ts
+          pnpm exec tsx tests/registration-fee-history.http.integration.ts
       - name: Stop this job's isolated API
         if: always()
         shell: bash

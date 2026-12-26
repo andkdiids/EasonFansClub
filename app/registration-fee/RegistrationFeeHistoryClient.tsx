@@ -1,9 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
-import { REGISTRATION_FEE_HISTORY_PAGE_SIZE } from '@/lib/registration-fee-constants'
+import { RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
+import { getBeijingDateKey } from '@/lib/beijing-time'
+import {
+  REGISTRATION_FEE_HISTORY_PAGE_SIZE, REGISTRATION_FEE_DATE_OPTIONS,
+  type RegistrationFeeBreakdown, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange,
+} from '@/lib/registration-fee-constants'
 
 type RegistrationFeeRecord = {
   id: string
@@ -14,8 +19,8 @@ type RegistrationFeeRecord = {
   relatedId: string | null
   createdAt: string
   displayTime: string
+  displayDateTime?: string
 }
-
 type RegistrationFeeHistory = {
   currentBalance: number
   records: RegistrationFeeRecord[]
@@ -23,31 +28,58 @@ type RegistrationFeeHistory = {
   pageSize: number
   total: number
   totalPages: number
+  summary?: RegistrationFeeBreakdown|null
+  snapshotAt?:string
+  filter?: {range:RegistrationFeeHistoryRange;dateKey:string|null;category:RegistrationFeeCategoryFilter}
 }
-
 function formatTime(value: string) {
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hour12: false }).format(new Date(value))
+  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hour12: false, timeZone:'Asia/Shanghai' }).format(new Date(value))
 }
 
 export function RegistrationFeeHistoryClient({ initialData }: { initialData: RegistrationFeeHistory }) {
   const [data, setData] = useState(initialData)
+  const [range,setRange]=useState<RegistrationFeeHistoryRange>(initialData.filter?.range??'all')
+  const [date,setDate]=useState(initialData.filter?.dateKey??'')
+  const [category,setCategory]=useState<RegistrationFeeCategoryFilter>(initialData.filter?.category??'all')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const controller=useRef<AbortController|null>(null)
+  const requestId=useRef(0)
+  useEffect(()=>()=>{requestId.current++;controller.current?.abort()},[])
 
-  async function loadPage(page: number) {
-    if (loading) return
+  async function loadPage(page: number,nextRange=range,nextDate=date,nextCategory=category,replace=false) {
+    const id=++requestId.current
+    controller.current?.abort()
+    const current=new AbortController()
+    controller.current=current
     setLoading(true)
     setError('')
+    const summarySnapshot=replace?undefined:data.snapshotAt
+    if(replace)setData(previous=>({...previous,records:[],summary:null,snapshotAt:undefined,total:0,totalPages:1,page:1}))
+    const params=new URLSearchParams({page:String(page),pageSize:String(REGISTRATION_FEE_HISTORY_PAGE_SIZE),range:nextRange,category:nextCategory})
+    if(nextRange==='date'&&nextDate)params.set('date',nextDate)
+    if(summarySnapshot){params.set('asOf',summarySnapshot);params.set('summary','0')}
     try {
-      const response = await fetch(`/api/points/history?page=${page}&pageSize=${REGISTRATION_FEE_HISTORY_PAGE_SIZE}`, { cache: 'no-store' })
-      const payload = await response.json().catch(() => null) as { ok?: boolean; data?: RegistrationFeeHistory; message?: string } | null
-      if (!response.ok || !payload?.ok || !payload.data) throw new Error(payload?.message || '挂号费记录加载失败')
-      setData(payload.data)
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : '挂号费记录加载失败')
-    } finally {
-      setLoading(false)
+      const response=await fetch('/api/points/history?'+params.toString(),{cache:'no-store',credentials:'same-origin',signal:current.signal})
+      const payload=await response.json().catch(()=>null) as {ok?:boolean;data?:RegistrationFeeHistory;message?:string}|null
+      if(!response.ok||!payload?.ok||!payload.data)throw new Error(payload?.message||'挂号费记录加载失败')
+      if(id!==requestId.current)return
+      const result=payload.data
+      setData(previous=>({...result,summary:result.summary??(replace?null:previous.summary)}))
+    }catch(loadError){
+      if(id!==requestId.current)return
+      setError(loadError instanceof Error?loadError.message:'挂号费记录加载失败')
+    }finally{
+      if(id===requestId.current)setLoading(false)
     }
+  }
+  function selectRange(value:RegistrationFeeHistoryRange,chosenDate=''){
+    setRange(value);setDate(chosenDate)
+    void loadPage(1,value,chosenDate,category,true)
+  }
+  function selectCategory(value:RegistrationFeeCategoryFilter){
+    setCategory(value)
+    void loadPage(1,range,date,value,true)
   }
 
   return (
@@ -55,15 +87,23 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-4">
         <div>
           <h1 className="text-2xl font-black text-[var(--foreground)] sm:text-3xl">挂号费记录</h1>
-          <p className="mt-2 text-sm font-bold text-[var(--foreground-muted)]">这里沿用现有挂号费流水，奖励说明会原样保留。</p>
+          <p className="mt-2 text-sm font-bold text-[var(--foreground-muted)]">按日期和来源查看完整挂号费流水。</p>
         </div>
         <div className="rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-3 text-right">
           <p className="text-[11px] font-black text-[var(--foreground-muted)]">当前余额</p>
           <p className="mt-1 text-2xl font-black text-[var(--foreground)]">{data.currentBalance}</p>
         </div>
       </div>
-
-      {error ? <p className="mt-4 border border-[var(--danger)]/30 bg-[var(--surface-subtle)] px-3 py-2 text-sm font-bold text-[var(--danger)]" role="alert">{error}</p> : null}
+      <div className="fee-history-page-dates" aria-label="记录日期筛选">
+        {REGISTRATION_FEE_DATE_OPTIONS.map(option=><button key={option.value} type="button" className="growth-fee-history-filter" data-active={range===option.value} aria-pressed={range===option.value}
+          onClick={()=>selectRange(option.value)}>{option.label}</button>)}
+        <button type="button" className="growth-fee-history-filter" data-active={range==='date'} aria-pressed={range==='date'}
+          onClick={()=>selectRange('date',date||getBeijingDateKey())}>选择日期</button>
+        {range==='date'&&<input type="date" aria-label="所选记录日期" value={date} onChange={event=>{if(event.target.value)selectRange('date',event.target.value)}}/>}
+      </div>
+      <RegistrationFeeSourceSummary category={category} summary={data.summary??null} range={range} dateKey={date} onCategoryChange={selectCategory} loading={loading}/>
+      {error ? <p className="mt-4 border border-[var(--danger)]/30 bg-[var(--surface-subtle)] px-3 py-2 text-sm font-bold text-[var(--danger)]" role="alert">{error} <button type="button" onClick={()=>void loadPage(1,range,date,category,true)}>重试</button></p> : null}
+      <div aria-busy={loading}>
       {data.records.length ? (
         <div className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
           {data.records.map((record) => (
@@ -77,12 +117,10 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
             </div>
           ))}
         </div>
-      ) : <p className="mt-4 border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm font-bold text-[var(--foreground-muted)]">暂无挂号费记录。</p>}
-
+      ) : <p className="mt-4 border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm font-bold text-[var(--foreground-muted)]">{loading?'加载中…':error?'':'暂无挂号费记录。'}</p>}
+      </div>
       {data.total > data.pageSize ? <Pagination currentPage={data.page} totalPages={data.totalPages} onPageChange={(page) => void loadPage(page)} disabled={loading} ariaLabel="挂号费记录分页" className="mt-5" /> : null}
       <Link href="/checkin" className="mt-5 inline-flex min-h-10 items-center border border-[var(--border)] px-4 text-sm font-black text-[var(--primary)]">返回每日挂号</Link>
     </section>
   )
 }
-
-undefined

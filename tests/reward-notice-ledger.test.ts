@@ -28,7 +28,7 @@ test('isolated MySQL: history crosses pagination, scopes lookup to owner, ambigu
   try {
     await db.$executeRawUnsafe('CREATE TABLE User (id VARCHAR(191) PRIMARY KEY,points INT NOT NULL)')
     await db.$executeRawUnsafe('CREATE TABLE UserReward (id VARCHAR(191) PRIMARY KEY,userId VARCHAR(191) NOT NULL,registrationFeeAmount INT NOT NULL)')
-    const nullable=['reversalOfBusinessKey','postId','replyId','checkInId','activityId','activityRegistrationId','badgeId','dailyDrawId'].map(k=>k+' VARCHAR(191) NULL').join(',')
+    const nullable=['reversalOfBusinessKey','postId','replyId','checkInId','activityId','activityRegistrationId','badgeId','dailyDrawId','growthTaskCode'].map(k=>k+' VARCHAR(191) NULL').join(',')
     await db.$executeRawUnsafe('CREATE TABLE PointLog (id VARCHAR(191) PRIMARY KEY,userId VARCHAR(191) NOT NULL,action VARCHAR(50) NOT NULL,points INT NOT NULL,reason VARCHAR(255),businessKey VARCHAR(191) UNIQUE,createdAt DATETIME(3) NOT NULL,'+nullable+', KEY owner_date(userId,createdAt))')
     await db.$executeRaw`INSERT INTO User(id,points) VALUES ('a',1240),('b',74)`
     await db.$executeRaw`INSERT INTO UserReward(id,userId,registrationFeeAmount) VALUES ('missing','a',74),('xp','a',0)`
