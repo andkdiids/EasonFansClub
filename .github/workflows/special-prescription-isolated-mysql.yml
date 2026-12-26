@@ -13,6 +13,9 @@ on:
       - 'prisma/migrations/*special_prescription*/migration.sql'
       - 'prisma/migrations/*special_daily_prescription*/migration.sql'
       - 'tests/special-prescription*.ts'
+      - 'lib/daily-prescription-distribution.ts'
+      - 'app/api/entertainment/daily-draw/distribution/**'
+      - 'tests/daily-prescription-distribution*.ts'
       - '.github/workflows/special-prescription-isolated-mysql.yml'
 
 permissions:
@@ -67,4 +70,4 @@ jobs:
             if ! git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then "${qa[@]}" < "$path"; fi
           done
       - name: Verify versioned schedule, award, ledger and retry
-        run: pnpm exec tsx --test --test-concurrency=1 tests/special-prescription-policy.test.ts tests/special-prescription.mysql.integration.ts
+        run: pnpm exec tsx --test --test-concurrency=1 tests/special-prescription-policy.test.ts tests/special-prescription.mysql.integration.ts tests/daily-prescription-distribution.mysql.integration.ts
