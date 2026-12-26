@@ -47,25 +47,29 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
   const requestId=useRef(0)
   useEffect(()=>()=>{requestId.current++;controller.current?.abort()},[])
 
-  async function loadPage(page: number,nextRange=range,nextDate=date,nextCategory=category,replace=false) {
+  async function loadPage(page: number,nextRange=range,nextDate=date,nextCategory=category,replace=false,reuseSummary=false) {
     const id=++requestId.current
     controller.current?.abort()
     const current=new AbortController()
     controller.current=current
     setLoading(true)
     setError('')
-    const summarySnapshot=replace?undefined:data.snapshotAt
-    if(replace)setData(previous=>({...previous,records:[],summary:null,snapshotAt:undefined,total:0,totalPages:1,page:1}))
+    const sameScope=data.filter?.range===nextRange&&(nextRange!=='date'||data.filter.dateKey===nextDate)
+    const keepSummary=replace&&reuseSummary&&sameScope&&Boolean(data.summary&&data.snapshotAt)
+    const summarySnapshot=replace&&!keepSummary?undefined:data.snapshotAt
+    if(replace)setData(previous=>({...previous,records:[],summary:keepSummary?previous.summary:null,
+      snapshotAt:keepSummary?previous.snapshotAt:undefined,total:0,totalPages:1,page:1}))
     const params=new URLSearchParams({page:String(page),pageSize:String(REGISTRATION_FEE_HISTORY_PAGE_SIZE),range:nextRange,category:nextCategory})
     if(nextRange==='date'&&nextDate)params.set('date',nextDate)
     if(summarySnapshot){params.set('asOf',summarySnapshot);params.set('summary','0')}
+    else params.set('summary','1')
     try {
       const response=await fetch('/api/points/history?'+params.toString(),{cache:'no-store',credentials:'same-origin',signal:current.signal})
       const payload=await response.json().catch(()=>null) as {ok?:boolean;data?:RegistrationFeeHistory;message?:string}|null
       if(!response.ok||!payload?.ok||!payload.data)throw new Error(payload?.message||'挂号费记录加载失败')
       if(id!==requestId.current)return
       const result=payload.data
-      setData(previous=>({...result,summary:result.summary??(replace?null:previous.summary)}))
+      setData(previous=>({...result,summary:result.summary??(replace&&!keepSummary?null:previous.summary)}))
     }catch(loadError){
       if(id!==requestId.current)return
       setError(loadError instanceof Error?loadError.message:'挂号费记录加载失败')
@@ -79,7 +83,7 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
   }
   function selectCategory(value:RegistrationFeeCategoryFilter){
     setCategory(value)
-    void loadPage(1,range,date,value,true)
+    void loadPage(1,range,date,value,true,true)
   }
 
   return (

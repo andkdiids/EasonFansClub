@@ -32,9 +32,11 @@ export async function GET(request: Request) {
   try {
     const recordId=searchParams.get('record')
     const page=Number(searchParams.get('page') || 1)
-    // Older clients never requested a source breakdown. Keep later pages cheap
-    // while new clients explicitly retain the first page's snapshot timestamp.
-    const legacyLaterPage=summary===null&&page>1&&!recordId
+    // Legacy Web/App sends only range/page/pageSize/date. Preserve its original
+    // owner-scoped count/list cost, including the first page. New Web asks for
+    // the full breakdown explicitly; typed page 1 remains convenient for callers.
+    const includeSummary=summary==='1'||(summary===null&&searchParams.has('category')&&!(page>1))
+    const implicitCountOnly=summary===null&&!includeSummary
     const data = await getRegistrationFeeHistory(user.id, {
       recordId,
       page,
@@ -42,8 +44,8 @@ export async function GET(request: Request) {
       range: rawRange as RegistrationFeeHistoryRange,
       dateKey: searchParams.get('date') || undefined,
       category,
-      asOf: searchParams.get('asOf') ?? (legacyLaterPage?new Date().toISOString():undefined),
-      includeSummary: summary !== '0'&&!legacyLaterPage,
+      asOf: searchParams.get('asOf') ?? (implicitCountOnly?new Date().toISOString():undefined),
+      includeSummary,
     })
     return NextResponse.json({ ok: true, data }, { headers: privateNoStoreHeaders })
   } catch (error) {

@@ -4,8 +4,8 @@ import {randomUUID} from 'node:crypto'
 import type {PointActionType} from '@prisma/client'
 import type {RegistrationFeeCategory} from '../lib/registration-fee-constants'
 
-const config=JSON.parse(readFileSync(process.env.ANYWHERE_DOOR_QA_SECRET_FILE||'', 'utf8'))
-if(config.databaseUrl!=='mysql://root@127.0.0.1:33389/ecfc_anywhere_native_qa'||config.baseUrl!=='http://127.0.0.1:32189')throw Error('ISOLATED_QA_ONLY')
+const config=JSON.parse(readFileSync(process.env.FEE_HISTORY_QA_SECRET_FILE||'', 'utf8'))
+if(config.databaseUrl!=='mysql://root@127.0.0.1:33397/ecfc_fee_history_qa'||config.baseUrl!=='http://127.0.0.1:32197')throw Error('ISOLATED_QA_ONLY')
 process.env.DATABASE_URL=config.databaseUrl
 process.env.JWT_SECRET=config.jwtSecret
 process.env.MOBILE_ACCESS_TOKEN_SECRET=config.mobileSecret
@@ -14,6 +14,7 @@ type Seed={id:string;category:RegistrationFeeCategory;action:PointActionType;poi
 async function main(){
   const {prisma}=await import('../lib/prisma')
   const {createSessionToken,authCookieName}=await import('../lib/auth')
+  const {getMobileUserById,issueMobileSession}=await import('../lib/mobile-auth')
   const {registrationFeeSourceCategorySql}=await import('../lib/registration-fee-sources')
   const prefix='fee-summary-qa-'+randomUUID(), ownerId=prefix+'-owner', otherId=prefix+'-other'
   const data:Seed[]=[]
@@ -71,7 +72,7 @@ async function main(){
   }
   try{
     const [{db}]=await prisma.$queryRaw<Array<{db:string}>>`SELECT DATABASE() AS db`
-    assert.equal(db,'ecfc_anywhere_native_qa')
+    assert.equal(db,'ecfc_fee_history_qa')
     let balance=1000
     const all=sums(data)
     const create=(id:string,points:number)=>prisma.user.create({data:{id,username:id,usernameNormalized:id,nickname:'isolated fee',passwordHash:'fixture',points,status:'ACTIVE',Profile:{create:{displayName:'isolated fee'}}}})
@@ -86,10 +87,13 @@ async function main(){
     const ownerHeaders=await cookies(owner), otherHeaders=await cookies(other)
     const endpoint=config.baseUrl+'/api/points/history'
     const get=(params:Record<string,string>,headers:Record<string,string>={})=>fetch(endpoint+'?'+new URLSearchParams(params),{headers,redirect:'manual'})
-    const read=async(params:Record<string,string>,headers=ownerHeaders)=>{
+    const read=async(params:Record<string,string>,headers:Record<string,string>=ownerHeaders)=>{
       const response=await get(params,headers)
       assert.equal(response.status,200)
-      assert.match(response.headers.get('cache-control')||'',/private.*no-store/)
+      // Next dev may normalize private,no-store into stricter no-store/no-cache.
+      const cacheControl=response.headers.get('cache-control')||''
+      assert.match(cacheControl,/no-store/)
+      assert.doesNotMatch(cacheControl,/\b(?:public|immutable)\b/)
       const body=await response.json()
       assert.equal(body.ok,true)
       return body.data
@@ -103,14 +107,29 @@ async function main(){
     assert.equal((await get({category:'unknown'},ownerHeaders)).status,400)
     assert.equal((await get({summary:'0'},ownerHeaders)).status,400)
     assert.equal((await get({asOf:'invalid'},ownerHeaders)).status,400)
-    const full=await read({range:'all',pageSize:'5'})
+    const full=await read({range:'all',pageSize:'5',category:'all',summary:'1'})
     assert.deepEqual(full.summary.total,all)
     assert.equal(full.total,all.count)
     assert.equal(full.records.length,5)
     assert.equal(full.currentBalance,1000+all.net)
+    const legacyFirst=await read({range:'all',page:'1',pageSize:'5'})
+    assert.equal(legacyFirst.summary,null)
+    assert.equal(legacyFirst.total,all.count)
+    assert.deepEqual(legacyFirst.records,full.records)
     const legacyNext=await read({range:'all',page:'2',pageSize:'5'})
     assert.equal(legacyNext.summary,null)
     assert.equal(legacyNext.total,all.count)
+    const mobileUser=await getMobileUserById(ownerId)
+    assert.ok(mobileUser)
+    const mobileHeaders={Authorization:'Bearer '+(await issueMobileSession(mobileUser)).accessToken}
+    const legacyMobile=await read({range:'all',page:'1',pageSize:'20'},mobileHeaders)
+    assert.equal(legacyMobile.summary,null)
+    assert.equal(legacyMobile.total,all.count)
+    assert.equal(legacyMobile.currentBalance,1000+all.net)
+    const reused=await read({range:'all',category:'shun',page:'1',summary:'0',asOf:full.snapshotAt})
+    assert.equal(reused.summary,null)
+    assert.equal(reused.snapshotAt,full.snapshotAt)
+    assert.equal(reused.total,sums(data.filter(row=>row.category==='shun')).count)
     for(const source of full.summary.sources)assert.deepEqual(
       {count:source.count,income:source.income,expense:source.expense,net:source.net},sums(data.filter(r=>r.category===source.category)))
     const scope=data.filter(r=>r.createdAt>=lower&&r.createdAt<upper)
@@ -129,7 +148,7 @@ async function main(){
     }
     const expectIds=scopedCheckin.sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime()||b.id.localeCompare(a.id)).map(r=>r.id)
     assert.deepEqual(ids,expectIds)
-    const cutoff=await read({range:'date',date:'2026-09-10',asOf:inside.toISOString()})
+    const cutoff=await read({range:'date',date:'2026-09-10',category:'all',summary:'1',asOf:inside.toISOString()})
     assert.deepEqual(cutoff.summary.total,sums(scope.filter(r=>r.createdAt<inside)))
     const refund=await read({category:'event'})
     assert.equal(refund.summary.sources.find((r:{category:string})=>r.category==='event').expense,40)
@@ -141,7 +160,7 @@ async function main(){
     assert.equal(otherAccount.total,1)
     assert.equal(otherAccount.summary.total.income,9999)
     assert.equal(otherAccount.records[0].id,prefix+'-foreign')
-    const located=await read({record:data.find(x=>x.category==='packet')!.id})
+    const located=await read({record:data.find(x=>x.category==='packet')!.id,category:'all',summary:'1'})
     assert.ok(located.focusRecordId)
     assert.deepEqual(located.summary.total,all)
     const refused=await read({record:prefix+'-foreign'})

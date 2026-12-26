@@ -92,15 +92,19 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
     nextDate = customDateRef.current,
     requestedRecord:string|null=null,
     nextCategory:RegistrationFeeCategoryFilter=categoryRef.current,
+    reuseSummary=false,
   ) => {
     const requestId = ++requestIdRef.current
     controller.current?.abort()
     const active = new AbortController()
     controller.current = active
+    const keepSummary=replace&&reuseSummary&&Boolean(snapshotRef.current)
     if (replace) {
       requestedRecordRef.current=requestedRecord
-      snapshotRef.current=null
-      setSummary(null)
+      if(!keepSummary){
+        snapshotRef.current=null
+        setSummary(null)
+      }
       setFocus(null)
       setHighlight(null)
       setLoading(true)
@@ -119,10 +123,10 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
       range: nextRange,
       category: nextCategory,
     })
-    if (!replace&&snapshotRef.current){
+    if ((!replace||keepSummary)&&snapshotRef.current){
       params.set('asOf',snapshotRef.current)
       params.set('summary','0')
-    }
+    }else params.set('summary','1')
     if (requestedRecord) params.set('record',requestedRecord)
     if (nextRange === 'date' && nextDate) params.set('date', nextDate)
 
@@ -139,7 +143,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
 
       if (replace) {
         setFocus(payload.data.focusRecordId || null)
-        setSummary(payload.data.summary??null)
+        if(!keepSummary)setSummary(payload.data.summary??null)
         snapshotRef.current=payload.data.snapshotAt??null
       }
       setBalance(payload.data.currentBalance)
@@ -228,7 +232,7 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
   function selectCategory(value:RegistrationFeeCategoryFilter){
     categoryRef.current=value
     setCategory(value)
-    void loadPage(1,true,rangeRef.current,customDateRef.current,null,value)
+    void loadPage(1,true,rangeRef.current,customDateRef.current,null,value,Boolean(summary))
   }
 
   function openCalendar() {

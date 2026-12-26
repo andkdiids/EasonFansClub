@@ -68,8 +68,8 @@ test('daily source codes track the real growth registry and unknown category agg
   const codes=GROWTH_TASKS.filter(task=>task.frequency==='daily'&&!['DAILY_CHECKIN','DAILY_PRESCRIPTION'].includes(task.code)).map(task=>task.code).sort()
   assert.deepEqual(codes,[...DAILY_FEE_GROWTH_TASK_CODES].sort())
   const summary=buildRegistrationFeeBreakdown([
-    {category:'checkin',count:2n,income:14n,expense:7n},
-    {category:'future',count:2n,income:8n,expense:9n},
+    {category:'checkin',count:BigInt(2),income:BigInt(14),expense:BigInt(7)},
+    {category:'future',count:BigInt(2),income:BigInt(8),expense:BigInt(9)},
   ],new Date('2026-09-10T00:00:00.000Z'))
   assert.deepEqual(summary.total,{count:4,income:22,expense:16,net:6})
   assert.deepEqual(summary.sources.find(source=>source.category==='other'),{category:'other',count:2,income:8,expense:9,net:-1})
