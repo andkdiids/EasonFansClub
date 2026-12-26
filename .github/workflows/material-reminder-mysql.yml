@@ -1,0 +1,97 @@
+name: Material reminder isolated MySQL HTTP
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/*material_redemption_popup*/**'
+      - 'lib/material-reminder*.ts'
+      - 'lib/material-redemptions.ts'
+      - 'app/api/material-redemptions/**'
+      - 'app/api/admin/material-redemptions/**'
+      - 'app/admin/material-redemptions/**'
+      - 'components/MaterialReminder*.tsx'
+      - 'tests/material-reminder*.ts'
+      - '.github/workflows/material-reminder-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-mysql-http:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: material-popup-qa
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_material_popup_qa
+        ports:
+          - '127.0.0.1:33398:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pmaterial-popup-qa --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:material-popup-qa@127.0.0.1:33398/ecfc_material_popup_qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare isolated schema and replay additive reminder migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DATABASE_URL" == 'mysql://root:material-popup-qa@127.0.0.1:33398/ecfc_material_popup_qa' ]]
+          pnpm exec prisma generate
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/material-reminder-schema.sql"
+          pnpm exec prisma db execute --file "$RUNNER_TEMP/material-reminder-schema.sql" --schema prisma/schema.prisma
+          mysql --protocol=TCP -h 127.0.0.1 -P33398 -uroot -pmaterial-popup-qa ecfc_material_popup_qa -e 'DROP TABLE MaterialReminderAttribution, MaterialReminderExposure, MaterialRedemptionReminder;'
+          mysql --protocol=TCP -h 127.0.0.1 -P33398 -uroot -pmaterial-popup-qa ecfc_material_popup_qa < prisma/migrations/20261227061000_material_redemption_popup_v1/migration.sql
+          test "$(mysql --protocol=TCP -N -h 127.0.0.1 -P33398 -uroot -pmaterial-popup-qa ecfc_material_popup_qa -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('MaterialRedemptionReminder','MaterialReminderExposure','MaterialReminderAttribution')")" = "3"
+          test "$(mysql --protocol=TCP -N -h 127.0.0.1 -P33398 -uroot -pmaterial-popup-qa ecfc_material_popup_qa -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='MaterialReminderExposure' AND index_name='MaterialReminderExposure_owner_scope_key' AND non_unique=0")" = "4"
+          pnpm exec tsx --test tests/material-reminder-domain.test.ts
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),path=require('node:path')
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'material-reminder-qa.json'),JSON.stringify({
+            databaseUrl:process.env.DATABASE_URL,baseUrl:'http://127.0.0.1:32208',
+            jwtSecret:crypto.randomBytes(32).toString('hex'),mobileSecret:crypto.randomBytes(32).toString('hex')
+          }),{mode:0o600})
+          NODE
+      - name: Execute actual authenticated HTTP and real exchange/registration with MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MATERIAL_REMINDER_QA_SECRET_FILE="$RUNNER_TEMP/material-reminder-qa.json"
+          node <<'NODE'
+          const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process')
+          const config=JSON.parse(fs.readFileSync(process.env.MATERIAL_REMINDER_QA_SECRET_FILE,'utf8'))
+          if(config.databaseUrl!=='mysql://root:material-popup-qa@127.0.0.1:33398/ecfc_material_popup_qa'||config.baseUrl!=='http://127.0.0.1:32208')throw Error('ISOLATED_QA_ONLY')
+          const log=fs.openSync(path.join(process.env.RUNNER_TEMP,'material-reminder-api.log'),'a')
+          const child=spawn(process.execPath,['--max-old-space-size=1536','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32208'],{
+            detached:true,stdio:['ignore',log,log],env:{...process.env,NODE_ENV:'development',DATABASE_URL:config.databaseUrl,
+              JWT_SECRET:config.jwtSecret,MOBILE_ACCESS_TOKEN_SECRET:config.mobileSecret,MATERIAL_REDEMPTION_POPUP_ENABLED:'1'}
+          })
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'material-reminder-api.pid'),String(child.pid));child.unref()
+          NODE
+          node <<'NODE'
+          ;(async()=>{for(let i=0;i<90;i++){try{const r=await fetch('http://127.0.0.1:32208/api/material-redemptions/reminders',{signal:AbortSignal.timeout(5000)});if(r.status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error('ISOLATED_HTTP_NOT_READY')})().catch(e=>{console.error(e.name);process.exitCode=1})
+          NODE
+          pnpm exec tsx tests/material-reminder.http.integration.ts | tee "$RUNNER_TEMP/material-reminder-qa.log"
+          grep -F MATERIAL_REMINDER_REAL_MYSQL_HTTP_PASS "$RUNNER_TEMP/material-reminder-qa.log"
+      - name: Stop only isolated API
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/material-reminder-api.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/material-reminder-api.pid")" || true
+          fi
