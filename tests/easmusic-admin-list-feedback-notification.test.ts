@@ -44,7 +44,7 @@ test('feedback creation creates personal notifications for active administrators
 test('admin feedback notifications are included in unread-summary and notification center queries', () => {
   const notifications = read('lib/notifications.ts')
 
-  assert.match(notifications, /getUnreadNotificationWhere\(userId, \{ \.\.\.getNotificationCategoryFilter\('all', canReview\)/)
+  assert.match(notifications, /getUnreadNotificationWhere\(userId, \{ AND: \[getNotificationCategoryFilter\('all', canReview\), visibility\]/)
   assert.match(notifications, /getNotificationCategory\(item\.type, link, item\.key\)/)
   assert.doesNotMatch(notifications, /prisma\.friendRequest\.count\(/)
   assert.match(notifications, /prisma\.notification\.findMany\(/)

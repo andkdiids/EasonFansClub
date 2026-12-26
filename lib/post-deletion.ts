@@ -1,3 +1,4 @@
+import { readPostReviewMembership, recordPostReviewTransition, requestPostReviewAggregateWake } from '@/lib/post-review-aggregate'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { adminAuditOperations } from '@/lib/admin-audit'
@@ -70,11 +71,13 @@ export async function deletePost({ postId, actor, canManagePosts, reason }: Dele
     if (lockedExisting.isDeleted) throw new Error('POST_ALREADY_DELETED')
     if (lockedExisting.authorId !== actor.id && !canManagePosts) throw new Error('POST_DELETE_FORBIDDEN')
 
+    const reviewBefore = await readPostReviewMembership(tx, postId)
     const post = await tx.post.update({
       where: { id: postId },
       data: { isDeleted: true, deletedAt: new Date(), profilePinnedAt: null },
       select: { id: true, isDeleted: true, deletedAt: true },
     })
+    await recordPostReviewTransition(tx, postId, reviewBefore)
     await tx.friendActivity.deleteMany({
       where: { type: 'POST', actorId: lockedExisting.authorId, targetUrl: `/posts/${postId}` },
     })
@@ -99,5 +102,5 @@ export async function deletePost({ postId, actor, canManagePosts, reason }: Dele
         metadata: { isDeleted: true, reason: reason ?? null },
       },
     }
-  })
+  }).then(result => { requestPostReviewAggregateWake(); return result })
 }

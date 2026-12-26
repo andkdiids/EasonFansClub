@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, parseNotificationCategory } from '@/lib/notifications'
+import { getUnreadSummaryAfterCurrentLoad, listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, parseNotificationCategory } from '@/lib/notifications'
+import { POST_REVIEW_AGGREGATE_KEY, legacyPostReviewWhere } from '@/lib/post-review-aggregate'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
@@ -36,15 +37,12 @@ export async function GET(request: Request) {
   const pageSize = Math.min(Math.max(Number.isFinite(rawPageSize) ? rawPageSize : NOTIFICATION_PAGE_SIZE, 1), MAX_NOTIFICATION_PAGE_SIZE)
   const requestedPage = Math.min(10_000, Math.max(1, Number.isFinite(rawPage) ? rawPage : 1))
   const category = parseNotificationCategory(searchParams.get('category'))
-  let canReview = false
-  if (category === 'review') {
-    canReview = await hasAdminPermission(guard.user).catch(() => false)
-    if (!canReview) return NextResponse.json({ ok: false, code: 'FORBIDDEN', message: '当前用户无权查看审核通知' }, { status: 403, headers: privateHeaders })
-  } else {
-    canReview = await hasAdminPermission(guard.user).catch(() => false)
-  }
   try {
-    const result = await listUnifiedNotificationsPage(guard.user.id, { unreadOnly, page: requestedPage, pageSize, category, canReview })
+    const canReview = await hasAdminPermission(guard.user)
+    if (category === 'review') {
+      if (!canReview) return NextResponse.json({ ok: false, code: 'FORBIDDEN', message: '当前用户无权查看审核通知' }, { status: 403, headers: privateHeaders })
+    }
+    const result = await listUnifiedNotificationsPage(guard.user.id, { unreadOnly, page: requestedPage, pageSize, category, canReview, order: searchParams.get('order') === 'time' ? 'time' : undefined })
 
     if (result.failed) {
       logNotificationError('list.failed', {
@@ -124,12 +122,12 @@ export async function PATCH(request: Request) {
 
     if (!ids.length) {
       if (body?.all !== true) return NextResponse.json({ ok: false, code: 'EXPLICIT_READ_INTENT_REQUIRED' }, { status: 400, headers: privateHeaders })
-      await markAllUnifiedNotificationsRead(guard.user.id, cutoff, await hasAdminPermission(guard.user).catch(() => false))
+      await markAllUnifiedNotificationsRead(guard.user.id, cutoff, await hasAdminPermission(guard.user))
       emitRealtime(guard.user.id, 'notification')
       return NextResponse.json({ ok: true }, { headers: privateHeaders })
     }
 
-    const canReview = ids.some(item => item.source !== 'system') && await hasAdminPermission(guard.user).catch(() => false)
+    const canReview = ids.some(item => item.source !== 'system') && await hasAdminPermission(guard.user)
     await Promise.all(ids.map((item) => markUnifiedNotificationRead(guard.user.id, item.source || 'personal', item.id, canReview)))
     emitRealtime(guard.user.id, 'notification')
     return NextResponse.json({ ok: true }, { headers: privateHeaders })
@@ -153,10 +151,15 @@ export async function DELETE(request: Request) {
   if (limited) return limited
   try {
     const body = await request.json().catch(() => null)
+    const actualUnread = async () => {
+      try { return (await getUnreadSummaryAfterCurrentLoad(guard.user!.id, await hasAdminPermission(guard.user!))).total }
+      catch (error) { logNotificationError('clear.summary', { userId: guard.user!.id }, error); return undefined }
+    }
     const clearAll = body?.all === true || !Array.isArray(body?.ids)
+    const clearable = { AND: [{ OR: [{ key: null }, { key: { not: POST_REVIEW_AGGREGATE_KEY } }] }, { OR: [{ key: null }, { link: null }, { NOT: legacyPostReviewWhere }] }] }
     if (clearAll) {
       const result = await prisma.notification.deleteMany({
-        where: { recipientId: guard.user.id },
+        where: { recipientId: guard.user.id, ...clearable },
       })
       const now = new Date()
       const systemNotifications = await prisma.systemNotification.findMany({
@@ -174,6 +177,8 @@ export async function DELETE(request: Request) {
         ok: true,
         deleted: result.count,
         clearedAll: true,
+        preservedPostReviewAggregate: true,
+        unreadCount: await actualUnread(),
         systemIds: systemNotifications.map((item) => item.id),
       }, { headers: privateHeaders })
     }
@@ -181,10 +186,10 @@ export async function DELETE(request: Request) {
       ? body.ids.filter((id: unknown): id is string => typeof id === 'string').slice(0, NOTIFICATION_ID_BATCH_LIMIT)
       : []
     const result = await prisma.notification.deleteMany({
-      where: { recipientId: guard.user.id, ...(ids.length ? { id: { in: ids } } : {}) },
+      where: { recipientId: guard.user.id, id: { in: ids }, ...clearable },
     })
     emitRealtime(guard.user.id, 'notification')
-    return NextResponse.json({ ok: true, deleted: result.count }, { headers: privateHeaders })
+    return NextResponse.json({ ok: true, deleted: result.count, preservedPostReviewAggregate: true, unreadCount: await actualUnread() }, { headers: privateHeaders })
   } catch (error) {
     logNotificationError('clear', { userId: guard.user.id }, error)
     return NextResponse.json({ ok: false, code: 'NOTIFICATIONS_ACTION_UNAVAILABLE', message: '通知暂时无法清除，请稍后重试' }, {

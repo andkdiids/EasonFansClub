@@ -1,3 +1,4 @@
+import { readPostReviewMembership, recordPostReviewTransition, isPostReviewAggregationActive, legacyPostReviewWhere, requestPostReviewAggregateWake } from '@/lib/post-review-aggregate'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { NextResponse } from 'next/server'
 import { PostContentType, type Prisma } from '@prisma/client'
@@ -206,14 +207,10 @@ async function writeReviewNotification(input: {
   waitingForSchedule?: boolean
 }) {
   try {
-    await prisma.notification.updateMany({
+    if (!await isPostReviewAggregationActive()) await prisma.notification.updateMany({
       where: {
-        OR: [
-          { type: 'REVIEW' },
-          { type: 'ADMIN' },
-        ],
         readAt: null,
-        key: { startsWith: `post-review:${input.postId}` },
+        AND: [legacyPostReviewWhere, { OR: [{ key: `post-review:${input.postId}` }, { key: { startsWith: `post-review:${input.postId}:` } }] }],
       },
       data: { isRead: true, readAt: input.reviewedAt },
     })
@@ -491,11 +488,13 @@ export async function PATCH(request: Request) {
           expiresAt: null,
         } : {}),
       }
+      const reviewBefore = await readPostReviewMembership(tx, postId)
       const updateResult = await tx.post.updateMany({
         where: { id: postId, isDeleted: false, moderationStatus: current.moderationStatus },
         data: updateData,
       })
       if (updateResult.count !== 1) throw new Error('POST_ALREADY_REVIEWED')
+      await recordPostReviewTransition(tx, postId, reviewBefore)
       if (status === 'APPROVED') {
         const publicationEvent = await tx.postPublicationEvent.findUnique({ where: { postId }, select: { id: true, status: true } })
         if (!publicationEvent) {
@@ -570,6 +569,7 @@ export async function PATCH(request: Request) {
         publishesNow,
       }
     })
+    requestPostReviewAggregateWake()
     const current = result.current
     const reviewStatus = result.post.moderationStatus as ReviewStatus
     await writeReviewAudit({

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { markAllUnifiedNotificationsRead, markNotificationCategoryRead } from '@/lib/notifications'
+import { getUnreadSummaryAfterCurrentLoad, markAllUnifiedNotificationsRead, markNotificationCategoryRead } from '@/lib/notifications'
 import { isNotificationCategory } from '@/lib/notification-categories'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { emitRealtime } from '@/lib/realtime'
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     if (category !== null && !isNotificationCategory(category)) {
       return NextResponse.json({ ok: false, code: 'INVALID_CATEGORY' }, { status: 400, headers: privateHeaders })
     }
-    const canReview = (category === null || category === 'all' || category === 'review') && await hasAdminPermission(guard.user).catch(() => false)
+    const canReview = (category === null || category === 'all' || category === 'review') && await hasAdminPermission(guard.user)
     if (category === null || category === 'all') {
       await markAllUnifiedNotificationsRead(guard.user.id, cutoff, canReview)
     } else {
@@ -31,7 +31,11 @@ export async function POST(request: Request) {
       await markNotificationCategoryRead(guard.user.id, category, canReview, cutoff)
     }
     emitRealtime(guard.user.id, 'notification')
-    return NextResponse.json({ ok: true }, { headers: privateHeaders })
+    const unreadCount = await hasAdminPermission(guard.user).then(canReviewNow => getUnreadSummaryAfterCurrentLoad(guard.user!.id, canReviewNow)).then(summary => summary.total).catch(error => {
+      logNotificationError('read-all.summary', { userId: guard.user!.id }, error)
+      return undefined
+    })
+    return NextResponse.json({ ok: true, unreadCount }, { headers: privateHeaders })
   } catch (error) {
     logNotificationError('read-all', { userId: guard.user.id }, error)
     return NextResponse.json({ ok: false, code: 'NOTIFICATIONS_ACTION_UNAVAILABLE', message: '通知暂时无法更新，请稍后重试' }, {
