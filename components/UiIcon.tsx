@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-export type IconName = 'home' | 'forum' | 'music' | 'calendar' | 'archive' | 'activity' | 'bell' | 'star' | 'check' | 'chart' | 'friends' | 'log' | 'feedback' | 'help' | 'settings' | 'logout' | 'search' | 'edit' | 'grid' | 'menu' | 'user' | 'arrow-up' | 'sticker' | 'stethoscope' | 'pill' | 'gift' | 'packet' | 'camera' | 'eye' | 'palette' | 'brush' | 'eraser' | 'eyedropper' | 'fill' | 'select' | 'move' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'fit' | 'fullscreen' | 'fullscreen-exit' | 'replace' | 'layers' | 'download' | 'trash' | 'copy' | 'eye-off' | 'align' | 'upload'
+export type IconName = 'home' | 'forum' | 'music' | 'calendar' | 'archive' | 'activity' | 'bell' | 'star' | 'check' | 'chart' | 'friends' | 'log' | 'feedback' | 'help' | 'settings' | 'logout' | 'search' | 'edit' | 'grid' | 'menu' | 'user' | 'arrow-up' | 'sticker' | 'stethoscope' | 'pill' | 'gift' | 'packet' | 'camera' | 'eye' | 'palette' | 'brush' | 'eraser' | 'eyedropper' | 'fill' | 'select' | 'move' | 'undo' | 'redo' | 'zoom-in' | 'zoom-out' | 'fit' | 'fullscreen' | 'fullscreen-exit' | 'replace' | 'layers' | 'download' | 'trash' | 'copy' | 'eye-off' | 'align' | 'upload' | 'crop' | 'rotate' | 'shape' | 'arrow-diagonal' | 'text' | 'mosaic'
 
 const paths: Record<IconName, React.ReactNode> = {
   home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></>,
@@ -54,6 +54,12 @@ const paths: Record<IconName, React.ReactNode> = {
   'eye-off': <><path d="m3 3 18 18M10.6 6.2A10.8 10.8 0 0 1 12 6c6.3 0 9.5 6 9.5 6a16 16 0 0 1-3 3.7M6.6 6.7C3.6 8.5 2.5 12 2.5 12S5.7 18 12 18c1 0 1.9-.2 2.7-.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></>,
   align: <><rect x="5" y="5" width="14" height="14"/><path d="M2 9h3m14 0h3M2 15h3m14 0h3"/></>,
   upload: <><path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/></>,
+  crop: <><path d="M6 3v15h15M3 6h15v15"/><path d="M9 15h6V9"/></>,
+  rotate: <><path d="M4 10a8 8 0 1 1 4 9M4 4v6h6"/><path d="M10 12h5v5h-5z"/></>,
+  shape: <><rect x="3.5" y="4" width="11" height="11" rx="1"/><circle cx="15.5" cy="15.5" r="5"/></>,
+  'arrow-diagonal': <path d="M5 19 19 5M10 5h9v9"/>,
+  text: <path d="M4 7V4h16v3M12 4v16M8 20h8"/>,
+  mosaic: <><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/><path d="M9 9h6v6H9zM3 3h6v6H3zM15 15h6v6h-6z" fill="currentColor" stroke="none"/></>,
 }
 
 export function UiIcon({ name, className = '' }: { name: IconName; className?: string }) {

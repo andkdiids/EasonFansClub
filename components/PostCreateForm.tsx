@@ -1391,6 +1391,28 @@ export function PostCreateForm({
         disabled={!draftReady || isSubmitting || isExplicitSaving}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
         onAdd={pickMediaFromToolbar} /> : null}
+      <div className={"workflow-media-content " + styles.desktopMedia}>
+      <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
+        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onWorkflowPhotos={workflow.mobile ? setWorkflowPhotos : undefined} onPickMedia={slotsTracking ? count => {
+          if (workflow.mobile) setPreservingOrderedDraft(true)
+          return mediaSlots.start(count)
+        } : undefined}
+          onAdmitMedia={slotsTracking ? mediaSlots.admit : undefined}
+          onImageUploadReplaced={slotsTracking ? (oldUrl, url) => mediaSlots.replace('I', oldUrl, url) : undefined}
+          onUploadedImagesReordered={slotsTracking ? mediaSlots.reorderImages : undefined}
+          onImageUploadDiscarded={slotsTracking ? url => mediaSlots.discard('I', url) : undefined}
+          onImageUploadSettled={slotsTracking ? (slot, url) => mediaSlots.settle(slot, 'I', url) : undefined}
+          onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} onChange={setImageUrls} onBusyChange={setImagesUploading} onUploadStateChange={state => setWorkflowHasPendingImages(state.pendingCount > 0 || state.failedCount > 0)} showTransferProgress composerGallery />
+      </div>
+      <PostComposerVideos ref={videosUploaderRef} onWorkflowVideos={workflow.mobile ? setWorkflowVideos : undefined} onAvailabilityChange={setVideoPickerEnabled} ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
+        onBusyChange={setPostVideoBusy} asyncPublication
+        onPublishReadinessChange={setVideoPublishReadiness}
+        onPublishIntentInvalidated={clearQueuedPublish}
+        onVideoUploadSettled={slotsTracking ? mediaSlots.settleVideo : undefined}
+        onDurable={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
+        onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
+        onRemove={id => { if (slotsTracking) mediaSlots.discard('V', id); setVideoAssetIds(current => current.filter(existing => existing !== id)) }} />
+      </div>
       <div className={"workflow-compose-content space-y-5 " + styles.writing} data-format-tools-open={!workflow.mobile || formatToolsOpen}>
       <label className="block">
         <span className="sr-only">标题</span>
@@ -1461,28 +1483,6 @@ export function PostCreateForm({
         {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onPointerDown={event => { if (event.pointerType === "mouse") event.preventDefault() }} onClick={() => setFormatToolsOpen(current => !current)}><span aria-hidden="true">Aa</span> 格式</button> : null}
       </div>
       </div>
-      </div>
-      <div className="workflow-media-content">
-      <div id="composer-photos" hidden={!photoOpen && !imagesUploading && imageUrls.length === 0}>
-        <ContentImageUploader ref={imagesUploaderRef} value={imageUrls} toolbarPicker postMediaPicker onWorkflowPhotos={workflow.mobile ? setWorkflowPhotos : undefined} onPickMedia={slotsTracking ? count => {
-          if (workflow.mobile) setPreservingOrderedDraft(true)
-          return mediaSlots.start(count)
-        } : undefined}
-          onAdmitMedia={slotsTracking ? mediaSlots.admit : undefined}
-          onImageUploadReplaced={slotsTracking ? (oldUrl, url) => mediaSlots.replace('I', oldUrl, url) : undefined}
-          onUploadedImagesReordered={slotsTracking ? mediaSlots.reorderImages : undefined}
-          onImageUploadDiscarded={slotsTracking ? url => mediaSlots.discard('I', url) : undefined}
-          onImageUploadSettled={slotsTracking ? (slot, url) => mediaSlots.settle(slot, 'I', url) : undefined}
-          onStandaloneVideos={videoPickerEnabled ? files => videosUploaderRef.current?.addFiles(files) : undefined} onChange={setImageUrls} onBusyChange={setImagesUploading} onUploadStateChange={state => setWorkflowHasPendingImages(state.pendingCount > 0 || state.failedCount > 0)} showTransferProgress composerGallery />
-      </div>
-      <PostComposerVideos ref={videosUploaderRef} onWorkflowVideos={workflow.mobile ? setWorkflowVideos : undefined} onAvailabilityChange={setVideoPickerEnabled} ids={videoAssetIds} disabled={isSubmitting || isExplicitSaving || !draftReady}
-        onBusyChange={setPostVideoBusy} asyncPublication
-        onPublishReadinessChange={setVideoPublishReadiness}
-        onPublishIntentInvalidated={clearQueuedPublish}
-        onVideoUploadSettled={slotsTracking ? mediaSlots.settleVideo : undefined}
-        onDurable={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
-        onReady={id => setVideoAssetIds(current => current.includes(id) ? current : [...current, id])}
-        onRemove={id => { if (slotsTracking) mediaSlots.discard('V', id); setVideoAssetIds(current => current.filter(existing => existing !== id)) }} />
       </div>
       <div className="workflow-compose-content">
       <div id="composer-topics" hidden={!topicOpen && !errors.topicNames}>

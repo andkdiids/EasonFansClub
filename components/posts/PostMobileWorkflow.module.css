@@ -1,4 +1,4 @@
-.mediaWorkspace { display:grid; gap:.625rem; min-width:0 }
+.mediaWorkspace { display:grid; grid-template-columns:minmax(0,1fr); gap:.625rem; min-width:0; max-width:100% }
 .mediaWorkspace :global(.workflow-media-strip) { padding-inline:0 }
 .mediaStrip :global(.workflow-media-tile .workflow-media-thumb),
 .mediaStrip :global(.workflow-media-tile .workflow-media-thumb) img,
@@ -14,3 +14,17 @@
 .videoPlaceholder { display:grid; place-items:center; color:#fff; background:#1d2026; width:100%; height:100%; font-size:.875rem; }
 .itemStatus { color:var(--foreground-muted); display:block; max-width:4rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.6875rem; }
 .itemRetry { color:var(--primary); min-height:32px; font-size:.75rem; }
+
+/* Only the strip embedded in the dark image workspace uses compact tiles. */
+.mediaStrip[data-editor-strip] { width:100%; min-width:0; max-width:100%; background:#202a39 !important; color:#e5edf6; }
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile) { min-width:0; gap:2px; }
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile .workflow-media-thumb),
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile .workflow-media-thumb) img,
+.mediaStrip[data-editor-strip] :global(.workflow-add-tile) { width:44px; height:44px; min-width:44px; min-height:44px; border-radius:5px; background:#303e50 !important; }
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile .workflow-media-thumb) img { object-fit:contain; }
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile .workflow-media-thumb)[aria-current=true] { outline:2px solid #7dd3fc; }
+.mediaStrip[data-editor-strip] :global(.workflow-add-tile) { color:#d5eafa !important; border-color:#78899f !important; }
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile-actions) button,
+.mediaStrip[data-editor-strip] .itemRetry { color:#eef5fc !important; background:#303e50 !important; }
+.mediaStrip[data-editor-strip] .itemStatus { color:#d7e1eb !important; max-width:44px; }
+.mediaStrip[data-editor-strip] :global(.workflow-media-tile-actions) > :global(.workflow-media-remove) { min-height:22px; width:22px; min-width:22px; height:22px; }

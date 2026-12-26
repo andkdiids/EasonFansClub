@@ -470,42 +470,7 @@ export function PostEditForm({
         disabled={!draftReady || submitting}
         onMedia={workflow.openMedia} onStatus={() => workflow.go('media')}
         onAdd={pickMediaFromToolbar} /> : null}
-      <div className={"workflow-compose-content space-y-5 " + styles.writing} data-format-tools-open={!workflow.mobile || formatToolsOpen}>
-      <label className="block">
-        <span className="sr-only">标题</span>
-        <ComposerTitleField value={title} onChange={setTitle} mobile={workflow.mobile} visible={workflow.step === 'compose'} />
-      </label>
-
-      <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
-        <div className="min-w-0">
-          {draftReady ? <RichTextEditor
-            initialContent={content}
-            initialRichContent={richContent}
-            onChange={(nextRichContent, plainText) => {
-              setRichContent(nextRichContent)
-              setContent(plainText)
-            }}
-            pasteImagesToAttachments
-            onPasteImagesToAttachments={addPastedImagesToAttachments}
-          /> : <p className="rich-text-editor-loading" role="status">正在恢复编辑草稿…</p>}
-        </div>
-
-
-      <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
-        <button type="button" className={composerTool} hidden={workflow.mobile && hasWorkflowMedia} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={pickMediaFromToolbar}>
-          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{totalImages ? ' ' + totalImages : ''}
-        </button>
-        <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>
-          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
-        </button>
-        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onPointerDown={event => { if (event.pointerType === "mouse") event.preventDefault() }} onClick={() => setFormatToolsOpen(current => !current)}><span aria-hidden="true">Aa</span> 格式</button> : null}
-      </div>
-      </div>
-      <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
-        <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
-      </div>
-      </div>
-      <div className="workflow-media-content">
+      <div className={"workflow-media-content " + styles.desktopMedia}>
       {canEditVideoAttachments && <PostComposerVideos ref={videosUploaderRef} onWorkflowVideos={workflow.mobile ? setWorkflowVideos : undefined} onAvailabilityChange={setVideoPickerEnabled} ids={addVideoAssetIds} retainedCount={videoMedia.filter(item => !item.removed).length}
         disabled={!draftReady || submitting}
         onVideoUploadSettled={orderedEditing ? mediaSlots.settleVideo : undefined}
@@ -523,7 +488,7 @@ export function PostEditForm({
           </button>}
         </div>
       })}
-      <section className="space-y-3" id="edit-photos" hidden={!photoOpen && !imagesUploading && !(workflow.mobile && workflow.step !== 'compose')}>
+      <section className="space-y-3" id="edit-photos" hidden={!photoOpen && !imagesUploading && !(!workflow.mobile && (photoMedia.length > 0 || addImageUrls.length > 0)) && !(workflow.mobile && workflow.step !== 'compose')}>
         <span className={composerLabel}>图片（{totalImages}/{MAX_CONTENT_IMAGES}）</span>
 
         {photoMedia.length ? (
@@ -594,6 +559,41 @@ export function PostEditForm({
         />
       </section>
 
+      </div>
+      <div className={"workflow-compose-content space-y-5 " + styles.writing} data-format-tools-open={!workflow.mobile || formatToolsOpen}>
+      <label className="block">
+        <span className="sr-only">标题</span>
+        <ComposerTitleField value={title} onChange={setTitle} mobile={workflow.mobile} visible={workflow.step === 'compose'} />
+      </label>
+
+      <div className="post-composer-writing min-w-0" role="group" aria-label="正文">
+        <div className="min-w-0">
+          {draftReady ? <RichTextEditor
+            initialContent={content}
+            initialRichContent={richContent}
+            onChange={(nextRichContent, plainText) => {
+              setRichContent(nextRichContent)
+              setContent(plainText)
+            }}
+            pasteImagesToAttachments
+            onPasteImagesToAttachments={addPastedImagesToAttachments}
+          /> : <p className="rich-text-editor-loading" role="status">正在恢复编辑草稿…</p>}
+        </div>
+
+
+      <div className="post-composer-quick-tools relative flex min-w-0 flex-wrap items-center gap-x-1" aria-label="创作工具">
+        <button type="button" className={composerTool} hidden={workflow.mobile && hasWorkflowMedia} aria-expanded={photoOpen} aria-controls="edit-photos" onClick={pickMediaFromToolbar}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">▧</span> {videoPickerEnabled ? '图片/视频' : '图片'}{totalImages ? ' ' + totalImages : ''}
+        </button>
+        <button type="button" className={composerTool} aria-expanded={topicOpen} aria-controls="edit-topics" onClick={() => setTopicOpen((value) => !value)}>
+          <span aria-hidden="true" className="text-sky-700 dark:text-sky-400">#</span> 话题{topicNames.length ? ' ' + topicNames.length : ''}
+        </button>
+        {workflow.mobile ? <button type="button" className={composerTool} aria-expanded={formatToolsOpen} onPointerDown={event => { if (event.pointerType === "mouse") event.preventDefault() }} onClick={() => setFormatToolsOpen(current => !current)}><span aria-hidden="true">Aa</span> 格式</button> : null}
+      </div>
+      </div>
+      <div id="edit-topics" hidden={!topicOpen && !error.includes('话题')}>
+        <PostTopicPicker value={topicNames} onChange={setTopicNames} error={error && error.includes('话题') ? error : undefined} />
+      </div>
       </div>
       </div>
       <PostComposerSettings>
