@@ -14,7 +14,9 @@ async function main(){
   const {prisma}=await import('../lib/prisma')
   const {createSessionToken,authCookieName}=await import('../lib/auth')
   const {getMobileUserById,issueMobileSession}=await import('../lib/mobile-auth')
-  const prefix='material-popup-qa-'+randomUUID()
+  const {activityRegistrationSuccessNotificationKey}=await import('../lib/activity-registration')
+  // Real registration notifications use a composite key bounded by VARCHAR(191).
+  const prefix='mrqa-'+randomUUID().replace(/-/g,'').slice(0,14)
   try{
     const [{db}]=await prisma.$queryRaw<Array<{db:string}>>`SELECT DATABASE() AS db`
     assert.equal(db,'ecfc_material_popup_qa')
@@ -68,6 +70,7 @@ async function main(){
     const activity=await prisma.activity.create({data:{id:prefix+'-activity',title:'isolated future activity',description:'isolated',type:'OFFLINE',status:'PUBLISHED',
       startsAt:tomorrow,endsAt:new Date(tomorrow.getTime()+86_400_000-1),publishedAt:now,
       registrationStartAt:midnight,registrationEndAt:new Date(tomorrow.getTime()+86_400_000-1),registrationFee:9,signupLimit:10}})
+    assert(activityRegistrationSuccessNotificationKey(activity.id,owner.id,'x'.repeat(25),'x'.repeat(32)).length<=191)
     const bound=await create('activity',{redemptionRule:'ACTIVITY_REGISTRATION_REQUIRED',linkedActivityId:activity.id,rules:[],
       reminder:{enabled:true,displayStartAt:date+'T00:00:00+08:00',displayEndAt:nextDate+'T23:59:00+08:00'}})
     // Existing ordinary actual exchange deliberately before the popup click,
@@ -95,10 +98,10 @@ async function main(){
     assert.equal(a.cards.length+b.cards.length,3,'same account/2 devices must not receive duplicate material claims')
     assert(a.cards.length===0||b.cards.length===0,'one atomic same-batch claim wins')
     const winning=a.cards.length?a:b,nonce=a.cards.length?nonces[0]:nonces[1]
-    const replay=await post(ownerHeaders,{action:'claim',nonce,candidates:keys});assert.deepEqual(replay.cards.map((x:any)=>x.exposureId).sort(),winning.cards.map((x:any)=>x.exposureId).sort())
+    const replay=await post(ownerHeaders,{action:'claim',nonce,candidates:keys});assert.deepEqual(replay.cards.map((x:{exposureId:string})=>x.exposureId).sort(),winning.cards.map((x:{exposureId:string})=>x.exposureId).sort())
     assert.deepEqual(await read(),[])
     const otherBatch=await post(otherHeaders,{action:'claim',nonce:randomUUID(),candidates:keys});assert.equal(otherBatch.cards.length,3)
-    const exposures=new Map<string,string>(winning.cards.map((x:any)=>[x.materialId,x.exposureId]))
+    const exposures=new Map<string,string>(winning.cards.map((x:{materialId:string;exposureId:string})=>[x.materialId,x.exposureId]))
     const e1=exposures.get(one.id)!,e2=exposures.get(two.id)!,e3=exposures.get(bound.id)!
     assert.equal((await request(endpoint,otherHeaders,'POST',{action:'shown',nonce,exposureId:e1})).status,404)
     const foreign=await expect(endpoint+'?exposure='+e1,otherHeaders);assert.deepEqual(foreign.items,[])
