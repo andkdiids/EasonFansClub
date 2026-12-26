@@ -34,7 +34,8 @@ function HomeAnywhereDoorMediaTile({ media, label, single, active, start, enlarg
     : undefined
 
   return (
-    <div className={`home-anywhere-door-media-tile relative min-w-0 overflow-hidden rounded-md bg-slate-100 dark:bg-slate-800 ${layout}`}>
+    <div data-home-media-type={media.type} data-home-media-single={single ? 'true' : 'false'}
+      className={`home-anywhere-door-media-tile relative min-w-0 overflow-hidden rounded-md bg-slate-100 dark:bg-slate-800 ${layout}`}>
       {isVideo ? <>
         {/* No source or video request before the user presses play. */}
         <video ref={video} hidden={!active || videoFailed} muted playsInline controls preload="none"

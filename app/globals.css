@@ -11291,7 +11291,14 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 .home-spotlight-copy small { color:var(--foreground-muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.68rem; }
 .home-spotlight-media { min-width:0; }
 .home-spotlight-media .home-anywhere-door-media-tile { border-radius:0; }
-.home-spotlight-media .home-anywhere-door-media-tile:has(video) { aspect-ratio:16 / 9; min-height:112px; }
+.home-anywhere-door-section :is(.home-spotlight-slide, .home-anywhere-door-item, .home-spotlight-copy, .home-spotlight-media) { width:100%; min-width:0; box-sizing:border-box; }
+.home-anywhere-door-section .home-anywhere-door-item { align-items:stretch; }
+.home-anywhere-door-section .home-spotlight-media { align-self:stretch; }
+.home-anywhere-door-section .home-spotlight-slide[data-spotlight-swipe] { touch-action:pan-y pinch-zoom; }
+.home-anywhere-door-section .home-anywhere-door-media-tile { width:100%; min-height:0; }
+.home-anywhere-door-section .home-anywhere-door-media-tile[data-home-media-single="false"] { aspect-ratio:4 / 3; max-height:160px; }
+.home-anywhere-door-section .home-anywhere-door-media-tile[data-home-media-single="true"][data-home-media-type="VIDEO"] { aspect-ratio:16 / 9; max-height:260px; }
+.home-anywhere-door-section .home-anywhere-door-media-tile[data-home-media-single="true"][data-home-media-type="IMAGE"] > button > img { max-height:260px; object-fit:contain; }
 .home-spotlight-slide .home-salon-content { display:block; min-width:0; min-height:0; padding:0; margin:0; }
 @keyframes home-spotlight-in { from { opacity:.45; transform:translateY(2px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion: reduce) { .home-spotlight-slide { animation:none; } }
