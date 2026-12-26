@@ -3,8 +3,8 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { formatBeijingDateTimeMinute, getBeijingDateKey } from '@/lib/beijing-time'
-import { RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
-import { REGISTRATION_FEE_HISTORY_PAGE_SIZE, REGISTRATION_FEE_DATE_OPTIONS, type RegistrationFeeBreakdown, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange } from '@/lib/registration-fee-constants'
+import { RegistrationFeeHistoryFilters, RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
+import { REGISTRATION_FEE_HISTORY_PAGE_SIZE, type RegistrationFeeBreakdown, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange } from '@/lib/registration-fee-constants'
 
 type HistoryRange = RegistrationFeeHistoryRange
 
@@ -26,8 +26,6 @@ type HistoryData = {
   summary?: RegistrationFeeBreakdown|null
   snapshotAt?: string
 }
-
-const filters = REGISTRATION_FEE_DATE_OPTIONS
 
 function getMonthKey(dateKey: string) {
   return dateKey.slice(0, 7)
@@ -269,32 +267,8 @@ export function RegistrationFeeHistoryDialog({ open, onClose, recordId = null }:
           <button type="button" className="growth-fee-history-close" onClick={onClose} aria-label="关闭挂号费记录">×</button>
         </header>
 
-        <div className="growth-fee-history-filters" aria-label="记录日期筛选">
-          {focus && <span className="growth-fee-history-filter" aria-current="true">奖励所在位置</span>}
-          {filters.map((filter) => (
-            <button
-              key={filter.value}
-              type="button"
-              className="growth-fee-history-filter"
-              data-active={!focus && range === filter.value}
-              aria-pressed={!focus && range === filter.value}
-              onClick={() => selectRange(filter.value)}
-            >
-              {filter.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="growth-fee-history-filter growth-fee-history-date-trigger"
-            data-active={range === 'date'}
-            aria-pressed={range === 'date'}
-            aria-expanded={calendarOpen}
-            onClick={openCalendar}
-          >
-            {customDate || '选择日期'}
-          </button>
-        </div>
-
+        <RegistrationFeeHistoryFilters category={category} range={range} dateKey={customDate}
+          onCategoryChange={selectCategory} onRangeChange={selectRange} onChooseDate={openCalendar} focusRecord={Boolean(focus)} />
         {calendarOpen ? (
           <div className="growth-fee-history-calendar" aria-label="选择记录日期">
             <div className="growth-fee-history-calendar-header">

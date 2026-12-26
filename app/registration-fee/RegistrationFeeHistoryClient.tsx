@@ -3,10 +3,10 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
-import { RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
+import { RegistrationFeeHistoryFilters, RegistrationFeeSourceSummary } from '@/components/RegistrationFeeSourceSummary'
 import { getBeijingDateKey } from '@/lib/beijing-time'
 import {
-  REGISTRATION_FEE_HISTORY_PAGE_SIZE, REGISTRATION_FEE_DATE_OPTIONS,
+  REGISTRATION_FEE_HISTORY_PAGE_SIZE,
   type RegistrationFeeBreakdown, type RegistrationFeeCategoryFilter, type RegistrationFeeHistoryRange,
 } from '@/lib/registration-fee-constants'
 
@@ -43,6 +43,7 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
   const [category,setCategory]=useState<RegistrationFeeCategoryFilter>(initialData.filter?.category??'all')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const customDateInput=useRef<HTMLInputElement|null>(null)
   const controller=useRef<AbortController|null>(null)
   const requestId=useRef(0)
   useEffect(()=>()=>{requestId.current++;controller.current?.abort()},[])
@@ -88,36 +89,28 @@ export function RegistrationFeeHistoryClient({ initialData }: { initialData: Reg
 
   return (
     <section className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-4">
-        <div>
-          <h1 className="text-2xl font-black text-[var(--foreground)] sm:text-3xl">挂号费记录</h1>
-          <p className="mt-2 text-sm font-bold text-[var(--foreground-muted)]">按日期和来源查看完整挂号费流水。</p>
-        </div>
-        <div className="rounded-sm border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-3 text-right">
-          <p className="text-[11px] font-black text-[var(--foreground-muted)]">当前余额</p>
-          <p className="mt-1 text-2xl font-black text-[var(--foreground)]">{data.currentBalance}</p>
-        </div>
+      <div className="fee-history-page-header">
+        <h1>挂号费记录</h1>
+        <p>当前余额 <strong>{data.currentBalance}</strong></p>
       </div>
-      <div className="fee-history-page-dates" aria-label="记录日期筛选">
-        {REGISTRATION_FEE_DATE_OPTIONS.map(option=><button key={option.value} type="button" className="growth-fee-history-filter" data-active={range===option.value} aria-pressed={range===option.value}
-          onClick={()=>selectRange(option.value)}>{option.label}</button>)}
-        <button type="button" className="growth-fee-history-filter" data-active={range==='date'} aria-pressed={range==='date'}
-          onClick={()=>selectRange('date',date||getBeijingDateKey())}>选择日期</button>
-        {range==='date'&&<input type="date" aria-label="所选记录日期" value={date} onChange={event=>{if(event.target.value)selectRange('date',event.target.value)}}/>}
-      </div>
+      <RegistrationFeeHistoryFilters category={category} range={range} dateKey={date}
+        onCategoryChange={selectCategory} onRangeChange={selectRange}
+        onChooseDate={()=>{if(range==='date'){customDateInput.current?.focus();try{customDateInput.current?.showPicker?.()}catch{/* native date field remains available */}}else selectRange('date',date||getBeijingDateKey())}}
+        customDateControl={range==='date'?<input ref={customDateInput} type="date" aria-label="所选记录日期" value={date}
+          onChange={event=>{if(event.target.value)selectRange('date',event.target.value)}}/>:null}/>
       <RegistrationFeeSourceSummary category={category} summary={data.summary??null} range={range} dateKey={date} onCategoryChange={selectCategory} loading={loading}/>
       {error ? <p className="mt-4 border border-[var(--danger)]/30 bg-[var(--surface-subtle)] px-3 py-2 text-sm font-bold text-[var(--danger)]" role="alert">{error} <button type="button" onClick={()=>void loadPage(1,range,date,category,true)}>重试</button></p> : null}
       <div aria-busy={loading}>
       {data.records.length ? (
         <div className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
           {data.records.map((record) => (
-            <div key={record.id} className="flex min-w-0 flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <div key={record.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
               <div className="min-w-0">
                 <p className="text-sm font-black text-[var(--foreground)]">{record.sourceLabel}</p>
                 {record.description ? <p className="mt-1 whitespace-pre-wrap break-words text-xs font-bold text-[var(--foreground-muted)]">{record.description}</p> : null}
                 <time dateTime={record.createdAt} className="mt-1 block text-[11px] font-bold text-[var(--foreground-muted)]">{formatTime(record.createdAt)}</time>
               </div>
-              <span className={`shrink-0 text-base font-black ${record.amount >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{record.amount >= 0 ? '+' : ''}{record.amount}</span>
+              <span className={`max-w-[42%] shrink-0 break-all text-right text-sm font-bold tabular-nums ${record.amount >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{record.amount >= 0 ? '+' : ''}{record.amount}</span>
             </div>
           ))}
         </div>
