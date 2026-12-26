@@ -29,6 +29,14 @@ export async function GET(request: Request) {
   })
   if (limited) return limited
   const params = new URL(request.url).searchParams
+  if (params.has('exactUid')) {
+    const value = params.get('exactUid') || ''
+    const uid = Number(value)
+    if (!/^\d{1,10}$/.test(value) || !Number.isSafeInteger(uid) || uid <= 0 || uid > 2147483647) {
+      return NextResponse.json({ results: [], viewerId: user.id }, { headers: privateHeaders })
+    }
+    return searchUsers(user.id, value, uid)
+  }
   const q = sanitizeText(params.get('q'), 50)
   if (q && q.length < 2) {
     return NextResponse.json({ results: [] }, { headers: privateHeaders })
@@ -215,14 +223,14 @@ export async function GET(request: Request) {
   }, { headers: privateHeaders })
 }
 
-async function searchUsers(currentUserId: string, q: string) {
+async function searchUsers(currentUserId: string, q: string, exactUid?: number) {
   const numericUid = /^\d+$/.test(q) ? Number(q) : null
   const [nicknameUsers, matchingRemarks, growthLevels] = await Promise.all([
     prisma.user.findMany({
       where: {
         uid: { gt: 0 },
         ...activeUserWhere,
-        OR: [
+        OR: exactUid !== undefined ? [{ uid: exactUid }] : [
           ...(Number.isSafeInteger(numericUid) && Number(numericUid) > 0 ? [{ uid: Number(numericUid) }] : []),
           { nickname: { contains: q } },
           { Profile: { displayName: { contains: q } } },
@@ -235,7 +243,7 @@ async function searchUsers(currentUserId: string, q: string) {
     // FriendDock is an authenticated contact search. Include the viewer's
     // own aliases in its candidate set, but keep the alias itself viewer
     // scoped and still verify the friendship through loadFriendRemarkMap.
-    prisma.friendRemark.findMany({
+    exactUid !== undefined ? Promise.resolve([]) : prisma.friendRemark.findMany({
       where: { ownerId: currentUserId, remark: { contains: q } },
       select: { friendId: true },
       take: 100,
@@ -289,7 +297,8 @@ async function searchUsers(currentUserId: string, q: string) {
   const { groupByFriend } = buildFriendGroupIndex(friendIds, groupMembers)
 
   return NextResponse.json({
-    results: users.map((item) => {
+    ...(exactUid !== undefined ? { viewerId: currentUserId } : {}),
+    results: users.filter(item => exactUid === undefined || pairRelations.get(item.id) !== 'BLOCKED').map((item) => {
       const request = requests.find((row) => row.senderId === item.id || row.receiverId === item.id)
       const pair = pairRelations.get(item.id)
       const relationshipStatus =

@@ -1,17 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { galleryPageNumbers, studioGalleryHref, STUDIO_GALLERY_PAGE_SIZE } from '@/lib/studio/gallery-pagination'
 import { getVisibleStudioTools } from '@/lib/studio/tools'
 import { STUDIO_GALLERY_RETURN_STORAGE_KEY } from '@/lib/studio/navigation'
 import type { StudioGalleryProject, StudioGallerySort } from '@/lib/studio/types'
 import { StudioProjectCover } from './StudioProjectCover'
 import styles from './studio.module.css'
-
-type GalleryResponse = {
-  projects?: StudioGalleryProject[]
-  total?: number
-}
 
 function formatDate(value: string) {
   try {
@@ -45,31 +41,11 @@ function GalleryCard({ project, busy, onInteract }: Readonly<{ project: StudioGa
   </article>
 }
 
-export function StudioGallery({ initialProjects }: Readonly<{ initialProjects: StudioGalleryProject[] }>) {
+export function StudioGallery({ initialProjects, total, page, sort, toolSlug }: Readonly<{ initialProjects: StudioGalleryProject[]; total: number; page: number; sort: StudioGallerySort; toolSlug: string }>) {
   const [projects, setProjects] = useState(initialProjects)
-  const [sort, setSort] = useState<StudioGallerySort>('latest')
-  const [toolSlug, setToolSlug] = useState('all')
-  const [total, setTotal] = useState(initialProjects.length)
-  const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState('')
-
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    const query = new URLSearchParams({ sort, page: '1', pageSize: '48' })
-    if (toolSlug !== 'all') query.set('tool', toolSlug)
-    fetch(`/api/studio/gallery?${query.toString()}`, { cache: 'no-store' })
-      .then(async (response) => response.ok ? await response.json() as GalleryResponse : null)
-      .then((body) => {
-        if (cancelled || !body) return
-        setProjects(Array.isArray(body.projects) ? body.projects : [])
-        setTotal(typeof body.total === 'number' ? body.total : 0)
-      })
-      .catch(() => { if (!cancelled) setMessage('创作广场暂时无法刷新，正在显示最近内容。') })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [sort, toolSlug])
+  const lastPage = Math.max(1, Math.ceil(total / STUDIO_GALLERY_PAGE_SIZE))
 
   async function interact(project: StudioGalleryProject, kind: 'like' | 'favorite') {
     const key = `${project.id}:${kind}`
@@ -99,16 +75,25 @@ export function StudioGallery({ initialProjects }: Readonly<{ initialProjects: S
     </header>
     <div className={styles.galleryControls}>
       <div className={styles.galleryTabs} role="tablist" aria-label="创作广场排序">
-        <button type="button" role="tab" aria-selected={sort === 'latest'} className={`${styles.filterButton} ${sort === 'latest' ? styles.filterActive : ''}`} onClick={() => setSort('latest')}>最新</button>
-        <button type="button" role="tab" aria-selected={sort === 'hot'} className={`${styles.filterButton} ${sort === 'hot' ? styles.filterActive : ''}`} onClick={() => setSort('hot')}>热门</button>
+        <Link prefetch={false} role="tab" aria-selected={sort === 'latest'} className={`${styles.filterButton} ${sort === 'latest' ? styles.filterActive : ''}`} href={studioGalleryHref('latest', toolSlug, 1)}>最新</Link>
+        <Link prefetch={false} role="tab" aria-selected={sort === 'hot'} className={`${styles.filterButton} ${sort === 'hot' ? styles.filterActive : ''}`} href={studioGalleryHref('hot', toolSlug, 1)}>热门</Link>
       </div>
       <div className={styles.galleryFilters} role="tablist" aria-label="创作工具筛选">
-        <button type="button" role="tab" aria-selected={toolSlug === 'all'} className={`${styles.filterButton} ${toolSlug === 'all' ? styles.filterActive : ''}`} onClick={() => setToolSlug('all')}>全部工具</button>
-        {getVisibleStudioTools().map((tool) => <button key={tool.slug} type="button" role="tab" aria-selected={toolSlug === tool.slug} className={`${styles.filterButton} ${toolSlug === tool.slug ? styles.filterActive : ''}`} onClick={() => setToolSlug(tool.slug)}>{tool.name}</button>)}
+        <Link prefetch={false} role="tab" aria-selected={toolSlug === 'all'} className={`${styles.filterButton} ${toolSlug === 'all' ? styles.filterActive : ''}`} href={studioGalleryHref(sort, null, 1)}>全部工具</Link>
+        {getVisibleStudioTools().map((tool) => <Link key={tool.slug} prefetch={false} role="tab" aria-selected={toolSlug === tool.slug} className={`${styles.filterButton} ${toolSlug === tool.slug ? styles.filterActive : ''}`} href={studioGalleryHref(sort, tool.slug, 1)}>{tool.name}</Link>)}
       </div>
-      <span className={styles.galleryCount}>{loading ? '正在刷新…' : `${total} 件公开作品`}</span>
+      <span className={styles.galleryCount}>{`${total} 件公开作品`}</span>
     </div>
     {message ? <p className={styles.notice} role="status">{message}</p> : null}
     {projects.length ? <div className={styles.galleryGrid}>{projects.map((project) => <GalleryCard key={project.id} project={project} busy={busy} onInteract={interact} />)}</div> : <div className={styles.emptyState}><p>暂时还没有公开作品</p><small>完成一张图纸并申请公开，就能出现在这里。</small><Link href="/studio/beads" className={`${styles.actionButton} ${styles.actionButtonPrimary}`} style={{ marginTop: 16 }}>开始制作</Link></div>}
+    {lastPage > 1 ? <nav className={styles.galleryPagination} aria-label="创作广场分页">
+      {page > 1 ? <Link prefetch={false} className={styles.filterButton} href={studioGalleryHref(sort, toolSlug, page - 1)}>上一页</Link> : <span className={styles.filterButton} aria-disabled="true">上一页</span>}
+      {galleryPageNumbers(page, lastPage).map((number, index, numbers) => <span key={number} className={styles.galleryPageItem}>
+        {index > 0 && number - numbers[index - 1] > 1 ? <span aria-hidden="true">…</span> : null}
+        <Link prefetch={false} href={studioGalleryHref(sort, toolSlug, number)} aria-label={`第 ${number} 页`} aria-current={number === page ? 'page' : undefined} className={`${styles.filterButton} ${number === page ? styles.filterActive : ''}`}>{number}</Link>
+      </span>)}
+      {page < lastPage ? <Link prefetch={false} className={styles.filterButton} href={studioGalleryHref(sort, toolSlug, page + 1)}>下一页</Link> : <span className={styles.filterButton} aria-disabled="true">下一页</span>}
+      <span className={styles.galleryPageStatus}>第 {page} / {lastPage} 页</span>
+    </nav> : null}
   </main>
 }

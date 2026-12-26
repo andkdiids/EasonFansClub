@@ -3,6 +3,7 @@ import { getVisibleStudioTools } from '@/lib/studio/tools'
 import type { StudioCreatorSummary, StudioGalleryProject } from '@/lib/studio/types'
 import { StudioProjectCover } from './StudioProjectCover'
 import styles from './studio.module.css'
+import { CreatorProfileIdentity } from './CreatorProfileIdentity'
 
 function formatDate(value: string) {
   const date = new Date(value)
@@ -22,16 +23,11 @@ function CreatorProjectCard({ project }: Readonly<{ project: StudioGalleryProjec
   </Link>
 }
 
-export function CreatorProfile({ creator, projects }: Readonly<{ creator: StudioCreatorSummary; projects: StudioGalleryProject[] }>) {
+export function CreatorProfile({ creator, projects, viewerId }: Readonly<{ creator: StudioCreatorSummary; projects: StudioGalleryProject[]; viewerId: string | null }>) {
   return <main className={styles.artistPage}>
     <Link href="/studio/gallery" className={styles.artistBack}>← 返回创作广场</Link>
     <section className={styles.artistHero} aria-labelledby="creator-profile-title">
-      <span className={styles.artistAvatar}>{creator.avatar ? <img src={creator.avatar} alt={`${creator.name}头像`} /> : creator.name.slice(0, 1)}</span>
-      <div className="min-w-0">
-        <span className={styles.artistKicker}>ARTIST</span>
-        <h1 id="creator-profile-title" className={styles.artistName}>{creator.name}</h1>
-        <p className={styles.artistDescription}>{creator.description || '用作品留下属于自己的声音。'}</p>
-      </div>
+      <CreatorProfileIdentity key={JSON.stringify([viewerId, creator.id])} creator={creator} viewerId={viewerId} />
     </section>
     <div className={styles.artistWorksHeader}><h2>作品列表</h2><span>{projects.length} 件公开作品</span></div>
     {projects.length ? <section className={styles.artistWorksGrid} aria-label={`${creator.name}作品列表`}>{projects.map((project) => <CreatorProjectCard key={project.id} project={project} />)}</section> : <div className={styles.artistEmpty}><p>暂时还没有公开作品</p><small>作品通过审核后，会出现在这里。</small></div>}

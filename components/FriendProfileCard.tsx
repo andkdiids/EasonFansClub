@@ -30,6 +30,7 @@ export function FriendProfileCard({
   onRetry,
   onRelationshipChange,
   fromActivityDock = false,
+  manageHistory = true,
 }: Readonly<{
   friend: FriendDockUser
   viewerId: string
@@ -43,6 +44,7 @@ export function FriendProfileCard({
   onRetry?: () => void
   onRelationshipChange?: (status: RelationshipStatus, relation?: QuickRelation) => void
   fromActivityDock?: boolean
+  manageHistory?: boolean
 }>) {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
@@ -54,7 +56,7 @@ export function FriendProfileCard({
     restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const previousState = window.history.state
     previousHistoryStateRef.current = previousState
-    window.history.pushState({
+    if (manageHistory) window.history.pushState({
       ...(previousState && typeof previousState === 'object' ? previousState : {}),
       [FRIEND_PROFILE_HISTORY_KEY]: true,
     }, '')
@@ -85,13 +87,13 @@ export function FriendProfileCard({
       window.cancelAnimationFrame(frame)
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('popstate', handlePopState)
-      if (window.history.state?.[FRIEND_PROFILE_HISTORY_KEY]) {
+      if (manageHistory && window.history.state?.[FRIEND_PROFILE_HISTORY_KEY]) {
         window.history.replaceState(previousHistoryStateRef.current, '')
       }
       restoreFocusRef.current?.focus?.()
       restoreFocusRef.current = null
     }
-  }, [friend.id])
+  }, [friend.id, manageHistory])
 
   const status = friend.id === viewerId ? 'SELF' : friend.relationshipStatus || 'FRIEND'
   const initialRelation = friend.quickRelation ?? (status === 'FRIEND' ? 'MUTUAL' : status === 'FOLLOWED' ? 'FOLLOWING' : 'NONE')

@@ -4,6 +4,7 @@ import { profileImageUrl, publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { parseUidParam } from '@/lib/uid'
 import { normalizeArtistSlug } from './artists'
+import { normalizeGalleryPage, normalizeGalleryPageSize, clampGalleryPage } from './gallery-pagination'
 import { getStudioTool } from './tools'
 import type { StudioArtistSummary, StudioCreatorSummary, StudioGalleryProject, StudioGallerySort } from './types'
 
@@ -120,10 +121,10 @@ export type PublicStudioProjectListOptions = Readonly<{
   viewerId?: string | null
 }>
 
-export async function listPublicStudioProjects(options: PublicStudioProjectListOptions = {}) {
-  const sort = options.sort === 'hot' ? 'hot' : 'latest'
-  const pageSize = Math.max(1, Math.min(48, Math.trunc(options.pageSize || 24)))
-  const page = Math.max(1, Math.trunc(options.page || 1))
+export async function listPublicStudioProjects(options: PublicStudioProjectListOptions = {}): Promise<{ projects: StudioGalleryProject[]; page: number; pageSize: number; total: number; hasMore: boolean; sort: StudioGallerySort; toolSlug: string | null }> {
+  const sort: StudioGallerySort = options.sort === 'hot' ? 'hot' : 'latest'
+  const pageSize = normalizeGalleryPageSize(options.pageSize)
+  const requestedPage = normalizeGalleryPage(options.page)
   const selectedTool = options.toolSlug && getStudioTool(options.toolSlug) ? options.toolSlug : null
   const where: Prisma.StudioProjectWhereInput = {
     ...PUBLIC_STUDIO_PROJECT_WHERE,
@@ -132,10 +133,12 @@ export async function listPublicStudioProjects(options: PublicStudioProjectListO
   const orderBy: Prisma.StudioProjectOrderByWithRelationInput[] = sort === 'hot'
     ? [{ likeCount: 'desc' }, { favoriteCount: 'desc' }, { downloadCount: 'desc' }, { viewCount: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }]
     : [{ updatedAt: 'desc' }, { id: 'desc' }]
-  const [rows, total] = await Promise.all([
-    prisma.studioProject.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize + 1, select: gallerySelect }),
-    prisma.studioProject.count({ where }),
-  ])
+  const { rows, total, page } = await prisma.$transaction(async (db) => {
+    const total = await db.studioProject.count({ where })
+    const page = clampGalleryPage(requestedPage, total, pageSize)
+    const rows = await db.studioProject.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize + 1, select: gallerySelect })
+    return { rows, total, page }
+  })
   const visibleRows = rows.slice(0, pageSize)
   const ids = visibleRows.map((row) => row.id)
   const [likes, favorites] = options.viewerId && ids.length

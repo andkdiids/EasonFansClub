@@ -802,3 +802,12 @@
 @media (prefers-reduced-motion: reduce) {
   .toolCard, .processingMark, .canvasFrame { transition: none; animation: none; }
 }
+
+.galleryPagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 24px auto 12px; }
+.galleryPagination .filterButton { text-decoration: none; min-width: 34px; display: inline-flex; align-items: center; justify-content: center; }
+.galleryPagination [aria-disabled=true] { opacity: .45; cursor: default; }
+.galleryPageItem { display: inline-flex; align-items: center; gap: 8px; }
+.galleryPageStatus { color: var(--studio-muted); font-size: 11px; white-space: nowrap; }
+.artistIdentityButton { border: 0; padding: 0; cursor: pointer; }
+.artistNameButton { color: inherit; font: inherit; letter-spacing: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.artistIdentityButton:focus-visible, .artistNameButton:focus-visible { outline: 2px solid var(--studio-blue); outline-offset: 3px; }

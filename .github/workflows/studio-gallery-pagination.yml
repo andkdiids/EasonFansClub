@@ -1,0 +1,55 @@
+name: Studio gallery pagination QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/studio/gallery/**'
+      - 'app/artist/**'
+      - 'app/api/studio/gallery/**'
+      - 'app/api/friends/list/**'
+      - 'components/studio/**'
+      - 'components/FriendProfileCard.tsx'
+      - 'lib/studio/public.ts'
+      - 'lib/studio/gallery-pagination.ts'
+      - 'tests/studio-gallery-pagination*.test.ts'
+      - '.github/workflows/studio-gallery-pagination.yml'
+permissions:
+  contents: read
+jobs:
+  browser-and-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: studio-gallery-fixture-only
+          MYSQL_DATABASE: ecfc_studio_gallery_qa
+        ports: ['33391:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_URL: mysql://root:studio-gallery-fixture-only@127.0.0.1:33391/ecfc_studio_gallery_qa
+      STUDIO_GALLERY_ISOLATED_MYSQL_URL: mysql://root:studio-gallery-fixture-only@127.0.0.1:33391/ecfc_studio_gallery_qa
+      STUDIO_GALLERY_BROWSER_QA: '1'
+      STUDIO_GALLERY_QA_OUTPUT: /tmp/ecfc-studio-gallery-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/studio-gallery-pagination.test.ts tests/studio-gallery-pagination-mysql.test.ts tests/studio-gallery-pagination-browser.test.ts tests/artist-page.test.ts tests/studio.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-gallery-browser-fixtures
+          path: /tmp/ecfc-studio-gallery-qa
+          if-no-files-found: ignore
+          retention-days: 7
