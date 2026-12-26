@@ -46,7 +46,10 @@ test('点赞通知对账有界且通知事务不再并发读取两条查询', ()
 
 test('清除全部由服务端按当前用户全量删除，不依赖当前页 ids', () => {
   assert.match(notificationsRoute, /const clearAll = body\?\.all === true/)
-  assert.match(notificationsRoute, /notification\.deleteMany\(\{[\s\S]*where: \{ recipientId: guard\.user\.id \}/)
+  assert.match(notificationsRoute, /if \(clearAll\) \{\s*const result = await prisma\.notification\.deleteMany\(\{\s*where: \{ recipientId: guard\.user\.id, \.\.\.clearable \}/)
+  assert.match(notificationsRoute, /const clearable = .*POST_REVIEW_AGGREGATE_KEY.*NOT: legacyPostReviewWhere/)
+  assert.match(notificationsRoute, /EXPLICIT_CLEAR_INTENT_REQUIRED.*status: 400/)
+  assert.match(notificationsRoute, /id: \{ in: ids \}, \.\.\.clearable/)
   assert.match(client, /body: JSON\.stringify\(\{ all: true \}\)/)
   assert.match(client, /setPagination\(\(current\) => \(\{ \.\.\.current, page: 1, total: 0, totalPages: 1 \}\)\)/)
 })

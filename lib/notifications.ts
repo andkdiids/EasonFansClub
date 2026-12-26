@@ -330,6 +330,7 @@ export type UnifiedNotification = {
   actorUnavailable: boolean
   postReviewAggregate?: true
   pendingPostCount?: number
+  postReviewUpdatedAt?: Date
   likeCount?: number | null
   likeTargetKind?: LikeNotificationTargetKind | null
   popup: boolean
@@ -671,7 +672,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   const category = parseNotificationCategory(options.category)
   const canReview = options.canReview === true
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || 20) || 20, 1), MAX_NOTIFICATION_PAGE_SIZE)
-  const projection = await getPostReviewProjectionScope(userId, canReview)
+  const projection = await getPostReviewProjectionScope(userId, canReview, true)
   const visibility = postReviewVisibilityWhere(projection)
   const personalCategory: Prisma.NotificationWhereInput = { AND: [getNotificationCategoryFilter(category, canReview), visibility] }
   const personalWhere = getNotificationVisibilityFilter(userId, {
@@ -985,7 +986,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         activityId: item.activityId,
         activityTitle: item.Activity?.title || null,
         key: item.key,
-        ...(item.key === POST_REVIEW_AGGREGATE_KEY ? { postReviewAggregate: true as const, pendingPostCount: projection.pendingPostCount ?? item.aggregateCount ?? 0 } : {}),
+        ...(item.key === POST_REVIEW_AGGREGATE_KEY ? { postReviewAggregate: true as const, pendingPostCount: projection.pendingPostCount ?? item.aggregateCount ?? 0, postReviewUpdatedAt: projection.postReviewUpdatedAt || item.createdAt } : {}),
         link,
         targetUrl: link,
         actorName,

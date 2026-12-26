@@ -155,7 +155,16 @@ export async function DELETE(request: Request) {
       try { return (await getUnreadSummaryAfterCurrentLoad(guard.user!.id, await hasAdminPermission(guard.user!))).total }
       catch (error) { logNotificationError('clear.summary', { userId: guard.user!.id }, error); return undefined }
     }
-    const clearAll = body?.all === true || !Array.isArray(body?.ids)
+    const clearAll = body?.all === true
+    const validIds = Array.isArray(body?.ids) && body.ids.length > 0 && body.ids.length <= NOTIFICATION_ID_BATCH_LIMIT
+      && body.ids.every((id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 191 && id === id.trim())
+    // Never interpret missing, malformed or ambiguous input as permission to
+    // erase this recipient's entire notification history.
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || Object.keys(body).some(key => key !== 'all' && key !== 'ids')
+      || (clearAll ? 'ids' in body : !validIds || ('all' in body && body.all !== false))) {
+      return NextResponse.json({ ok: false, code: 'EXPLICIT_CLEAR_INTENT_REQUIRED' }, { status: 400, headers: privateHeaders })
+    }
     const clearable = { AND: [{ OR: [{ key: null }, { key: { not: POST_REVIEW_AGGREGATE_KEY } }] }, { OR: [{ key: null }, { link: null }, { NOT: legacyPostReviewWhere }] }] }
     if (clearAll) {
       const result = await prisma.notification.deleteMany({
@@ -182,9 +191,7 @@ export async function DELETE(request: Request) {
         systemIds: systemNotifications.map((item) => item.id),
       }, { headers: privateHeaders })
     }
-    const ids = Array.isArray(body?.ids)
-      ? body.ids.filter((id: unknown): id is string => typeof id === 'string').slice(0, NOTIFICATION_ID_BATCH_LIMIT)
-      : []
+    const ids = [...new Set<string>(body.ids)]
     const result = await prisma.notification.deleteMany({
       where: { recipientId: guard.user.id, id: { in: ids }, ...clearable },
     })

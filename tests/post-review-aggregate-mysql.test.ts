@@ -115,6 +115,7 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     assert.equal(notifications[0].pendingPostCount, count)
     assert.equal(notifications[0].id, row.id)
     assert.equal(notifications[0].targetUrl, '/admin/review?type=post')
+    assert.ok(notifications[0].postReviewUpdatedAt instanceof Date)
     assert.equal((await getUnreadSummary(id, true)).pendingPostCount, count)
     return row
   }
@@ -147,12 +148,14 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     process.env.POST_REVIEW_AGGREGATE_ENABLED = 'true'
     assert.equal(await q.isPostReviewAggregationActive(), false)
     await drain()
+    assert.equal(await q.isPostReviewAggregationActive(), true, 'local durable activation invalidates the negative memo immediately')
     const firstRow = await assertProjection(1)
     assert.ok(firstRow?.readAt, 'bootstrap preserves the already-read real pending item')
     assert.equal((await aggregate(second))?.readAt, null)
     assert.equal((await getUnreadSummary(admin, true)).review, 1, 'other review count is untouched')
     assert.equal((await getUnreadSummary(second, true)).review, 1, 'one aggregate regardless of post count')
     assert.equal((await getUnreadSummary(other, true)).review, 1)
+    assert.ok((await listUnifiedNotificationsPage(other, { canReview: true, category: 'review' })).items.every(n => n.postReviewUpdatedAt === undefined))
     assert.equal((await getUnreadSummary(viewer, false)).pendingPostCount, undefined)
     assert.equal((await getUnreadSummary(viewer, false)).system, 1)
     assert.equal((await getUnreadSummary(admin, true)).system, 1, 'nullable key is not lost')
@@ -179,9 +182,11 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     // Earlier read receipt cannot consume the replacement generation.
     const stale = await readHttp(request('/api/notifications/' + stableId + '/read', 'POST', { source: 'personal', createdAt: firstRow.createdAt.toISOString() }), { params: Promise.resolve({ notificationId: stableId }) })
     assert.equal(stale.status, 404)
+    const businessTimeBeforeRead = (await listUnifiedNotificationsPage(admin, { canReview: true, category: 'review' })).items.find(n => n.postReviewAggregate)?.postReviewUpdatedAt
     const currentRead = await readHttp(request('/api/notifications/' + stableId + '/read', 'POST', { source: 'personal', createdAt: changed!.createdAt.toISOString() }), { params: Promise.resolve({ notificationId: stableId }) })
     assert.equal(currentRead.status, 200)
     assert.ok((await aggregate(admin))?.readAt)
+    assert.deepEqual((await listUnifiedNotificationsPage(admin, { canReview: true, category: 'review' })).items.find(n => n.postReviewAggregate)?.postReviewUpdatedAt, businessTimeBeforeRead, 'explicit read does not update business time')
     assert.equal((await aggregate(second))?.readAt, null)
     const beforeReplay = await prisma.postReviewQueueEvent.count({ where: { postId: replacement } })
     await Promise.all([changePost(replacement, 'PENDING'), changePost(replacement, 'PENDING')])
@@ -265,6 +270,18 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     assert.equal((await markAllHttp(request('/api/notifications/read-all?category=review', 'POST'))).status, 200)
     assert.ok((await aggregate(admin))?.readAt)
     assert.equal((await aggregate(second))?.readAt, null)
+    const beforeInvalidClear = await prisma.notification.count({ where: { recipientId: admin } })
+    for (const body of [undefined, {}, { ids: [] }, { all: true, ids: [stableId] }, { all: 'true' }, { ids: [stableId, null] }, { ids: Array(101).fill(stableId) }, { ids: [' '] }]) {
+      const denied = await DELETE(request('/api/notifications', 'DELETE', body))
+      assert.equal(denied.status, 400)
+      assert.equal((await denied.json()).code, 'EXPLICIT_CLEAR_INTENT_REQUIRED')
+    }
+    const malformed = await DELETE(new Request('https://ecfc.fans/api/notifications', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{' }))
+    assert.equal(malformed.status, 400)
+    assert.equal(await prisma.notification.count({ where: { recipientId: admin } }), beforeInvalidClear)
+    const foreign = await aggregate(second)
+    assert.ok(foreign)
+    assert.equal((await (await DELETE(request('/api/notifications', 'DELETE', { ids: [foreign.id] }))).json()).deleted, 0)
     const clearOne = await DELETE(request('/api/notifications', 'DELETE', { ids: [stableId] }))
     assert.equal(clearOne.status, 200)
     assert.equal((await clearOne.json()).deleted, 0)
@@ -272,11 +289,16 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     assert.equal(clearAll.status, 200)
     assert.equal((await aggregate(admin))?.aggregateCount, 1000)
     assert.ok(await prisma.notification.findUnique({ where: { id: legacy.id } }))
-    const beforeExitRead = (await aggregate(admin))?.readAt
+    const beforeExit = await aggregate(admin)
+    const beforeExitTime = (await listUnifiedNotificationsPage(admin, { canReview: true, category: 'review' })).items.find(n => n.postReviewAggregate)?.postReviewUpdatedAt
     await changePost(replacement, 'REJECTED')
     await drain()
     assert.equal((await assertProjection(999))?.id, stableId)
-    assert.deepEqual((await aggregate(admin))?.readAt, beforeExitRead)
+    const afterExit = await aggregate(admin)
+    assert.deepEqual(afterExit?.readAt, beforeExit?.readAt)
+    assert.deepEqual(afterExit?.createdAt, beforeExit?.createdAt, 'pure EXIT does not reorder the stable notification')
+    const afterExitTime = (await listUnifiedNotificationsPage(admin, { canReview: true, category: 'review' })).items.find(n => n.postReviewAggregate)?.postReviewUpdatedAt
+    assert.ok(beforeExitTime && afterExitTime && afterExitTime > beforeExitTime, 'pure EXIT updates business display timestamp')
     // Revocation hides the aggregate immediately, before the periodic worker.
     await prisma.adminPermission.updateMany({ where: { userId: second }, data: { enabled: false } })
     invalidateAdminPermissionCache(second)

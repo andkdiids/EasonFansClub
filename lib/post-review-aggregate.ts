@@ -11,7 +11,10 @@ const MAX_BOOTSTRAP_POSTS = 2000
 const MAX_VISIBLE_ENTRIES = 4096
 const ARCHIVE_BATCH_SIZE = 100
 const wakeKey = Symbol.for('ecfc.post-review-aggregate-wake-v2')
-const processState = globalThis as typeof globalThis & { [wakeKey]?: () => void }
+const activationKey = Symbol.for('ecfc.post-review-activation-v2')
+type ActivationCache = { active: boolean; retryAt: number; inFlight?: Promise<boolean> }
+const processState = globalThis as typeof globalThis & { [wakeKey]?: () => void; [activationKey]?: ActivationCache }
+const activationCache = () => processState[activationKey] ??= { active: false, retryAt: 0 }
 export function registerPostReviewAggregateWake(wake: () => void) {
   processState[wakeKey] = wake
   return () => { if (processState[wakeKey] === wake) delete processState[wakeKey] }
@@ -55,7 +58,7 @@ export const legacyPostReviewWhere: Prisma.NotificationWhereInput = {
 export const legacyPostReviewSql = Prisma.raw("(n.type IN ('ADMIN', 'REVIEW') AND COALESCE(n.`key`, '') LIKE 'post-review:%' AND (COALESCE(n.link, '') IN ('/admin/posts/review','/admin/review?type=post','/admin/review?type=posts') OR COALESCE(n.link, '') LIKE '/admin/posts/review?%' OR COALESCE(n.link, '') LIKE '/admin/review?type=post&%' OR COALESCE(n.link, '') LIKE '/admin/review?type=posts&%'))")
 
 type Database = Prisma.TransactionClient
-type ProjectionScope = { active: boolean; canPostReview: boolean; pendingPostCount?: number }
+type ProjectionScope = { active: boolean; canPostReview: boolean; pendingPostCount?: number; postReviewUpdatedAt?: Date }
 function stringArray(value: unknown, maximum: number): string[] {
   if (!Array.isArray(value)) return []
   if (value.length > maximum || value.some(item => typeof item !== 'string')) throw Error('REVIEW_AGGREGATE_INVALID_CONTROL')
@@ -63,7 +66,9 @@ function stringArray(value: unknown, maximum: number): string[] {
 }
 function controlState(value: unknown) {
   const state = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-  return { reviewers: stringArray(state.reviewers, MAX_REVIEWERS), visibleEntries: stringArray(state.visibleEntries, MAX_VISIBLE_ENTRIES) }
+  const queueCount = typeof state.queueCount === 'number' && Number.isSafeInteger(state.queueCount) && state.queueCount >= 0 ? state.queueCount : undefined
+  const queueUpdatedAt = typeof state.queueUpdatedAt === 'string' && Number.isFinite(Date.parse(state.queueUpdatedAt)) ? state.queueUpdatedAt : undefined
+  return { reviewers: stringArray(state.reviewers, MAX_REVIEWERS), visibleEntries: stringArray(state.visibleEntries, MAX_VISIBLE_ENTRIES), queueCount, queueUpdatedAt }
 }
 function acknowledgementKey(recipientId: string) {
   return 'ack:' + createHash('sha256').update(recipientId).digest('hex').slice(0, 60)
@@ -71,18 +76,38 @@ function acknowledgementKey(recipientId: string) {
 export function postReviewControlRecipients(value: unknown) { return controlState(value).reviewers }
 
 export async function isPostReviewAggregationActive(db: Pick<Database, 'postReviewQueueEvent'> = prisma) {
-  if (!wantsPostReviewAggregate()) return false
-  const control = await db.postReviewQueueEvent.findUnique({ where: { eventKey: POST_REVIEW_CONTROL_KEY }, select: { processedAt: true } })
-  return Boolean(control?.processedAt)
+  if (!wantsPostReviewAggregate()) { delete processState[activationKey]; return false }
+  const lookup = async () => Boolean((await db.postReviewQueueEvent.findUnique({ where: { eventKey: POST_REVIEW_CONTROL_KEY }, select: { processedAt: true } }))?.processedAt)
+  // A transaction must observe its own consistent DB snapshot. Only shared
+  // client reads memoize the monotonic marker; rollback requires disabling
+  // the flags on every process before any control-row reset.
+  if (db !== prisma) return lookup()
+  const cached = activationCache()
+  if (cached.active) return true
+  if (Date.now() < cached.retryAt) return false
+  if (cached.inFlight) return cached.inFlight
+  const request = lookup().then(active => {
+    if (!wantsPostReviewAggregate() || processState[activationKey] !== cached) return false
+    if (active) cached.active = true
+    else cached.retryAt = Date.now() + 1000
+    return cached.active
+  }).finally(() => { if (cached.inFlight === request) cached.inFlight = undefined })
+  cached.inFlight = request
+  return request
 }
 
-export async function getPostReviewProjectionScope(userId: string, canReview: boolean): Promise<ProjectionScope> {
+export async function getPostReviewProjectionScope(userId: string, canReview: boolean, includeBusinessTime = false): Promise<ProjectionScope> {
   const active = await isPostReviewAggregationActive()
   const canPostReview = active && canReview && Boolean(await prisma.user.findFirst({
     where: { id: userId, ...postReviewerWhere }, select: { id: true },
   }))
-  const pendingPostCount = canPostReview ? await prisma.post.count({ where: pendingPostReviewWhere }) : undefined
-  return { active, canPostReview, pendingPostCount }
+  if (!canPostReview) return { active, canPostReview }
+  const [pendingPostCount, control] = await Promise.all([
+    prisma.post.count({ where: pendingPostReviewWhere }),
+    includeBusinessTime ? prisma.postReviewQueueEvent.findUnique({ where: { eventKey: POST_REVIEW_CONTROL_KEY }, select: { state: true } }) : null,
+  ])
+  const queueUpdatedAt = control ? controlState(control.state).queueUpdatedAt : undefined
+  return { active, canPostReview, pendingPostCount, ...(queueUpdatedAt ? { postReviewUpdatedAt: new Date(queueUpdatedAt) } : {}) }
 }
 
 // The stable row is never exposed in legacy mode, and historical rows never
@@ -154,7 +179,7 @@ export async function reconcilePostReviewAggregate(db: PrismaClient = prisma) {
   await db.postReviewQueueEvent.upsert({
     where: { eventKey: POST_REVIEW_CONTROL_KEY }, create: { eventKey: POST_REVIEW_CONTROL_KEY, kind: 'CONTROL' }, update: {},
   })
-  return db.$transaction(async tx => {
+  const result = await db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM PostReviewQueueEvent WHERE eventKey = ${POST_REVIEW_CONTROL_KEY} FOR UPDATE`
     const control = await tx.postReviewQueueEvent.findUniqueOrThrow({ where: { eventKey: POST_REVIEW_CONTROL_KEY } })
     const events = await tx.postReviewQueueEvent.findMany({
@@ -169,7 +194,7 @@ export async function reconcilePostReviewAggregate(db: PrismaClient = prisma) {
     // a different Post; never treat a global numeric watermark as an ack.
     if (initial && events.length === BATCH_SIZE) {
       await tx.postReviewQueueEvent.updateMany({ where: { id: { in: events.map(event => event.id) }, processedAt: null }, data: { processedAt: new Date() } })
-      return { changedRecipients: [] as string[], processed: events.length }
+      return { changedRecipients: [] as string[], processed: events.length, activated: false }
     }
     const bootstrapPosts = initial && postCount ? await tx.post.findMany({
       where: pendingPostReviewWhere, select: { id: true }, orderBy: { id: 'asc' }, take: MAX_BOOTSTRAP_POSTS + 1,
@@ -178,11 +203,13 @@ export async function reconcilePostReviewAggregate(db: PrismaClient = prisma) {
     // A delayed ENTRY is effective only if it is still the latest generation
     // for that Post and the actual Post currently belongs to the queue.
     const effectiveEntries: string[] = []
+    let latestEffectiveEntryAt = 0
     for (const event of initial ? [] : events) {
       if (event.kind !== 'ENTRY' || !event.postId) continue
       const latest = await tx.postReviewQueueEvent.findFirst({ where: { postId: event.postId }, orderBy: { id: 'desc' }, select: { id: true } })
       if (latest?.id === event.id && await tx.post.findFirst({ where: { id: event.postId, ...pendingPostReviewWhere }, select: { id: true } })) {
         effectiveEntries.push(event.id.toString())
+        latestEffectiveEntryAt = Math.max(latestEffectiveEntryAt, event.createdAt.getTime())
       }
     }
     // This is the exact set of queued ENTRY generations already visible in
@@ -249,13 +276,24 @@ export async function reconcilePostReviewAggregate(db: PrismaClient = prisma) {
     })
     // Publication and aggregate state commit together; readers see legacy
     // notifications until the entire initial projection is valid.
-    const revisionChanged = initial || changedRecipients.size > 0 || revokedIds.length > 0 || reviewerIds.some(id => !previousReviewers.includes(id))
+    // The last queue-business time is independent of Notification.updatedAt.
+    // A pure exit updates count and this display timestamp, not readAt or
+    // createdAt. A delayed batch already represented by the prior projection
+    // cannot artificially advance it to the later worker execution time.
+    const previousBusinessTime = previous.queueUpdatedAt ? Date.parse(previous.queueUpdatedAt) : 0
+    const countChanged = initial || previous.queueCount !== postCount || !previous.queueUpdatedAt
+    const newObservedEntry = effectiveEntries.some(id => !previous.visibleEntries.includes(id))
+    const queueUpdatedAt = new Date(Math.max(previousBusinessTime, countChanged || newObservedEntry ? now.getTime() : latestEffectiveEntryAt)).toISOString()
+    const businessChanged = queueUpdatedAt !== previous.queueUpdatedAt
+    const revisionChanged = initial || businessChanged || changedRecipients.size > 0 || revokedIds.length > 0 || reviewerIds.some(id => !previousReviewers.includes(id))
     const visibleChanged = previous.visibleEntries.length !== visibleEntries.length || previous.visibleEntries.some((id, i) => id !== visibleEntries[i])
     if (revisionChanged || visibleChanged) {
-      await tx.postReviewQueueEvent.update({ where: { eventKey: POST_REVIEW_CONTROL_KEY }, data: { ...(initial ? { processedAt: now } : {}), ...(revisionChanged ? { checkpoint: randomUUID() } : {}), state: { reviewers: reviewerIds, visibleEntries } } })
+      await tx.postReviewQueueEvent.update({ where: { eventKey: POST_REVIEW_CONTROL_KEY }, data: { ...(initial ? { processedAt: now } : {}), ...(revisionChanged ? { checkpoint: randomUUID() } : {}), state: { reviewers: reviewerIds, visibleEntries, queueCount: postCount, queueUpdatedAt } } })
     }
-    return { changedRecipients: [...changedRecipients], processed: events.length }
+    return { changedRecipients: [...changedRecipients], processed: events.length, activated: initial }
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15_000, maxWait: 3_000 })
+  if (result.activated && db === prisma && wantsPostReviewAggregate()) activationCache().active = true
+  return result
 }
 
 // Root-controlled historical cleanup only: one indexed recipient/key batch.

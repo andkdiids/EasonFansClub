@@ -54,7 +54,7 @@ export async function deletePost({ postId, actor, canManagePosts, reason }: Dele
   if (!existing || existing.isDeleted) throw new Error(existing ? 'POST_ALREADY_DELETED' : 'POST_NOT_FOUND')
   if (existing.authorId !== actor.id && !canManagePosts) throw new Error('POST_DELETE_FORBIDDEN')
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction<DeletePostResult>(async (tx) => {
     await tx.$queryRaw`SELECT \`id\` FROM \`Post\` WHERE \`id\` = ${postId} FOR UPDATE`
     const lockedExisting = await tx.post.findUnique({
       where: { id: postId },
