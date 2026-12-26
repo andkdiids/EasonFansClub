@@ -30,7 +30,11 @@ test('清除请求中防止重复提交，失败保留数据并提示错误', ()
   assert.match(client, /loading=\{isClearing\}/)
   assert.match(client, /清除失败，请稍后重试/)
   // 删除接口失败时不修改本地列表
-  assert.match(client, /if \(!response\.ok\) return false/)
+  const clear = client.slice(client.indexOf('async function clearNotifications('), client.indexOf('async function confirmClearNotifications('))
+  assert.match(clear, /if \(accountRetiredRef\.current\) return false\s*items = items\.filter\(item => !isPostReviewAggregate\(item\)\)\s*if \(!clearAll && !items\.length\) return true/)
+  assert.match(clear, /body: JSON\.stringify\(\{ all: true \}\),\s*\}\)\s*if \(!response\.ok \|\| accountRetiredRef\.current\) return false/)
+  assert.match(clear, /body: JSON\.stringify\(\{ ids: personalIds \}\),\s*\}\)\s*if \(!response\.ok \|\| accountRetiredRef\.current\) return false/)
+  assert.match(clear, /body: JSON\.stringify\(\{ ids: systemIds\.map\(\(id\) => \(\{ id, source: 'system' \}\)\) \}\),\s*\}\)\s*if \(!response\.ok \|\| accountRetiredRef\.current\) return false/)
 })
 
 test('删除未读通知时本地未读数立即减少且不出现负数', () => {
