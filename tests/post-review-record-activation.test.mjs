@@ -19,12 +19,12 @@ const current = readFileSync('scripts/deploy-production-git.sh', 'utf8')
 const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8')
 const rollback = readFileSync('scripts/rollback-production-git.sh', 'utf8')
 
-test('aggregate activation ecosystem matches both real writers; archive remains false', () => {
+test('temporary release hold keeps both real writers recording only; aggregate and archive remain false', () => {
   const apps = require('../ecosystem.config.js').apps
   for (const name of ['easonfansclub', 'instagram-sync-worker']) {
     const app = apps.find(item => item.name === name)
     assert.ok(app)
-    for (const [key, value] of Object.entries(envFor('110'))) assert.equal(app.env[key], value)
+    for (const [key, value] of Object.entries(envFor('100'))) assert.equal(app.env[key], value)
   }
 })
 
