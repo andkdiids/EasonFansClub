@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import { getBadgeStaticUrl } from '@/lib/badge-static-url'
+import { showPostProfileCard, validPostProfileIdentity, type PostProfileIdentity } from '@/lib/post-profile-card'
 import { useAccountMediaURL } from '@/components/WebAccountMedia'
 import { getBadgeNicknameShineColor, isBadgeNicknameShineEnabled, normalizeBadgeColor } from '@/lib/badge-types'
 
@@ -14,6 +15,7 @@ type UserDisplayNameProps = {
   name: string
   uid?: number | null
   href?: string | null
+  postProfileCard?: PostProfileIdentity
   badge?: UserDisplayNameBadge | null
   badges?: UserDisplayNameBadge[] | null
   showBadge?: boolean
@@ -243,7 +245,7 @@ function BadgeDetail({ badge, onClose, inProfileCard }: { badge: UserDisplayName
   return typeof document === 'undefined' ? null : createPortal(content, document.body)
 }
 
-export function UserDisplayName({ name, uid, href, badge, badges, showBadge = true, showBadgeName = false, badgeInteraction = 'interactive', badgePresentation, compact = false, showBadgeIcon = true, showName = true, badgeTail, profileBadgeDetails, maxDisplay, className = '', nameClassName = '' }: UserDisplayNameProps) {
+export function UserDisplayName({ name, uid, href, postProfileCard, badge, badges, showBadge = true, showBadgeName = false, badgeInteraction = 'interactive', badgePresentation, compact = false, showBadgeIcon = true, showName = true, badgeTail, profileBadgeDetails, maxDisplay, className = '', nameClassName = '' }: UserDisplayNameProps) {
   const [detailBadge, setDetailBadge] = useState<UserDisplayNameBadge | null>(null)
   const initialBadges = Array.isArray(badges) ? badges : badge ? [badge] : []
   const [liveBadges, setLiveBadges] = useState<UserDisplayNameBadge[]>(initialBadges)
@@ -313,9 +315,10 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
     <span className={`user-display-name-text ${nameClassName}`.trim()}>{name}</span>
   )
 
+  const actionableNickname = validPostProfileIdentity(postProfileCard) ? <button type="button" className="ecfc-post-profile-name-trigger" aria-label={`查看 ${name} 的资料卡`} onClick={event=>{event.stopPropagation();showPostProfileCard(postProfileCard,event.currentTarget)}}>{nickname}</button> : nickname
   const content = (
     <span className={`user-display-name ${compact ? 'user-display-name-compact' : ''} ${stackedBadge ? 'user-display-name-stacked' : ''} ${className}`}>
-      {showName ? (stackedBadge ? <span className="user-display-name-nickname-row">{nickname}</span> : nickname) : null}
+      {showName ? (stackedBadge ? <span className="user-display-name-nickname-row">{actionableNickname}</span> : actionableNickname) : null}
       {(displayBadges.length > 0 || badgeTail) && showBadgeIcon ? (
         <span className={`user-display-badge-list ${stackedBadge ? 'user-display-badge-row' : ''}`}>
           {displayBadges.map((displayBadge) => useSummary ? (
@@ -346,7 +349,7 @@ export function UserDisplayName({ name, uid, href, badge, badges, showBadge = tr
 
   return (
     <>
-      {href ? <Link href={href} className={`user-display-name-link ${stackedBadge ? 'user-display-name-link-stacked' : ''}`}>{content}</Link> : content}
+      {href && !validPostProfileIdentity(postProfileCard) ? <Link href={href} className={`user-display-name-link ${stackedBadge ? 'user-display-name-link-stacked' : ''}`}>{content}</Link> : content}
       {!isStaticBadge && detailBadge ? <BadgeDetail badge={detailBadge} inProfileCard={profileBadgeDetails} onClose={() => setDetailBadge(null)} /> : null}
     </>
   )

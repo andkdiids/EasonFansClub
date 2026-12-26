@@ -1,0 +1,46 @@
+name: Post profile card return QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'components/PostProfile*'
+      - 'components/PostReturnBoundary.tsx'
+      - 'components/FriendProfileCard.tsx'
+      - 'components/UserDisplayName.tsx'
+      - 'components/PostRepliesSection.tsx'
+      - 'components/ForumDiscovery*.tsx'
+      - 'components/ForumFishMode*.tsx'
+      - 'components/PostList.tsx'
+      - 'components/profile/ProfileExperience.tsx'
+      - 'app/posts/**/page.tsx'
+      - 'lib/post-profile*.ts'
+      - 'tests/post-profile-return*.test.ts'
+      - '.github/workflows/post-profile-return.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POST_PROFILE_RETURN_BROWSER_QA: '1'
+      PROFILE_QA: '1'
+      POST_NEXT_BROWSER_QA: '1'
+      POST_PROFILE_RETURN_QA_OUTPUT: /tmp/ecfc-post-profile-return-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-profile-return.test.ts tests/post-profile-return-browser.test.ts tests/post-return-history-browser.test.ts tests/post-next-navigation-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: post-profile-return-fixtures
+          path: /tmp/ecfc-post-profile-return-qa
+          if-no-files-found: ignore
+          retention-days: 7

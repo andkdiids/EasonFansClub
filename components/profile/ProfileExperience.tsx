@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ProfileBackgroundImage } from '@/components/ProfileBackgroundImage'
 import { PostMediaCoverImage } from '@/components/PostMediaCoverImage'
+import { canGoBackFromPostProfile } from '@/lib/post-profile-return'
 import { ProfilePostVisibilityControl } from '@/components/profile/ProfilePostVisibilityControl'
 import { notifyForumDiscoveryFeedChanged, notifyForumDiscoveryPostDeleted } from '@/lib/forum-discovery-session'
 import { ProfilePanelBoundary } from '@/components/profile/ProfilePanelBoundary'
@@ -389,7 +390,7 @@ export function ProfileExperience({
   return (
     <div className="profile-v2" ref={rootRef} data-own-profile={isSelf ? 'true' : 'false'} data-header-stuck={headerStuck ? 'true' : 'false'}>
       <div className="profile-v2-topbar">
-        <Link href="/forum" className="profile-v2-topbar-button" aria-label="返回" scroll={false}>‹</Link>
+        <Link href="/forum" className="profile-v2-topbar-button" aria-label="返回" scroll={false} onClick={event=>{if(event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&canGoBackFromPostProfile()){event.preventDefault();window.history.back()}}}>‹</Link>
         <span className="profile-v2-topbar-title">{roleLabel(isSelf)}</span>
         <div className="profile-v2-topbar-actions">
           <button type="button" className="profile-v2-topbar-button" aria-label="更多操作" aria-expanded={moreOpen} onClick={() => setMoreOpen((value) => !value)}>···</button>

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { AdminPostActions, DeletePostButton, FavoriteButton, LikeButton } from '@/components/PostActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { PostProfileAvatar } from '@/components/PostProfileAvatar'
 import { formatDate } from '@/lib/format'
 import { profileImageUrl } from '@/lib/images'
 import { formatUid } from '@/lib/uid'
@@ -84,12 +85,12 @@ export function PostList({
             <h2 className="post-list-title pointer-events-none relative z-10 line-clamp-2">{post.title}</h2>
             <footer className="post-list-footer relative z-30 flex flex-wrap items-center gap-3">
               {post.author.uid !== undefined && !isArchivedAuthor ? (
-                <Link href={`/user/${formatUid(post.author.uid)}`} onClick={(event) => event.stopPropagation()} className="flex items-center gap-2 text-brand-950">
-                  <span className="avatar-frame-fit-slot shrink-0 grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
+                <span className="flex items-center gap-2 text-brand-950">
+                  <PostProfileAvatar identity={post.author.id?{id:post.author.id,uid:post.author.uid,name:authorName,avatarUrl:authorAvatar}:undefined} className="avatar-frame-fit-slot shrink-0 grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
                     <SafeAvatar src={authorAvatar} name={authorName} uid={post.author.uid} frameOutset={4} scene="feed" />
-                  </span>
-                  <span><UserDisplayName name={authorName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} compact /> · UID {formatUid(post.author.uid)} · Lv.{post.author.level}</span>
-                </Link>
+                  </PostProfileAvatar>
+                  <span><UserDisplayName name={authorName} uid={post.author.uid} postProfileCard={post.author.id?{id:post.author.id,uid:post.author.uid,name:authorName,avatarUrl:authorAvatar}:undefined} badges={post.author.equippedBadges} badge={post.author.equippedBadge} compact /> · UID {formatUid(post.author.uid)} · Lv.{post.author.level}</span>
+                </span>
               ) : post.author.uid !== undefined ? (
                 <span className="flex items-center gap-2 text-brand-950">
                   <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-slate-900 text-white">
