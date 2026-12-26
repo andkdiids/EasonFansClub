@@ -29,5 +29,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-image-viewer-identity-browser.test.ts tests/community-ux.test.ts tests/image-viewer-zoom.test.ts tests/post-detail-structure.test.ts
+      - run: pnpm exec tsx --test --test-concurrency=1 tests/post-image-viewer-identity-browser.test.ts tests/community-ux.test.ts tests/image-viewer-zoom.test.ts tests/post-detail-structure.test.ts tests/admin-post-review-image-viewer.test.ts
       - run: pnpm exec tsx --test --test-concurrency=1 --test-name-pattern='图片轮播 10 秒|实况照片播放期间|多图轮播|实况照片：静态封面' tests/post-detail-chrome-browser.test.ts tests/post-detail-media-browser.test.ts

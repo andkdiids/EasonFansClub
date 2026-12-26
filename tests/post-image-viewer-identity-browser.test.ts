@@ -13,6 +13,7 @@ import { PostMediaCarousel } from './components/PostMediaCarousel'
 import { ImageViewer } from './components/ImageViewer'
 import { OverlayScrollBoundaries } from './components/layout/OverlayScrollBoundaries'
 import { WebAccountMediaProvider } from './components/WebAccountMedia'
+import { ReviewCenter } from './app/admin/review/ReviewCenter'
 const items=[
 {id:'p1',url:'/img/p1.png',width:320,height:240},
 {id:'p2',url:'/img/p2.png',width:320,height:240},
@@ -25,7 +26,7 @@ const slowGallery=[gallery[0],{...gallery[1],originalUrl:'/img/p2-slow.png'}]
 function ChangingGallery(){const [rows,setRows]=useState(gallery);window.__replaceGallery=()=>setRows([gallery[1]]);return <ImageViewer src={rows[0].src} alt='Changing fixture' gallery={rows}/>}
 const owner=new URLSearchParams(location.search).get('owner')||'qa-owner'
 window.__errors=0
-createRoot(document.getElementById('root')).render(<WebAccountMediaProvider origin="https://ecfc.fans" documentView={{view:null,legacyView:{ownerId:owner,sessionVersion:'a'.repeat(64)}}}><OverlayScrollBoundaries/><article className="post-detail-article"><PostMediaCarousel items={items} autoPlayLivePhoto={false}/></article><section id="grid">{gallery.map((item,index)=><ImageViewer key={item.id} src={item.src} previewSrc={item.previewSrc} alt={item.id} gallery={gallery} initialIndex={index}/>)}</section><div id="fault"><ImageViewer src={gallery[0].src} alt="Fault fixture" gallery={brokenGallery} onError={()=>window.__errors++}/></div><div id="slow"><ImageViewer src={gallery[0].src} alt="Slow fixture" gallery={slowGallery}/></div><div id="changing"><ChangingGallery/></div><div id="explicit"><ImageViewer src={gallery[0].src} alt="Explicit auto" gallery={gallery} autoPlay/></div></WebAccountMediaProvider>)
+createRoot(document.getElementById('root')).render(<WebAccountMediaProvider origin="https://ecfc.fans" documentView={{view:null,legacyView:{ownerId:owner,sessionVersion:'a'.repeat(64)}}}><OverlayScrollBoundaries/>{location.pathname==="/admin/review"?<ReviewCenter initialType="post"/>:<><article className="post-detail-article"><PostMediaCarousel items={items} autoPlayLivePhoto={false}/></article><section id="grid">{gallery.map((item,index)=><ImageViewer key={item.id} src={item.src} previewSrc={item.previewSrc} alt={item.id} gallery={gallery} initialIndex={index}/>)}</section><div id="fault"><ImageViewer src={gallery[0].src} alt="Fault fixture" gallery={brokenGallery} onError={()=>window.__errors++}/></div><div id="slow"><ImageViewer src={gallery[0].src} alt="Slow fixture" gallery={slowGallery}/></div><div id="changing"><ChangingGallery/></div><div id="explicit"><ImageViewer src={gallery[0].src} alt="Explicit auto" gallery={gallery} autoPlay/></div></>}</WebAccountMediaProvider>)
 `
 const colors=[[220,20,30],[20,40,220],[20,190,40],[160,30,180]]
 const full='[data-image-viewer-image]'
@@ -75,7 +76,7 @@ test('post image identity, manual fullscreen, original pixel and account-bound l
         // All requests are fulfilled by this isolated browser fixture or
         // aborted. The canonical origin exercises existing account pinning.
         await context.route('**/*',route=>route.abort())
-        await context.route(/^https:\/\/ecfc\.fans\/(?:\?.*)?$/,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><style>'+css+'\n'+bundle.css+'</style></head><body><div id=root></div></body></html>'}))
+        await context.route(/^https:\/\/ecfc\.fans\/(?:admin\/review)?(?:\?.*)?$/,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><style>'+css+'\n'+bundle.css+'</style></head><body><div id=root></div></body></html>'}))
         let releaseSlow!:()=>void
         const slowGate=new Promise<void>(resolve=>{releaseSlow=resolve})
         await context.route('**/img/**',async route=>{
@@ -86,6 +87,13 @@ test('post image identity, manual fullscreen, original pixel and account-bound l
           return route.fulfill({body:bytes[i],contentType:i===2?'image/gif':'image/png'}).catch(()=>undefined)
         })
         await context.route('**/api/media/live-photo/qalive/cover**',route=>route.fulfill({body:bytes[3],contentType:'image/png'}))
+        // Real unified review page, isolated two-image pending-post response.
+        await context.route('**/api/admin/review?**',route=>route.fulfill({json:{
+          items:[{id:'qa-review',sourceType:'POST',sourceId:'qa-review-post',title:'Review image fixture',status:'PENDING',publicationStatus:'WAITING_REVIEW',
+            author:{name:'QA',uid:123},actions:{approve:true,reject:true},summary:'QA summary',body:'QA body',
+            media:[{id:'review-p1',src:'/img/p1.png',alt:'Review P1'},{id:'review-p2',src:'/img/p2.png',alt:'Review P2'}]}],
+          page:1,hasMore:false,total:1,
+        }}))
         const page=await context.newPage()
         await page.addInitScript(scrollStub)
         await page.clock.install({time:new Date('2026-12-26T18:00:00Z')})
@@ -208,7 +216,31 @@ test('post image identity, manual fullscreen, original pixel and account-bound l
         await page.locator(full).waitFor({state:'detached'})
         await page.locator(outer).first().click()
         assert.equal(await page.locator(full).count(),0)
-        console.info('PASS',engine.name())
+        await page.goto('https://ecfc.fans/admin/review')
+        await page.addScriptTag({content:bundle.js})
+        const reviewTrigger='article[data-review-target="qa-review-post"] button[aria-haspopup="dialog"]'
+        await page.locator(reviewTrigger).waitFor()
+        assert.equal(await page.locator(reviewTrigger).count(),1,'only the first review thumbnail is visible')
+        assert.deepEqual(await pixel(page,reviewTrigger+' img'),colors[0])
+        await page.locator(reviewTrigger).click()
+        await waitSource(page,'p1.png')
+        assert.equal(await page.locator(modal).getByText('1 / 2',{exact:true}).count(),1)
+        assert.equal(await page.locator(full).getAttribute('data-image-viewer-media-id'),'review-p1')
+        assert.deepEqual(await pixel(page,full),colors[0])
+        await next(page)
+        await waitSource(page,'p2.png')
+        assert.equal(await page.locator(modal).getByText('2 / 2',{exact:true}).count(),1)
+        assert.equal(await page.locator(full).getAttribute('data-image-viewer-media-id'),'review-p2')
+        assert.deepEqual(await pixel(page,full),colors[1])
+        await page.keyboard.press('Escape')
+        await page.locator(full).waitFor({state:'detached'})
+        assert.deepEqual(await pixel(page,reviewTrigger+' img'),colors[0])
+        await page.locator(reviewTrigger).click()
+        await waitSource(page,'p1.png')
+        assert.equal(await page.locator(modal).getByText('1 / 2',{exact:true}).count(),1)
+        assert.deepEqual(await pixel(page,full),colors[0])
+        await page.keyboard.press('Escape')
+        console.info('PASS',engine.name(),'including unified review entry')
       }finally{await context.close()}
     }finally{await browser.close()}
   }
