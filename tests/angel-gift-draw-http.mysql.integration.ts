@@ -329,6 +329,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const totalBoard=await rankGet(a.token,'scope=history&kind=BLACK')
   assert.equal(totalBoard.status,200)
   assert.deepEqual(totalBoard.body.data.rows.map((x:{rank:number,points:number})=>[x.rank,x.points]),[[1,100],[1,100],[3,90],[3,90]])
+  assert.equal((await rankGet(winner.token,'scope=history&kind=BLACK')).body.data.my.validDraws,1,'extra draw after confirmed collection is excluded')
   const ownArchive=await rankGet(b.token,'scope=archive&campaignId='+historicalRound.id+'&userId='+a.id)
   assert.equal(ownArchive.status,200)
   assert.deepEqual(ownArchive.body.data.records.map((x:{actualDraws:number,cost:number})=>[x.actualDraws,x.cost]),[[2,14]])
@@ -410,6 +411,47 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal((await repairSealedPharmacyRankingUser({...repairInput,confirmation:previewRepair.confirmation})).status,'NO_CHANGE')
   process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED='0'
   process.env.ANGEL_GIFT_RANKING_READ_ENABLED='1'
+  // Actual legacy results with proven complete membership but ambiguous first
+  // completion use the total, never an invented ordinal.
+  const legacyBadge=await prisma.badge.create({data:{name:'Legacy QA confirmed target',code:'HTTP_LEGACY_ACTUAL',slug:'http-legacy-actual'}})
+  const fallbackRound=await prisma.pharmacyCampaign.create({data:{title:'HTTP legacy actual fallback',status:'ACTIVE',drawCost:7,...window,
+    PharmacyPrize:{create:{type:'BADGE',badgeId:legacyBadge.id,weight:100,createdAt:new Date(window.startsAt.getTime()-1000),updatedAt:new Date(window.startsAt.getTime()-1000)}}}})
+  process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED='0'
+  for(let i=0;i<2;i++){assert.equal((await post(a.token,{campaignId:fallbackRound.id,drawCount:1,idempotencyKey:randomUUID()})).status,200);await new Promise(resolve=>setTimeout(resolve,5))}
+  assert.equal((await post(b.token,{campaignId:fallbackRound.id,drawCount:1,idempotencyKey:randomUUID()})).status,200)
+  assert.equal((await initializeHistoricalPharmacyRankingPeriod(fallbackRound.id)).evidence,'VERIFIED')
+  await backfillPharmacyRankingPeriod(fallbackRound.id,25)
+  assert.equal((await backfillPharmacyRankingPeriod(fallbackRound.id,25)).complete,true)
+  const fallbackProjection=await prisma.pharmacyRankingUserPeriod.findUniqueOrThrow({where:{campaignId_userId:{campaignId:fallbackRound.id,userId:a.id}}})
+  assert.deepEqual([fallbackProjection.evidence,fallbackProjection.actualDraws,fallbackProjection.collected,fallbackProjection.completionOrdinal,fallbackProjection.fortuneScore],['HISTORICAL_INCOMPLETE',2,1,null,null])
+  const fallbackBefore=await prisma.user.findMany({where:{id:{in:[a.id,b.id]}},select:{id:true,points:true},orderBy:{id:'asc'}})
+  const fallbackEnded=await prisma.pharmacyCampaign.update({where:{id:fallbackRound.id},data:{status:'ENDED'}})
+  assert.equal(await settlePharmacyRankingPeriod(fallbackRound.id,new Date(fallbackEnded.updatedAt.getTime()+61000)),'SETTLED')
+  const fallbackBoard=await rankGet(a.token,'kind=FORTUNE&campaignId='+fallbackRound.id)
+  assert.equal(fallbackBoard.status,200);assert.equal(fallbackBoard.body.data.my.rank,2);assert.equal(fallbackBoard.body.data.my.score,2);assert.equal(fallbackBoard.body.data.my.historicalActual,true);assert.equal(fallbackBoard.body.data.my.complete,true)
+  assert.deepEqual(fallbackBoard.body.data.rows.map((x:{score:number;rank:number;historicalActual:boolean})=>[x.score,x.rank,x.historicalActual]),[[1,1,false],[2,2,true]])
+  const blackFallback=await rankGet(a.token,'kind=BLACK&campaignId='+fallbackRound.id)
+  assert.equal(blackFallback.body.data.my.rank,1)
+  assert.deepEqual(await prisma.user.findMany({where:{id:{in:[a.id,b.id]}},select:{id:true,points:true},orderBy:{id:'asc'}}),fallbackBefore)
+  const persistedLegacy=await prisma.pharmacyRankingUserPeriod.findUniqueOrThrow({where:{campaignId_userId:{campaignId:fallbackRound.id,userId:a.id}}})
+  assert.equal(persistedLegacy.completionOrdinal,null);assert.equal(persistedLegacy.completedAt,null)
+  const historyOwn=await rankGet(a.token,'scope=history&kind=FORTUNE&page=2')
+  assert.equal(historyOwn.status,200);assert.ok(historyOwn.body.data.my.rank>0);assert.equal(historyOwn.body.data.my.validDraws,7);assert.equal(historyOwn.body.data.my.historicalActualPeriods,1)
+  assert.equal(historyOwn.body.data.rows.length,0,'personal rank is independent of displayed page')
+  const histAdmin=await adminGet(admin.token,'view=participants&kind=FORTUNE&campaignId='+fallbackRound.id)
+  assert.equal(histAdmin.status,200)
+  assert.deepEqual((await histAdmin.json()).data.rows.map((r:{rank:number;score:number})=>[r.rank,r.score]),[[1,1],[2,2]])
+  // Unknown target membership never creates an official Fortune completion.
+  const unknownRound=await prisma.pharmacyCampaign.create({data:{title:'HTTP unknown historical targets',status:'ACTIVE',drawCost:7,...window,PharmacyPrize:{create:{type:'POINTS',name:'Unknown old target',weight:100,rewardAmount:13}}}})
+  assert.equal((await post(a.token,{campaignId:unknownRound.id,drawCount:1,idempotencyKey:randomUUID()})).status,200)
+  assert.equal((await initializeHistoricalPharmacyRankingPeriod(unknownRound.id)).evidence,'HISTORICAL_INCOMPLETE')
+  await backfillPharmacyRankingPeriod(unknownRound.id,25);assert.equal((await backfillPharmacyRankingPeriod(unknownRound.id,25)).complete,true)
+  const unknownEnded=await prisma.pharmacyCampaign.update({where:{id:unknownRound.id},data:{status:'ENDED'}})
+  assert.equal(await settlePharmacyRankingPeriod(unknownRound.id,new Date(unknownEnded.updatedAt.getTime()+61000)),'SETTLED')
+  const unknownBlack=await rankGet(a.token,'kind=BLACK&campaignId='+unknownRound.id)
+  assert.deepEqual([unknownBlack.body.data.my.rank,unknownBlack.body.data.my.score,unknownBlack.body.data.my.complete,unknownBlack.body.data.my.historicalActual],[1,1,null,true])
+  const unknownFortune=await rankGet(a.token,'kind=FORTUNE&campaignId='+unknownRound.id)
+  assert.equal(unknownFortune.body.data.my.rank,null);assert.equal(unknownFortune.body.data.my.rankReason,'HISTORICAL_INCOMPLETE');assert.equal(unknownFortune.body.data.reference,true);assert.equal(unknownFortune.body.data.rows.length,1);assert.equal(unknownFortune.body.data.my.referenceRank,1)
   // Matched isolated HTTP load, not a production benchmark. The same 16 synthetic accounts,
   // point-only pool, committed single draws, and request transport are used in both arms.
   const perfUsers=await Promise.all(Array.from({length:16},()=>seed()))

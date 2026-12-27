@@ -15,6 +15,8 @@ on:
       - 'app/posts/**/page.tsx'
       - 'lib/post-profile*.ts'
       - 'tests/post-profile-return*.test.ts'
+      - 'tests/post-return-history-browser.test.ts'
+      - 'tests/post-next-navigation-browser.test.ts'
       - '.github/workflows/post-profile-return.yml'
 permissions:
   contents: read
