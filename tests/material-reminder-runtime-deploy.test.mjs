@@ -11,17 +11,24 @@ const require=createRequire(import.meta.url)
 const read=file=>readFileSync(file,'utf8').replace(/\r\n/g,'\n')
 const deploy=read('scripts/deploy-production-git.sh'),rollback=read('scripts/rollback-production-git.sh'),safety=read('scripts/deploy-safety.sh')
 const bash=process.env.TEST_DEPLOY_BASH||'bash'
-const key='MATERIAL_REDEMPTION_POPUP_ENABLED',web='easonfansclub',worker='instagram-sync-worker'
+const web='easonfansclub',worker='instagram-sync-worker'
 const mysql='mysql://fixture@127.0.0.1/isolated'
 const fwd=value=>value.replaceAll('\\','/')
 const shell=(command,args=[],env={})=>spawnSync(bash,['-c','source scripts/deploy-safety.sh; '+command,'test',...args],{env:{...process.env,...env},encoding:'utf8'})
 
-test('release flag is Web-only, missing historical flag is OFF, and malformed flags fail closed',()=>{
+for(const [key,feature,prefix,label] of [
+  ['MATERIAL_REDEMPTION_POPUP_ENABLED','material_reminder','material','material reminder'],
+  ['TOPIC_SUGGESTION_ENABLED','topic_suggestion','topic','topic suggestion'],
+]) {
+const helperName=suffix=>`deploy_${feature}_${suffix}`
+const otherKey=key==='TOPIC_SUGGESTION_ENABLED'?'MATERIAL_REDEMPTION_POPUP_ENABLED':'TOPIC_SUGGESTION_ENABLED'
+
+test(label+': release flag is Web-only, missing historical flag is OFF, and malformed flags fail closed',()=>{
   const {apps}=require('../ecosystem.config.js')
   assert.deepEqual(apps.map(a=>[a.name,a.env[key]]),[[web,'1'],[worker,'0']])
   const root=mkdtempSync(path.join(tmpdir(),'ecfc-material-flag-'))
   const config=path.join(root,'ecosystem.config.js')
-  const check=(apps,name)=>{writeFileSync(config,'module.exports = '+JSON.stringify({apps}));return shell('deploy_material_reminder_flag "$1" "$2"',[fwd(root),name])}
+  const check=(apps,name)=>{writeFileSync(config,'module.exports = '+JSON.stringify({apps}));return shell(`${helperName("flag")} "$1" "$2"`,[fwd(root),name])}
   try{
     const old=[{name:web,env:{OTHER:'unchanged'}},{name:worker}]
     assert.equal(check(old,web).stdout,'0');assert.equal(check(old,worker).stdout,'0')
@@ -30,14 +37,15 @@ test('release flag is Web-only, missing historical flag is OFF, and malformed fl
     assert.notEqual(check([{name:worker,env:{[key]:'1'}}],worker).status,0)
     assert.notEqual(check([{name:web},{name:web}],web).status,0)
   }finally{if(existsSync(config))unlinkSync(config);rmdirSync(root)}
-  assert.match(deploy,/material_previous_flag.*deploy_material_reminder_flag/)
-  assert.ok(deploy.indexOf('First material reminder activation requires the exact protected skip-db release.')<deploy.indexOf('log_step "4/8"'))
-  assert.match(deploy,/deploy_material_reminder_dark_live_matches \|\| die/)
+  assert.notEqual(shell('deploy_web_feature_flag INVALID ./ easonfansclub').status,0)
+  assert.ok(deploy.includes(`${prefix}_previous_flag="$(${helperName('flag')}`))
+  assert.ok(deploy.indexOf(`First ${label} activation requires the exact protected skip-db release.`)<deploy.indexOf('log_step "4/8"'))
+  assert.ok(deploy.includes(`${helperName('dark_live_matches')} || die`))
 })
 
-test('actual first-activation preflight rejects full mode, stale CAS and non-dark processes',()=>{
-  const start=deploy.indexOf('material_previous_flag="$(deploy_material_reminder_flag')
-  const end=deploy.indexOf('log_step "4/8"',start)
+test(label+': actual first-activation preflight rejects full mode, stale CAS and non-dark processes',()=>{
+  const start=deploy.indexOf(`${prefix}_previous_flag="$(${helperName('flag')}`)
+  const end=deploy.indexOf(prefix==='topic'?'# Material reminder does not need':'log_step "4/8"',start)
   assert(start>=0&&end>start)
   const block=deploy.slice(start,end)
   const helper=`
@@ -45,8 +53,8 @@ test('actual first-activation preflight rejects full mode, stale CAS and non-dar
     die(){ echo "$*"; exit 20; }
     previous_target=previous; release_dir=candidate; PM2_APP_NAME=easonfansclub
     db_mode="$1"; previous_sha="$2"; EXPECTED_PRODUCTION_SHA="$3"; prior="$4"; next="$5"; live="$6"
-    deploy_material_reminder_flag(){ if [ "$2" = instagram-sync-worker ]; then echo 0; elif [ "$1" = previous ]; then echo "$prior"; else echo "$next"; fi; }
-    deploy_material_reminder_dark_live_matches(){ [ "$live" = dark ]; }
+    ${helperName("flag")}(){ if [ "$2" = instagram-sync-worker ]; then echo 0; elif [ "$1" = previous ]; then echo "$prior"; else echo "$next"; fi; }
+    ${helperName("dark_live_matches")}(){ [ "$live" = dark ]; }
   `
   const sha='a'.repeat(40),other='b'.repeat(40)
   for(const [mode,expected,prior,next,live,exit] of [
@@ -63,11 +71,11 @@ test('actual first-activation preflight rejects full mode, stale CAS and non-dar
   }
 })
 
-test('actual official reload and external rollback builders explicitly encode 0 / 1 / 0 with unrelated settings unchanged',()=>{
+test(label+': actual official reload and external rollback builders explicitly encode 0 / 1 / 0 with unrelated settings unchanged',()=>{
   const deployCode=deploy.match(/if ! node - "\$\{app_name\}"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE/)?.[1]
   const rollbackCode=rollback.match(/if ! node - "\$config_file"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE/)?.[1]
   assert(deployCode&&rollbackCode)
-  const config=(appName,value)=>({apps:[{name:appName,env:{OTHER_FEATURE:'unchanged',FRAME_CREATOR_WEEKLY_SALARY_V2:'1',...(value!==undefined?{[key]:value}:{})}}]})
+  const config=(appName,value)=>({apps:[{name:appName,env:{OTHER_FEATURE:'unchanged',FRAME_CREATOR_WEEKLY_SALARY_V2:'1',[otherKey]:appName===web?'1':'0',...(value!==undefined?{[key]:value}:{})}}]})
   function build(code,appName,value,restoring=false,salary=false){
     let output,mode
     const argv=restoring?['node','-','fixture-path','a'.repeat(40),'3000',String(salary)]:['node','-',appName,'a'.repeat(40),'3000','fixture-path','skip-db','/synthetic-hold']
@@ -88,6 +96,7 @@ test('actual official reload and external rollback builders explicitly encode 0 
       assert.equal(result.mode,0o600)
       assert.equal(result.output.apps[0].env[key],expected)
       assert.equal(result.output.apps[0].env.OTHER_FEATURE,'unchanged')
+      assert.equal(result.output.apps[0].env[otherKey],'1')
       assert.equal(result.output.apps[0].env.FRAME_CREATOR_WEEKLY_SALARY_V2,'1')
       assert.equal(result.output.apps[0].env.DATABASE_URL,mysql)
     }
@@ -100,16 +109,16 @@ test('actual official reload and external rollback builders explicitly encode 0 
   const salaryOff=build(rollbackCode,web,undefined,true,true)
   assert.equal(salaryOff.output.apps[0].env[key],'0')
   assert.equal(salaryOff.output.apps[0].env.FRAME_CREATOR_WEEKLY_SALARY_V2,'0')
-  assert.match(deploy,/deploy_material_reminder_proc_matches "\$pm2_pid" "\$material_target_flag"/)
-  assert.match(deploy,/deploy_material_reminder_dump_matches "\$app_name" "\$material_target_flag"/)
-  assert.match(rollback,/deploy_material_reminder_proc_matches "\$pid" "\$material_restore"/)
-  assert.match(rollback,/pm2 save[^\n]*\n\s*deploy_material_reminder_dump_matches "\$PM2_APP_NAME" "\$material_restore"/)
+  assert.ok(deploy.includes(`${helperName('proc_matches')} "$pm2_pid" "$${prefix}_target_flag"`))
+  assert.ok(deploy.includes(`${helperName('dump_matches')} "$app_name" "$${prefix}_target_flag"`))
+  assert.ok(rollback.includes(`${helperName('proc_matches')} "$pid" "$${prefix}_restore"`))
+  assert.ok(rollback.indexOf(`${helperName('dump_matches')} "$PM2_APP_NAME" "$${prefix}_restore"`)>rollback.indexOf('pm2 save >/dev/null'))
 })
 
-test('persisted PM2 reboot snapshots reject missing active flags, duplicates, invalid values and stale ON',()=>{
+test(label+': persisted PM2 reboot snapshots reject missing active flags, duplicates, invalid values and stale ON',()=>{
   const root=mkdtempSync(path.join(tmpdir(),'ecfc-material-dump-'))
   const dump=path.join(root,'dump.pm2')
-  const probe=(apps,name,flag,absence='')=>{writeFileSync(dump,JSON.stringify(apps));return shell('deploy_material_reminder_dump_matches "$1" "$2" "$3"',[name,flag,absence],{PM2_HOME:fwd(root)}).status}
+  const probe=(apps,name,flag,absence='')=>{writeFileSync(dump,JSON.stringify(apps));return shell(`${helperName("dump_matches")} "$1" "$2" "$3"`,[name,flag,absence],{PM2_HOME:fwd(root)}).status}
   try{
     const old=[{name:web},{name:worker}]
     assert.equal(probe(old,web,'0','allow-absent'),0)
@@ -125,7 +134,7 @@ test('persisted PM2 reboot snapshots reject missing active flags, duplicates, in
   }finally{if(existsSync(dump))unlinkSync(dump);rmdirSync(root)}
 })
 
-test('Linux real child /proc flags and dark live preflight verify explicit ON/OFF and historical absence',{skip:process.platform!=='linux'},async()=>{
+test(label+': Linux real child /proc flags and dark live preflight verify explicit ON/OFF and historical absence',{skip:process.platform!=='linux'},async()=>{
   const root=mkdtempSync(path.join(tmpdir(),'ecfc-material-proc-')),dump=path.join(root,'dump.pm2'),children=[]
   const start=async(value)=>{
     const env={...process.env};delete env[key];if(value!==undefined)env[key]=value
@@ -136,7 +145,7 @@ test('Linux real child /proc flags and dark live preflight verify explicit ON/OF
   }
   try{
     const old=await start(undefined),on=await start('1'),off=await start('0'),bad=await start('true')
-    const proc=(pid,value,absence='')=>shell('deploy_material_reminder_proc_matches "$1" "$2" "$3"',[String(pid),value,absence]).status
+    const proc=(pid,value,absence='')=>shell(`${helperName("proc_matches")} "$1" "$2" "$3"`,[String(pid),value,absence]).status
     assert.equal(proc(old,'0','allow-absent'),0)
     assert.notEqual(proc(old,'0'),0);assert.notEqual(proc(old,'1','allow-absent'),0)
     assert.equal(proc(on,'1'),0);assert.notEqual(proc(on,'0','allow-absent'),0)
@@ -144,7 +153,7 @@ test('Linux real child /proc flags and dark live preflight verify explicit ON/OF
     const check=(webPid,workerPid,apps)=>{
       writeFileSync(dump,JSON.stringify(apps))
       const json=JSON.stringify([{name:web,pid:webPid,pm2_env:{status:'online'}},{name:worker,pid:workerPid,pm2_env:{status:'online'}}])
-      return shell('pm2(){ printf %s "$MOCK_PM2_JLIST"; }; deploy_material_reminder_dark_live_matches',[],{PM2_HOME:fwd(root),MOCK_PM2_JLIST:json}).status
+      return shell(`pm2(){ printf %s "$MOCK_PM2_JLIST"; }; ${helperName("dark_live_matches")}`,[],{PM2_HOME:fwd(root),MOCK_PM2_JLIST:json}).status
     }
     assert.equal(check(old,off,[{name:web},{name:worker,env:{[key]:'0'}}]),0)
     assert.notEqual(check(on,off,[{name:web},{name:worker}]),0)
@@ -156,3 +165,5 @@ test('Linux real child /proc flags and dark live preflight verify explicit ON/OF
     rmdirSync(root)
   }
 })
+
+}

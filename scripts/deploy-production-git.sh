@@ -891,6 +891,20 @@ elif [ "$post_review_previous" = 100 ] && [ "$post_review_candidate" = 110 ]; th
   post_review_first_aggregate=true
 fi
 
+# Topic suggestion does not need a database phase after its additive schema
+# is live. An accidental full-deploy push may not open this feature.
+topic_previous_flag="$(deploy_topic_suggestion_flag "$previous_target" "$PM2_APP_NAME")" || die "Previous topic suggestion flag is indeterminate."
+topic_candidate_flag="$(deploy_topic_suggestion_flag "$release_dir" "$PM2_APP_NAME")" || die "Candidate topic suggestion flag is indeterminate."
+deploy_topic_suggestion_flag "$previous_target" instagram-sync-worker >/dev/null &&
+  deploy_topic_suggestion_flag "$release_dir" instagram-sync-worker >/dev/null ||
+  die "Topic suggestion must remain disabled on the Worker."
+if [ "$topic_previous_flag" = 0 ] && [ "$topic_candidate_flag" = 1 ]; then
+  [[ "$db_mode" == skip-db && "$previous_sha" =~ ^[0-9a-f]{40}$ && "$previous_sha" == "$EXPECTED_PRODUCTION_SHA" ]] ||
+    die "First topic suggestion activation requires the exact protected skip-db release."
+  deploy_topic_suggestion_dark_live_matches || die "Prior topic suggestion process or reboot snapshot is not dark."
+  echo "TOPIC_SUGGESTION_DARK_PREFLIGHT=PASS"
+fi
+
 # Material reminder does not need a database phase after its additive schema
 # is live. An accidental full-deploy push may not open this feature.
 material_previous_flag="$(deploy_material_reminder_flag "$previous_target" "$PM2_APP_NAME")" || die "Previous material reminder flag is indeterminate."
@@ -1286,6 +1300,9 @@ try {
   const materialConfigured = app.env?.MATERIAL_REDEMPTION_POPUP_ENABLED;
   const materialReminder = materialConfigured === undefined ? '0' : materialConfigured;
   if (!['0', '1'].includes(materialReminder) || (appName !== 'easonfansclub' && materialReminder !== '0')) throw Error();
+  const topicConfigured = app.env?.TOPIC_SUGGESTION_ENABLED;
+  const topicSuggestion = topicConfigured === undefined ? '0' : topicConfigured;
+  if (!['0', '1'].includes(topicSuggestion) || (appName !== 'easonfansclub' && topicSuggestion !== '0')) throw Error();
   const postReviewFlags = Object.fromEntries([
     'POST_REVIEW_AGGREGATE_RECORD_EVENTS', 'POST_REVIEW_AGGREGATE_ENABLED', 'POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED',
   ].map(key => {
@@ -1302,6 +1319,7 @@ try {
     env: {
       ...app.env,
       // Always override inherited values, including rollback to a dark artifact.
+      TOPIC_SUGGESTION_ENABLED: topicSuggestion,
       ...postReviewFlags,
       MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
       NODE_ENV: 'production',
@@ -1355,6 +1373,10 @@ NODE
       post_review_target="$(deploy_post_review_flags "$(deploy_current_target "$current_link")")" || return 1
       if ! deploy_post_review_proc_matches "$pm2_pid" "$post_review_target"; then sleep 1; continue; fi
       echo "POST_REVIEW_PROCESS_FLAGS app=${app_name} flags=${post_review_target}"
+      local topic_target_flag
+      topic_target_flag="$(deploy_topic_suggestion_flag "$(deploy_current_target "$current_link")" "$app_name")" || return 1
+      if ! deploy_topic_suggestion_proc_matches "$pm2_pid" "$topic_target_flag"; then sleep 1; continue; fi
+      echo "TOPIC_SUGGESTION_PROCESS_FLAG app=${app_name} flag=${topic_target_flag}"
       local material_target_flag
       material_target_flag="$(deploy_material_reminder_flag "$(deploy_current_target "$current_link")" "$app_name")" || return 1
       if ! deploy_material_reminder_proc_matches "$pm2_pid" "$material_target_flag"; then sleep 1; continue; fi
@@ -1369,6 +1391,8 @@ NODE
       # deploy (root cause of the 2026-11-28 SHUN_ITEMS_ENABLED incident).
       if pm2 save >/dev/null 2>&1; then
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
+        deploy_topic_suggestion_dump_matches "$app_name" "$topic_target_flag" || return 1
+        echo "TOPIC_SUGGESTION_DUMP_FLAG app=${app_name} flag=${topic_target_flag}"
         deploy_material_reminder_dump_matches "$app_name" "$material_target_flag" || return 1
         echo "MATERIAL_REMINDER_DUMP_FLAG app=${app_name} flag=${material_target_flag}"
         if [ "$post_review_target" != 000 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then

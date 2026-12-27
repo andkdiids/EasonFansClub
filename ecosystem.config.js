@@ -30,6 +30,7 @@ module.exports = {
         ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
         // Stage A schema and Stage B Web/PWA have been verified dark. Protected skip-db activation only.
         MATERIAL_REDEMPTION_POPUP_ENABLED: "1",
+        TOPIC_SUGGESTION_ENABLED: "1",
         // Enable administrator PNG overlay uploads after isolated route and actual COS QA.
         AVATAR_FRAME_EFFECT_PNG_UPLOAD: "1",
         // Keep existing browser groups supported even if enrollment is paused.
@@ -65,6 +66,7 @@ module.exports = {
         POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED: "false",
         MEDIA_OBJECT_INVENTORY_V1: "0",
         MATERIAL_REDEMPTION_POPUP_ENABLED: "0",
+        TOPIC_SUGGESTION_ENABLED: "0",
         WEB_POST_VIDEO_WAKE_FILE: "/home/apps/easonfansclub/shared/web-post-video.wake"
       }
     }
