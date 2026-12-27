@@ -26,7 +26,8 @@ test('Angel Gift ranking real component: period/history boards, private archive 
         await context.route('**/api/angel-gift/ranking?**',route=>{
           const query=new URL(route.request().url()).searchParams,scope=query.get('scope'),kind=query.get('kind'),current=periods.find(p=>p.id===query.get('campaignId'))??periods[0]
           if(scope==='archive')return route.fulfill({json:{ok:true,data:archive}})
-          if(scope==='history')return route.fulfill({json:{ok:true,data:{kind,page:1,pageSize:100,total:1,stats,rows:[{user,rank:1,points:100,listed:1,bestRank:1,participated:2}],my:{rank:1,points:100,listed:1,bestRank:1,participated:2}}}})
+          if(scope==='period'&&current.id==='past'&&kind==='FORTUNE')return route.fulfill({json:{ok:true,data:{periods,current,kind,page:1,pageSize:100,total:1,reference:true,stats,rows:[{user,rank:1,score:118,complete:null,progress:null,historicalActual:true}],my:{rank:null,referenceRank:1,rankReason:'HISTORICAL_INCOMPLETE',actualDraws:118,score:null,complete:null,progress:null}}}})
+          if(scope==='history')return route.fulfill({json:{ok:true,data:{kind,page:1,pageSize:100,total:1,stats,rows:[{user,rank:1,points:100,listed:1,bestRank:1,participated:2,validDraws:74,historicalActualPeriods:1}],my:{rank:1,points:100,listed:1,bestRank:1,participated:2,validDraws:74,historicalActualPeriods:1}}}})
           return route.fulfill({json:{ok:true,data:{periods,current,kind,page:Number(query.get('page')??1),pageSize:100,total:101,stats,rows:[{user,rank:1,score:kind==='BLACK'?527:74,complete:kind!=='BLACK',progress:null}],my:{rank:101,actualDraws:80,score:74,complete:true,progress:{collected:12,total:12},locked:true}}}})
         })
         const page=await context.newPage();await page.goto('http://post-qa.test/');await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await page.addScriptTag({content:bundle.js})
@@ -36,7 +37,9 @@ test('Angel Gift ranking real component: period/history boards, private archive 
         await page.getByText('第 101 名',{exact:true}).waitFor();await page.screenshot({path:join(dir,key+'-fortune.png')})
         await page.getByRole('button',{name:/黑面/}).click();await page.getByText('527 次',{exact:true}).waitFor();await page.screenshot({path:join(dir,key+'-black.png')})
         await page.getByRole('button',{name:'往期榜單'}).click();await page.getByText('戀愛三部曲',{exact:true}).waitFor();await page.screenshot({path:join(dir,key+'-past.png')})
-        await page.getByRole('button',{name:'歷史總榜'}).click();await page.getByText('100 分',{exact:true}).waitFor();await page.screenshot({path:join(dir,key+'-history.png')})
+        await page.getByRole('button',{name:/幸災樂禍/}).click();await page.getByText('參考 第 1 名',{exact:true}).waitFor();await page.getByText('118 次',{exact:true}).waitFor();await page.getByText('尚無正式入榜成績，以下為真實參與參考排名，不代表已集齊。',{exact:true}).waitFor()
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,key+' reference')
+        await page.getByRole('button',{name:'歷史總榜'}).click();await page.getByText('100 分',{exact:true}).waitFor();await page.getByText(/74 次/).first().waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,key+' history');await page.screenshot({path:join(dir,key+'-history.png')})
         await page.getByRole('button',{name:'我的檔案'}).click();await page.getByText('戀愛三部曲',{exact:true}).first().waitFor();await page.locator('summary').click();await page.locator('dd').filter({hasText:'74次'}).waitFor();await page.screenshot({path:join(dir,key+'-archive.png')})
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,key+' archive')
       }finally{await context.close()}

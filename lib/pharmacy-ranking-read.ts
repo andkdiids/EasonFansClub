@@ -5,6 +5,7 @@ import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { effectivePharmacyCampaignStatus, resolvePharmacyCampaigns, selectPharmacyCampaign } from '@/lib/pharmacy'
 import { pharmacyRankingPublicProgress, type PharmacyRankingKind } from '@/lib/pharmacy-ranking-core'
 import { readPharmacyRankingSnapshot, readPharmacyRankingState } from '@/lib/pharmacy-ranking-projection'
+import {effectivePeriodRows,effectiveHistoricalTotals,verifiedCollection,referencePeriodRows,referenceHistoryRows} from '@/lib/pharmacy-ranking-effective'
 
 const BOARD_PAGE_SIZE=100
 const ARCHIVE_PAGE_SIZE=20
@@ -22,53 +23,53 @@ function sharedRankingCache<T>(key:string,read:()=>Promise<T>):Promise<T>{
 }
 export function rankingPage(value:unknown){const n=Number(value??1);return Number.isSafeInteger(n)&&n>0&&n<=MAX_PAGE?n:1}
 function number(value:number|bigint|null|undefined){const n=Number(value??0);if(!Number.isSafeInteger(n)||n<0)throw new Error('RANKING_COUNT_OUT_OF_RANGE');return n}
-const direction=(kind:PharmacyRankingKind)=>kind==='FORTUNE'?Prisma.sql`ASC`:Prisma.sql`DESC`
-const column=(kind:PharmacyRankingKind)=>kind==='FORTUNE'?Prisma.sql`fortuneScore`:Prisma.sql`blackScore`
-const whereScore=(kind:PharmacyRankingKind)=>kind==='FORTUNE'?{fortuneScore:{not:null}}:{blackScore:{not:null}}
-
 async function visibleCampaigns(){
   const campaigns=await prisma.pharmacyCampaign.findMany({where:{status:{not:'DRAFT'}},select:{id:true,title:true,visualUrl:true,startsAt:true,endsAt:true,status:true,createdAt:true},orderBy:{createdAt:'desc'},take:1000})
   return resolvePharmacyCampaigns(campaigns)
 }
 
-type PeriodRow={userId:string;score:number;rank:number|bigint;collected:number;complete:boolean|number;achievedAt:Date}
+type PeriodRow={userId:string;score:number;finalRank:number|bigint;collected:number;complete:boolean|number|null;achievedAt:Date;historicalActual:boolean|number}
 type SummaryRow={actual:bigint|number;participants:bigint|number;complete:bigint|number}
 async function sharedStats(campaignId:string|null){
   return sharedRankingCache('stats:'+String(campaignId),async()=>{
     const [global]=await prisma.$queryRaw<SummaryRow[]>`SELECT COALESCE(SUM(actualDraws),0) actual,COUNT(DISTINCT userId) participants,COALESCE(SUM(completionOrdinal IS NOT NULL),0) complete FROM PharmacyRankingUserPeriod`
-    const [period]=campaignId?await prisma.$queryRaw<SummaryRow[]>`SELECT COALESCE(SUM(actualDraws),0) actual,COUNT(*) participants,COALESCE(SUM(completionOrdinal IS NOT NULL),0) complete FROM PharmacyRankingUserPeriod WHERE campaignId=${campaignId}`:[]
+    const [period]=campaignId?await prisma.$queryRaw<SummaryRow[]>(Prisma.sql`SELECT COALESCE(SUM(p.actualDraws),0) actual,COUNT(*) participants,COALESCE(SUM(p.completionOrdinal IS NOT NULL OR (p.evidence='HISTORICAL_INCOMPLETE' AND ${verifiedCollection})),0) complete FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId WHERE p.campaignId=${campaignId}`):[]
     return {lifetimeDraws:number(global?.actual),lifetimeParticipants:number(global?.participants),periodDraws:number(period?.actual),periodParticipants:number(period?.participants),periodComplete:number(period?.complete)}
   })
 }
 
 async function periodBoard(campaignId:string,kind:PharmacyRankingKind,sealed:boolean,page:number){
   const offset=(page-1)*BOARD_PAGE_SIZE
-  return sharedRankingCache(`board:${campaignId}:${kind}:${sealed}:${page}`,async()=>{
-    if(sealed){const [rows,total]=await Promise.all([
-      prisma.pharmacyRankingSettlement.findMany({where:{campaignId,kind},orderBy:[{rank:'asc'},{achievedAt:'asc'},{userId:'asc'}],skip:offset,take:BOARD_PAGE_SIZE,select:{userId:true,score:true,rank:true,collected:true,complete:true,achievedAt:true}}),
-      prisma.pharmacyRankingSettlement.count({where:{campaignId,kind}}),
-    ]);return {rows:rows as PeriodRow[],total}}
-    const score=column(kind),order=direction(kind)
+  return sharedRankingCache(`board:v2:${campaignId}:${kind}:${sealed}:${page}`,async()=>{
+    const ranked=effectivePeriodRows(kind,campaignId,sealed)
     const [rows,total]=await Promise.all([
-      prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT ranked.* FROM (SELECT userId,${score} score,RANK() OVER(ORDER BY ${score} ${order}) AS \`rank\`,collected,completionOrdinal IS NOT NULL AS complete,COALESCE(completedAt,lastDrawAt) achievedAt FROM PharmacyRankingUserPeriod WHERE campaignId=${campaignId} AND evidence='VERIFIED' AND ${score} IS NOT NULL AND ${score}>0) ranked ORDER BY ranked.\`rank\`,ranked.achievedAt,ranked.userId LIMIT ${BOARD_PAGE_SIZE} OFFSET ${offset}`),
-      prisma.pharmacyRankingUserPeriod.count({where:{campaignId,evidence:'VERIFIED',...whereScore(kind)}}),
-    ]);return {rows,total}
+      prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT userId,score,finalRank,collected,complete,achievedAt,historicalActual FROM (${ranked}) ranked ORDER BY finalRank,achievedAt,userId LIMIT ${BOARD_PAGE_SIZE} OFFSET ${offset}`),
+      prisma.$queryRaw<{n:bigint}[]>(Prisma.sql`SELECT COUNT(*) n FROM (${ranked}) ranked`),
+    ]);const officialTotal=number(total[0]?.n)
+    if(officialTotal>0)return {rows,total:officialTotal,reference:false}
+    const reference=referencePeriodRows(campaignId,kind)
+    const [preview,count]=await Promise.all([
+      prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT userId,score,finalRank,collected,complete,achievedAt,historicalActual FROM (${reference}) r ORDER BY finalRank,achievedAt,userId LIMIT ${BOARD_PAGE_SIZE} OFFSET ${offset}`),
+      prisma.$queryRaw<{n:bigint}[]>(Prisma.sql`SELECT COUNT(*) n FROM (${reference}) r`),
+    ])
+    return {rows:preview,total:number(count[0]?.n),reference:true}
   })
 }
-
 async function visibleUsers(ids:string[]){
   if(!ids.length)return new Map<string,{uid:number|null;nickname:string;avatarUrl:string|null}>()
   const users=await prisma.user.findMany({where:{id:{in:ids}},select:{id:true,uid:true,nickname:true,nicknameModerationStatus:true,isDeleted:true,avatarUrl:true,Profile:{select:{displayName:true,displayNameModerationStatus:true,avatarUrl:true}}}})
   return new Map(users.map(user=>[user.id,user.isDeleted?{uid:null,nickname:'已註銷院友',avatarUrl:null}:{uid:user.uid,nickname:getPublicUserDisplayName(user),avatarUrl:publicImageUrl(user.Profile?.avatarUrl||user.avatarUrl)}]))
 }
 
-async function myPeriodRank(campaignId:string,userId:string,kind:PharmacyRankingKind,sealed:boolean,score:number|null){
-  if(score===null)return null
-  if(sealed)return (await prisma.pharmacyRankingSettlement.findUnique({where:{campaignId_kind_userId:{campaignId,kind,userId}},select:{rank:true}}))?.rank??null
-  const comparison=kind==='FORTUNE'?{fortuneScore:{lt:score}}:{blackScore:{gt:score}}
-  return 1+await prisma.pharmacyRankingUserPeriod.count({where:{campaignId,evidence:'VERIFIED',...comparison}})
+async function myPeriodRow(campaignId:string,userId:string,kind:PharmacyRankingKind,sealed:boolean){
+  const rows=await prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT userId,score,finalRank,collected,complete,achievedAt,historicalActual FROM (${effectivePeriodRows(kind,campaignId,sealed)}) ranked WHERE userId=${userId}`)
+  return rows[0]??null
 }
-
+function knownCollection(state:ReturnType<typeof readPharmacyRankingState>|null,snapshot:ReturnType<typeof readPharmacyRankingSnapshot>){
+  if(!state||snapshot.evidence!=='VERIFIED')return null
+  return snapshot.targets.length>0&&snapshot.targets.every(target=>state.obtainedTargetIds.includes(target.badgeId))
+}
+const rowRank=(row:PeriodRow|null)=>row?number(row.finalRank):null
 export async function readRankingBoard(userId:string,input:{campaignId:string|null;kind:PharmacyRankingKind;page:number}){
   const selection=await visibleCampaigns(),selected=selectPharmacyCampaign(selection,input.campaignId)
   if(input.campaignId&&!selected)return null
@@ -82,7 +83,7 @@ export async function readRankingBoard(userId:string,input:{campaignId:string|nu
   ])
   const current={...periods.find(c=>c.id===campaignId)!,title:period?.title??selected.title,coverUrl:publicImageUrl(period?.coverUrl??selected.visualUrl),sealed:Boolean(period?.sealedAt),ready:Boolean(period?.backfillComplete),historicalIncomplete:period?.targetEvidence==='HISTORICAL_INCOMPLETE'}
   const stats=await sharedStats(campaignId)
-  if(!period?.backfillComplete||current.status==='SCHEDULED')return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,rows:[],total:0,my:{actualDraws:actual,rank:null,score:null,complete:null,progress:null,syncing:actual>0},stats}
+  if(!period?.backfillComplete||current.status==='SCHEDULED')return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,rows:[],total:0,my:{actualDraws:actual,rank:null,score:null,complete:null,progress:null,syncing:actual>0,rankReason:current.status==='SCHEDULED'?'NOT_PARTICIPATED':actual?'SYNCING':'NOT_PARTICIPATED'},stats}
   const snapshot=readPharmacyRankingSnapshot(period)
   const ownState=mine?readPharmacyRankingState(mine.state):null
   const ownProgress=ownState?pharmacyRankingPublicProgress(ownState,snapshot):null
@@ -91,29 +92,54 @@ export async function readRankingBoard(userId:string,input:{campaignId:string|nu
   const canShowTotal=snapshot.evidence==='VERIFIED'&&(!snapshot.targets.some(t=>t.hidden)||ownProgress?.total!==null&&ownProgress?.total!==undefined)
   const board=await periodBoard(campaignId,input.kind,Boolean(period.sealedAt),input.page)
   const users=await visibleUsers(board.rows.map(r=>r.userId))
-  const score=mine?(input.kind==='FORTUNE'?mine.fortuneScore:mine.blackScore):null
+  const myRow=await myPeriodRow(campaignId,userId,input.kind,Boolean(period.sealedAt))
+  const score=myRow?number(myRow.score):null
   const syncing=actual!==(mine?.actualDraws??0)
-  const rank=syncing?null:await myPeriodRank(campaignId,userId,input.kind,Boolean(period.sealedAt),score)
-  return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,total:board.total,stats,
-    rows:board.rows.map(row=>({user:users.get(row.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null},rank:number(row.rank),score:row.score,complete:Boolean(row.complete),progress:canShowTotal?{collected:row.collected,total:snapshot.targets.length}:null})),
-    my:{actualDraws:actual,rank,score:syncing?null:score,complete:ownState?.evidence==='VERIFIED'?ownState.completionOrdinal!==null:null,progress:ownProgress?{collected:ownProgress.collected,total:ownProgress.total}:null,syncing,locked:ownState?.completionOrdinal!==null&&ownState?.completionOrdinal!==undefined}}
+  const rank=syncing?null:rowRank(myRow)
+  const referenceRank=rank===null&&actual>0&&!syncing?rowRank((await prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT * FROM (${referencePeriodRows(campaignId,input.kind)}) r WHERE r.userId=${userId}`))[0]??null):null
+  const ownComplete=knownCollection(ownState,snapshot)
+  const rankReason=syncing?'SYNCING':rank!==null?'RANKED':actual===0?'NOT_PARTICIPATED':ownComplete===false&&input.kind==='FORTUNE'?'NOT_COMPLETE':'HISTORICAL_INCOMPLETE'
+  return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,total:board.total,reference:board.reference,stats,
+    rows:board.rows.map(row=>({user:users.get(row.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null},rank:number(row.finalRank),score:number(row.score),complete:row.complete===null?null:Boolean(row.complete),historicalActual:Boolean(row.historicalActual),progress:canShowTotal?{collected:row.collected,total:snapshot.targets.length}:null})),
+    my:{actualDraws:actual,rank,score:syncing?null:score,complete:ownComplete,rankReason,referenceRank,historicalActual:Boolean(myRow?.historicalActual),progress:ownProgress?{collected:ownProgress.collected,total:ownProgress.total}:null,syncing,locked:ownState?.completionOrdinal!==null&&ownState?.completionOrdinal!==undefined}}
 }
 
-type TotalRow={userId:string;points:bigint|number;rank:bigint|number;listed:bigint|number;bestRank:number;participated:bigint|number}
-function historicalRankQuery(kind:PharmacyRankingKind){return Prisma.sql`SELECT scored.userId,scored.points,RANK() OVER(ORDER BY scored.points DESC) AS \`rank\`,scored.listed,scored.bestRank,(SELECT COUNT(*) FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod period ON period.campaignId=p.campaignId WHERE p.userId=scored.userId AND period.sealedAt IS NOT NULL) participated FROM (SELECT userId,SUM(points) points,COUNT(*) listed,MIN(\`rank\`) bestRank FROM PharmacyRankingSettlement WHERE kind=${kind} GROUP BY userId) scored`}
+type TotalRow={userId:string;points:bigint|number;rank:bigint|number;listed:bigint|number;bestRank:number|null;participated:bigint|number;validDraws:number|bigint;historicalActualPeriods:number|bigint}
 export async function readRankingHistoryTotal(userId:string,kind:PharmacyRankingKind,page:number){
-  const board=await sharedRankingCache(`history:${kind}:${page}`,async()=>{
+  const totalQuery=effectiveHistoricalTotals(kind)
+  const board=await sharedRankingCache(`history:v2:${kind}:${page}`,async()=>{
     const [rows,total]=await Promise.all([
-      prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${historicalRankQuery(kind)}) ranked ORDER BY ranked.\`rank\`,ranked.userId LIMIT ${BOARD_PAGE_SIZE} OFFSET ${(page-1)*BOARD_PAGE_SIZE}`),
-      prisma.$queryRaw<{n:bigint}[]>`SELECT COUNT(DISTINCT userId) n FROM PharmacyRankingSettlement WHERE kind=${kind}`,
-    ]);return {rows,total:number(total[0]?.n)}
+      prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${totalQuery}) ranked ORDER BY ranked.\`rank\`,ranked.userId LIMIT ${BOARD_PAGE_SIZE} OFFSET ${(page-1)*BOARD_PAGE_SIZE}`),
+      prisma.$queryRaw<{n:bigint}[]>(Prisma.sql`SELECT COUNT(*) n FROM (${totalQuery}) ranked`),
+    ]);const officialTotal=number(total[0]?.n)
+    if(officialTotal>0)return {rows,total:officialTotal,reference:false,referenceUnsettled:false}
+    const [sealed]=await prisma.$queryRaw<{n:bigint}[]>`SELECT COUNT(*) n FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId WHERE rp.sealedAt IS NOT NULL AND rp.backfillComplete=TRUE AND p.actualDraws>0`
+    const sealedOnly=number(sealed?.n)>0
+    const ref=referenceHistoryRows(kind,sealedOnly)
+    const [preview,refCount]=await Promise.all([
+      prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${ref}) ranked ORDER BY ranked.\`rank\`,ranked.userId LIMIT ${BOARD_PAGE_SIZE} OFFSET ${(page-1)*BOARD_PAGE_SIZE}`),
+      prisma.$queryRaw<{n:bigint}[]>(Prisma.sql`SELECT COUNT(*) n FROM (${ref}) ranked`),
+    ])
+    return {rows:preview,total:number(refCount[0]?.n),reference:true,referenceUnsettled:!sealedOnly}
   })
-  const mine=await prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${historicalRankQuery(kind)}) ranked WHERE ranked.userId=${userId}`)
+  const mine=await prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${totalQuery}) ranked WHERE ranked.userId=${userId}`)
   const users=await visibleUsers(board.rows.map(r=>r.userId))
-  const dto=(r:TotalRow)=>({rank:number(r.rank),points:number(r.points),listed:number(r.listed),bestRank:r.bestRank,participated:number(r.participated)})
-  return {kind,page,pageSize:BOARD_PAGE_SIZE,total:board.total,rows:board.rows.map(r=>({...dto(r),user:users.get(r.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null}})),my:mine[0]?dto(mine[0]):null,stats:await sharedStats(null)}
+  const dto=(r:TotalRow)=>({rank:number(r.rank),points:number(r.points),listed:number(r.listed),bestRank:number(r.bestRank),participated:number(r.participated),validDraws:number(r.validDraws),historicalActualPeriods:number(r.historicalActualPeriods),rankReason:'RANKED'})
+  let my:{rank:number|null;points:number;listed:number;bestRank:number|null;participated:number;validDraws:number;historicalActualPeriods:number;rankReason:string;referenceRank?:number|null}
+  if(mine[0])my=dto(mine[0])
+  else{
+    const [participated,unsettled,unknown,amount]=await Promise.all([
+      prisma.pharmacyRankingUserPeriod.count({where:{userId,Period:{sealedAt:{not:null}}}}),
+      prisma.pharmacyRankingUserPeriod.count({where:{userId,Period:{sealedAt:null}}}),
+      prisma.pharmacyRankingUserPeriod.count({where:{userId,Period:{sealedAt:{not:null},targetEvidence:'HISTORICAL_INCOMPLETE'}}}),
+      prisma.$queryRaw<{validDraws:bigint;historicalActualPeriods:bigint}[]>(Prisma.sql`SELECT COALESCE(SUM(score),0) validDraws,COALESCE(SUM(historicalActual),0) historicalActualPeriods FROM (${effectivePeriodRows('BLACK',null,true)}) a WHERE userId=${userId}`),
+    ])
+    const ref=(participated||(!board.referenceUnsettled&&board.reference))?referenceHistoryRows(kind,true):referenceHistoryRows(kind,false)
+    const personalRef=(await prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${ref}) r WHERE r.userId=${userId}`))[0]
+    my={rank:null,referenceRank:personalRef?number(personalRef.rank):null,points:0,listed:0,bestRank:null,participated,validDraws:number(amount[0]?.validDraws),historicalActualPeriods:number(amount[0]?.historicalActualPeriods),rankReason:participated===0?(unsettled?'NOT_SETTLED':'NOT_PARTICIPATED'):unknown?'HISTORICAL_INCOMPLETE':kind==='FORTUNE'?'NOT_COMPLETE':'NOT_SETTLED'}
+  }
+  return {kind,page,pageSize:BOARD_PAGE_SIZE,total:board.total,reference:board.reference,referenceUnsettled:board.referenceUnsettled,rows:board.rows.map(r=>({...dto(r),user:users.get(r.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null}})),my,stats:await sharedStats(null)}
 }
-
 /** Own archive only: committed source controls absolute counts; projection provides ordered statistics and ranks. */
 export async function readRankingArchive(userId:string,page:number,campaignId?:string|null){
   const where={userId,...(campaignId?{campaignId}:{})}
@@ -121,7 +147,7 @@ export async function readRankingArchive(userId:string,page:number,campaignId?:s
     prisma.pharmacyDraw.aggregate({where:{userId},_count:{_all:true},_sum:{drawCost:true}}),
     prisma.pharmacyRankingUserPeriod.findMany({where,orderBy:[{Period:{startsAt:'desc'}},{campaignId:'desc'}],skip:(page-1)*ARCHIVE_PAGE_SIZE,take:ARCHIVE_PAGE_SIZE,include:{Period:{include:{Campaign:{select:{status:true,startsAt:true,endsAt:true}}}}}}),
     prisma.pharmacyRankingUserPeriod.count({where}),
-    prisma.pharmacyRankingUserPeriod.count({where:{userId,completionOrdinal:{not:null}}}),
+    prisma.$queryRaw<{n:bigint}[]>(Prisma.sql`SELECT COUNT(*) n FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId WHERE p.userId=${userId} AND (p.completionOrdinal IS NOT NULL OR (p.evidence='HISTORICAL_INCOMPLETE' AND ${verifiedCollection}))`),
     prisma.pharmacyRankingUserPeriod.aggregate({where:{userId},_min:{completionOrdinal:true},_sum:{actualDraws:true},_count:{_all:true}}),
   ])
   const current=selectPharmacyCampaign(await visibleCampaigns())
@@ -130,16 +156,16 @@ export async function readRankingArchive(userId:string,page:number,campaignId?:s
     const state=readPharmacyRankingState(row.state),snapshot=readPharmacyRankingSnapshot(row.Period),progress=pharmacyRankingPublicProgress(state,snapshot)
     const [actual,fortuneRank,blackRank]=await Promise.all([
       prisma.pharmacyDraw.aggregate({where:{userId,campaignId:row.campaignId},_count:{_all:true},_sum:{drawCost:true}}),
-      myPeriodRank(row.campaignId,userId,'FORTUNE',Boolean(row.Period.sealedAt),row.fortuneScore),
-      myPeriodRank(row.campaignId,userId,'BLACK',Boolean(row.Period.sealedAt),row.blackScore),
+      myPeriodRow(row.campaignId,userId,'FORTUNE',Boolean(row.Period.sealedAt)),
+      myPeriodRow(row.campaignId,userId,'BLACK',Boolean(row.Period.sealedAt)),
     ])
     const syncing=actual._count._all!==row.actualDraws
     return {id:row.campaignId,title:row.Period.title,coverUrl:publicImageUrl(row.Period.coverUrl),startsAt:row.Period.startsAt,endsAt:row.Period.endsAt,sealed:Boolean(row.Period.sealedAt),status:effectivePharmacyCampaignStatus(row.Period.Campaign),evidence:row.evidence,syncing,
       actualDraws:actual._count._all,cost:actual._sum.drawCost??0,freeDraws:state.freeDraws,singles:state.singles,fives:state.fives,tens:state.tens,repeatedBadgeDraws:state.repeatedBadgeDraws,distinctBadges:state.obtainedBadgeIds.length,
       firstDrawAt:state.firstDrawAt,lastDrawAt:state.lastDrawAt,completedAt:state.completedAt,completionOrdinal:state.completionOrdinal,extraDraws:state.completionOrdinal===null?null:actual._count._all-state.completionOrdinal,
-      collected:progress.collected,total:progress.total,complete:state.evidence==='VERIFIED'?progress.complete:null,fortuneRank:syncing?null:fortuneRank,blackRank:syncing?null:blackRank,fortuneScore:syncing?null:row.fortuneScore,blackScore:syncing?null:row.blackScore}
+      collected:progress.collected,total:progress.total,complete:knownCollection(state,snapshot),fortuneRank:syncing?null:rowRank(fortuneRank),blackRank:syncing?null:rowRank(blackRank),fortuneScore:syncing||!fortuneRank?null:number(fortuneRank.score),blackScore:syncing||!blackRank?null:number(blackRank.score),historicalActual:Boolean(blackRank?.historicalActual)}
   }))
-  return {lifetimeDraws:source._count._all,lifetimeCost:source._sum.drawCost??0,currentDraws,participated:best._count._all,completed,fastest:best._min.completionOrdinal,syncing:source._count._all!==(best._sum.actualDraws??0),records,total,page,pageSize:ARCHIVE_PAGE_SIZE}
+  return {lifetimeDraws:source._count._all,lifetimeCost:source._sum.drawCost??0,currentDraws,participated:best._count._all,completed:number(completed[0]?.n),fastest:best._min.completionOrdinal,syncing:source._count._all!==(best._sum.actualDraws??0),records,total,page,pageSize:ARCHIVE_PAGE_SIZE}
 }
 
 /** Compact main-page counts; no board or historical record scan for another account. */
