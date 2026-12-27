@@ -12011,13 +12011,13 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 }
 
 /* Shared visual centre for the time, action text and icons; target sizes are unchanged. */
-.notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:12px;line-height:16px;}
+.notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:13px;line-height:17px;}
 .notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;position:relative;top:.5px;}
-.notification-center .notification-icon-action svg {display:block;width:18px;height:18px;}
+.notification-center .notification-icon-action svg {display:block;width:20px;height:20px;}
 .notification-center .notification-clear-action svg {position:relative;top:-.5px;}
 .notification-center .notification-card-heart svg {display:block;width:18px;height:18px;flex:none;}
 @media(max-width:360px) {
-  .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:11px;line-height:15px;}
+  .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:11.5px;line-height:15px;}
 }
 
 /* Keep the 44px touch targets, balance visible ink rather than their invisible padding. */
@@ -12032,5 +12032,6 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 
 @media(max-width:360px) {
   .notification-center .notification-card-heart .notification-inline-action {min-width:40px;}
-  .notification-center .notification-meta {column-gap:2px;}
+  .notification-center .notification-meta {column-gap:1px;padding-inline-start:0;}
+  .notification-center .notification-meta-actions > :is(a,button) {padding-inline:1px;}
 }
