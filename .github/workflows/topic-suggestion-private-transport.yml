@@ -1,0 +1,59 @@
+name: Topic suggestion isolated private image transport
+on:
+  pull_request:
+    branches: [main, feat/topic-suggestion-v1-backend-dark]
+    paths:
+      - 'tests/topic-suggestion-private-transport.test.ts'
+      - 'tests/fixtures/topic-suggestion-private-object-store.ts'
+      - '.github/workflows/topic-suggestion-private-transport.yml'
+      - 'app/api/topic-suggestions/**'
+      - 'lib/topic-suggestion*.ts'
+      - 'lib/site-media-storage.ts'
+      - 'lib/tencent-cos.ts'
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20261227100000_topic_suggestion_v1/**'
+permissions:
+  contents: read
+jobs:
+  isolated-signed-tls-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: topic-suggestion-fixture
+          MYSQL_DATABASE: ecfc_topic_suggestion_qa
+        ports: ['127.0.0.1:33392:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptopic-suggestion-fixture"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:topic-suggestion-fixture@127.0.0.1:33392/ecfc_topic_suggestion_qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply reviewed additive fixture migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'mysql://root:topic-suggestion-fixture@127.0.0.1:33392/ecfc_topic_suggestion_qa'
+          git show 'f62f24f93202c6ce5cd30cb55a5e3a53dd57a671:prisma/schema.prisma' > "$RUNNER_TEMP/topic-suggestion-private-base.prisma"
+          pnpm exec prisma db push --schema "$RUNNER_TEMP/topic-suggestion-private-base.prisma" --skip-generate
+          pnpm exec prisma db execute --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma generate
+      - name: Real SDK and Next HTTP private transport with closed TLS fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOPIC_SUGGESTION_PRIVATE_STORAGE_QA=1 TOPIC_SUGGESTION_PRIVATE_HTTP_QA=1 pnpm exec tsx --test tests/topic-suggestion-private-transport.test.ts | tee "$RUNNER_TEMP/topic-suggestion-private-transport.log"
+          grep -F TOPIC_SUGGESTION_PRIVATE_SIGNED_TLS_STORAGE_PASS "$RUNNER_TEMP/topic-suggestion-private-transport.log"
+          grep -F TOPIC_SUGGESTION_PRIVATE_REAL_HTTP_SDK_PASS "$RUNNER_TEMP/topic-suggestion-private-transport.log"
