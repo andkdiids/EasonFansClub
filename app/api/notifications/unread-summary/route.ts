@@ -2,15 +2,15 @@ import { NextResponse } from 'next/server'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { getUnreadSummary } from '@/lib/notifications'
 import { logNotificationError } from '@/lib/notification-errors'
-import { enforceApiRateLimit, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
-const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
+const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
 
 export async function GET(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
     endpoint: '/api/notifications/unread-summary',

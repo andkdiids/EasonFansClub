@@ -64,7 +64,9 @@ function isLegacyFeedbackNotification(type: string, key?: string | null) {
 }
 
 function legacyReviewNotificationWhere(): Prisma.NotificationWhereInput {
+  // These nullable fields must not turn NOT(legacyReview) into SQL UNKNOWN.
   return {
+    AND: [{ link: { not: null } }, { key: { not: null } }],
     OR: [
       { type: 'ADMIN', link: '/admin/posts/review', key: { startsWith: 'post-review:' } },
       { type: 'ADMIN', link: { startsWith: '/admin/salon' }, key: { startsWith: 'salon-review:' } },
@@ -85,8 +87,8 @@ function feedbackNotificationWhere(): Prisma.NotificationWhereInput {
   return {
     OR: [
       { type: 'FEEDBACK' },
-      { link: { startsWith: '/feedback/' } },
-      { type: 'ADMIN', key: { startsWith: 'feedback-new:' } },
+      { link: { not: null, startsWith: '/feedback/' } },
+      { type: 'ADMIN', key: { not: null, startsWith: 'feedback-new:' } },
     ],
   }
 }
@@ -170,9 +172,9 @@ export function getNotificationCategoryFilter(category: string, canReview = fals
   return {
     type: { notIn: ['REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW'] },
     AND: [
-      { NOT: { type: 'ACTIVITY', link: { startsWith: DUEL_INVITE_LINK_PREFIX } } },
-      { NOT: { type: 'ACTIVITY', link: { startsWith: FRIEND_BIRTHDAY_LINK_PREFIX } } },
-      { NOT: { type: 'BIRTHDAY_GREETING', link: { startsWith: FRIEND_BIRTHDAY_LINK_PREFIX } } },
+      { NOT: { type: 'ACTIVITY', link: { not: null, startsWith: DUEL_INVITE_LINK_PREFIX } } },
+      { NOT: { type: 'ACTIVITY', link: { not: null, startsWith: FRIEND_BIRTHDAY_LINK_PREFIX } } },
+      { NOT: { type: 'BIRTHDAY_GREETING', link: { not: null, startsWith: FRIEND_BIRTHDAY_LINK_PREFIX } } },
       { NOT: legacyReviewNotificationWhere() },
       { NOT: feedbackNotificationWhere() },
     ],
@@ -212,7 +214,7 @@ function getPersonalNotificationCategorySql(category: NotificationCategory, canR
     case 'review': return canReview
       ? Prisma.raw("AND (n.type = 'REVIEW' OR (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%'))))")
       : Prisma.raw('AND 1 = 0')
-    case 'system': return Prisma.raw("AND n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (n.link LIKE '/games/guess-song/duel%' OR n.link LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND n.link LIKE '/user/%') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%') OR COALESCE(n.`key`, '') LIKE 'feedback-new:%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%')")
+    case 'system': return Prisma.raw("AND n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (COALESCE(n.link, '') LIKE '/games/guess-song/duel%' OR COALESCE(n.link, '') LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND COALESCE(n.link, '') LIKE '/user/%') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%') OR COALESCE(n.`key`, '') LIKE 'feedback-new:%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%')")
     case 'all': return canReview
       ? Prisma.raw("AND n.type <> 'MESSAGE'")
       : Prisma.raw("AND n.type NOT IN ('MESSAGE', 'REVIEW') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%')))")
@@ -566,7 +568,7 @@ async function loadUnreadSummary(userId: string, canReview: boolean, projection:
         COUNT(CASE WHEN (n.type IN ('FRIEND_REQUEST', 'FOLLOW') OR (n.type = 'ACTIVITY' AND (n.link LIKE '/games/guess-song/duel%' OR n.link LIKE '/user/%')) OR (n.type = 'BIRTHDAY_GREETING' AND n.link LIKE '/user/%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%') THEN 1 END) AS friendRequests,
         0 AS messages,
         COUNT(CASE WHEN (n.type = 'FEEDBACK' OR n.link LIKE '/feedback/%' OR (n.type = 'ADMIN' AND COALESCE(n.\`key\`, '') LIKE 'feedback-new:%')) THEN 1 END) AS feedback,
-        COUNT(CASE WHEN n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (n.link LIKE '/games/guess-song/duel%' OR n.link LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND n.link LIKE '/user/%') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.\`key\`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.\`key\`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.\`key\`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.\`key\`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.\`key\`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.\`key\`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.\`key\`, '') LIKE 'concert-review:%') OR COALESCE(n.\`key\`, '') LIKE 'feedback-new:%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%') THEN 1 END) AS systemCount,
+        COUNT(CASE WHEN n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (COALESCE(n.link, '') LIKE '/games/guess-song/duel%' OR COALESCE(n.link, '') LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND COALESCE(n.link, '') LIKE '/user/%') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.\`key\`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.\`key\`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.\`key\`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.\`key\`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.\`key\`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.\`key\`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.\`key\`, '') LIKE 'concert-review:%') OR COALESCE(n.\`key\`, '') LIKE 'feedback-new:%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%') THEN 1 END) AS systemCount,
         ${reviewCountSql} AS review
       FROM Notification n
       WHERE n.recipientId = ${userId}

@@ -256,6 +256,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || /^\/api\/replies\/[^/]+\/like$/.test(pathname)
       || pathname === '/api/notifications'
       || pathname === '/api/notifications/unread-count'
+      || pathname === '/api/notifications/unread-summary'
       || pathname === '/api/feedback'
       || pathname === '/api/material-redemptions'
       || pathname === '/api/material-redemptions/me'
@@ -393,7 +394,8 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || /^\/api\/music\/live\/attendance\/[^/]+\/photos\/[^/]+$/.test(pathname)
   }
   if (request.method === 'DELETE') {
-    return pathname === '/api/posts/draft'
+    return pathname === '/api/notifications'
+      || pathname === '/api/posts/draft'
       || /^\/api\/posts\/[^/]+\/schedule$/.test(pathname)
       || pathname === '/api/users/me/badge/equip'
       || /^\/api\/stickers\/store\/[^/]+\/add$/.test(pathname)
@@ -725,6 +727,23 @@ export async function middleware(request: NextRequest) {
   const response = await authorizeRequest(request)
   if (/^\/api\/(?:admin\/)?topic-suggestions(?:\/|$)/.test(request.nextUrl.pathname)) {
     response.headers.set('Cache-Control', 'private, ' + noStoreValue)
+  }
+  const pathname = request.nextUrl.pathname
+  // These owner-specific notification handlers already declare private/no-store.
+  // Restore that directive after middleware header merging, without expanding
+  // the Bearer allowlist, routing or session/CSRF admission.
+  const privateNotification =
+    (request.method === 'GET' && (pathname === '/api/notifications/unread-summary' ||
+      pathname === '/api/notifications/unread-count' || pathname === '/api/notifications')) ||
+    (request.method === 'DELETE' && pathname === '/api/notifications') ||
+    (request.method === 'POST' && /^\/api\/notifications\/[^/]+\/read$/.test(pathname))
+  if (privateNotification) {
+    response.headers.set('Cache-Control', 'private, ' + noStoreValue)
+    const vary = (response.headers.get('Vary') || '').split(',').map(value => value.trim()).filter(Boolean)
+    for (const value of ['Cookie', 'Authorization']) {
+      if (!vary.some(existing => existing.toLowerCase() === value.toLowerCase()) && !vary.includes('*')) vary.push(value)
+    }
+    response.headers.set('Vary', vary.join(', '))
   }
   return response
 }

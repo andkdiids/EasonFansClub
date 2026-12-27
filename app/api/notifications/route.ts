@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { getUnreadSummaryAfterCurrentLoad, listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, parseNotificationCategory } from '@/lib/notifications'
 import { POST_REVIEW_AGGREGATE_KEY, legacyPostReviewWhere } from '@/lib/post-review-aggregate'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
+import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
 import { emitRealtime } from '@/lib/realtime'
 import { effectiveSystemNotificationWhere } from '@/lib/system-notifications'
@@ -13,7 +13,7 @@ import { publicImageUrl } from '@/lib/images'
 const NOTIFICATION_ID_BATCH_LIMIT = 100
 const NOTIFICATION_PAGE_SIZE = 20
 const MAX_NOTIFICATION_PAGE_SIZE = 50
-const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
+const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -141,6 +141,8 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const invalidOrigin = rejectInvalidRequestOrigin(request)
+  if (invalidOrigin) return invalidOrigin
   const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
