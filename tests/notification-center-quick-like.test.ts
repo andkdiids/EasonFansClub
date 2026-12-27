@@ -115,7 +115,7 @@ test('reply cards retain content, direct reply, heart and independent icon actio
   const content = card.indexOf('notification-title')
   const composer = card.indexOf('className="notification-plain-action notification-paired-action notification-quick-reply"')
   const slots = card.indexOf('className="notification-action-pair"')
-  assert.ok(title >= 0 && content > title && content < composer && composer < upperHeart && upperHeart < slots)
+  assert.ok(title >= 0 && content > title && content < upperHeart && upperHeart < composer && composer < slots)
   assert.match(card.slice(slots, slots + 1500), /: <span aria-hidden="true" \/>/)
 })
 

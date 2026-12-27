@@ -406,13 +406,18 @@ export function NotificationsClient({
 
   const [isUpdating, setIsUpdating] = useState(false)
   const [replyingKey, setReplyingKey] = useState<string | null>(null)
-  const retainedReplyKeyRef = useRef<string | null>(null)
   const replyingKeyRef = useRef(replyingKey)
   replyingKeyRef.current = replyingKey
   const listAnchorRef = useRef<{ key: string; y: number } | null>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [replyStatus, setReplyStatus] = useState<Record<string, string>>({})
+  const [replyAcknowledgement, setReplyAcknowledgement] = useState('')
+  useEffect(() => {
+    if (!replyAcknowledgement) return
+    const timer = window.setTimeout(() => setReplyAcknowledgement(''), 5000)
+    return () => window.clearTimeout(timer)
+  }, [replyAcknowledgement])
   const [sendingReply, setSendingReply] = useState<string | null>(null)
   const optimisticReadRef = useRef<Map<string, Date>>(new Map())
   const notificationListRequestRef = useRef<{ key: string; promise: Promise<void>; controller: AbortController; summaryRevision: number } | null>(null)
@@ -442,11 +447,13 @@ export function NotificationsClient({
 
   const mergeServerNotifications = useCallback((serverNotifications: UnifiedNotification[], nextPagination?: NotificationPagination, preservePosition = false) => {
     if (accountRetiredRef.current) return
-    const keepOrder = preservePosition && (window.scrollY > 80 || replyingKeyRef.current !== null || retainedReplyKeyRef.current !== null)
-    if (keepOrder) {
+    const keepEditing = preservePosition && replyingKeyRef.current !== null
+    if (preservePosition && (window.scrollY > 80 || keepEditing)) {
       const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-notification-key]'))
       const preferred = rows.find(row => row.dataset.notificationKey === replyingKeyRef.current && row.getBoundingClientRect().top >= 0)
-      const firstVisible = rows.find(row => row.getBoundingClientRect().top >= 90 && row.getBoundingClientRect().top < window.innerHeight)
+      const serverKeys = new Set(serverNotifications.map(notificationKey))
+      const candidates = rows.filter(row => row.dataset.notificationKey && serverKeys.has(row.dataset.notificationKey) && row.getBoundingClientRect().top >= 90 && row.getBoundingClientRect().top < window.innerHeight)
+      const firstVisible = candidates.find(row => row.querySelector('.is-unread')) || candidates[0]
       const anchor = preferred || firstVisible
       if (anchor?.dataset.notificationKey) listAnchorRef.current = { key: anchor.dataset.notificationKey, y: anchor.getBoundingClientRect().top }
     }
@@ -463,13 +470,17 @@ export function NotificationsClient({
         : item
     })
     setNotifications((current) => {
-      // Keep the current viewport's surviving IDs in place. The server still
-      // decides which rows exist; never keep an unverified or inaccessible row.
+      // Server rank is authoritative; never keep an unverified or inaccessible row.
       const unique = new Map(merged.map(item => [notificationKey(item), item]))
       const before = new Map(current.map(item => [notificationKey(item), item]))
-      const keys = keepOrder
-        ? [...current.map(notificationKey).filter(key => unique.has(key)), ...Array.from(unique.keys()).filter(key => !before.has(key))]
-        : Array.from(unique.keys())
+      const keys = Array.from(unique.keys())
+      // Preserve only a verified active composer, not the rank of ordinary rows.
+      const editingKey = keepEditing ? replyingKeyRef.current : null
+      if (editingKey && unique.has(editingKey) && before.has(editingKey)) {
+        const oldIndex = current.findIndex(row => notificationKey(row) === editingKey)
+        keys.splice(keys.indexOf(editingKey), 1)
+        keys.splice(Math.min(oldIndex, keys.length), 0, editingKey)
+      }
       const next = keys.map(key => {
         const item = unique.get(key)!
         const previous = before.get(key)
@@ -498,7 +509,6 @@ export function NotificationsClient({
   useEffect(() => {
     const retire = () => {
       accountRetiredRef.current = true
-      retainedReplyKeyRef.current = null
       notificationListRequestRef.current?.controller.abort()
       notificationListRequestSequenceRef.current += 1
       setNotifications([])
@@ -536,7 +546,7 @@ export function NotificationsClient({
     const controller = new AbortController()
     const request = (async () => {
       try {
-        const params = new URLSearchParams({ page: String(currentPage), pageSize: String(NOTIFICATION_LIST_PAGE_SIZE), order: 'time' })
+        const params = new URLSearchParams({ page: String(currentPage), pageSize: String(NOTIFICATION_LIST_PAGE_SIZE) })
         if (activeCategory !== 'all') params.set('category', activeCategory)
         const response = await fetch(`/api/notifications?${params.toString()}`, {
           cache: 'no-store',
@@ -591,7 +601,7 @@ export function NotificationsClient({
             ? { page: data.page, pageSize: data.pageSize, total: data.total, totalPages: data.totalPages }
             : undefined
           let displayRows = data.notifications
-          const editingKey = replyingKeyRef.current || retainedReplyKeyRef.current
+          const editingKey = replyingKeyRef.current
           // A newly-arrived notification can push the active composer across
           // an offset page boundary. Verify it in at most two adjacent pages
           // before retaining the row; never carry a denied/deleted snapshot.
@@ -608,7 +618,7 @@ export function NotificationsClient({
                 const adjacentData = await adjacent.json() as { notifications?: UnifiedNotification[]; failed?: boolean; degraded?: boolean }
                 if (!Array.isArray(adjacentData.notifications) || adjacentData.failed || adjacentData.degraded) continue
                 const verified = adjacentData.notifications.find(row => notificationKey(row) === editingKey && row.replyTarget && !row.replyDisabledReason)
-                if (verified && (replyingKeyRef.current === editingKey || retainedReplyKeyRef.current === editingKey)) {
+                if (verified && replyingKeyRef.current === editingKey) {
                   displayRows = [...displayRows, verified]
                   break
                 }
@@ -641,6 +651,25 @@ export function NotificationsClient({
     })
     return request
   }, [activeCategory, buildNotificationHref, currentPage, mergeServerNotifications, viewerId])
+
+  const latestListRefresh = useRef(refreshNotifications)
+  latestListRefresh.current = refreshNotifications
+  const revalidateReadRanking = () => {
+    listMemory.invalidate(() => true)
+    notificationListRequestRef.current?.controller.abort()
+    notificationListRequestRef.current = null
+    notificationListRequestSequenceRef.current += 1
+    void latestListRefresh.current()
+  }
+
+  const previousReplyingKey = useRef<string | null>(null)
+  useEffect(() => {
+    const wasEditing = previousReplyingKey.current
+    previousReplyingKey.current = replyingKey
+    if (wasEditing && !replyingKey && !accountRetiredRef.current) {
+      void refreshNotifications()
+    }
+  }, [replyingKey, refreshNotifications])
 
   useLayoutEffect(() => {
     notificationReadMemory.open(viewerId)
@@ -815,7 +844,6 @@ export function NotificationsClient({
       if (initialSnapshotAt !== undefined && Date.now() - initialSnapshotAt > revalidateAfter) void refreshNotifications()
       return
     }
-    retainedReplyKeyRef.current = null
     notificationListRequestRef.current?.controller.abort()
     notificationListRequestRef.current = null
     notificationListRequestSequenceRef.current += 1
@@ -989,8 +1017,9 @@ export function NotificationsClient({
       setNotifications((current) => current.map((row) => matchesItem(row)
         ? { ...row, isRead: true, read: true, readAt: safeReadAt }
         : row))
-      // The list and badge are already updated locally. Reconcile the shared
-      // summary in the background; do not delay navigation or trigger a router refresh.
+      // The persisted read changes global rank; refill from the authoritative
+      // page rather than sorting only loaded rows or waiting for a later refresh.
+      revalidateReadRanking()
       void refreshUnreadSummary()
       return true
     } catch (reason) {
@@ -1138,11 +1167,12 @@ export function NotificationsClient({
       const data = await response.json().catch(() => ({})) as { message?: string }
       if (accountRetiredRef.current) return
       if (!response.ok) throw new Error(data.message || '回复失败，请稍后重试')
-      retainedReplyKeyRef.current = key
-      await markRead(item)
       setReplyDrafts((current) => ({ ...current, [key]: '' }))
+      replyingKeyRef.current = null
       setReplyingKey(null)
+      setReplyAcknowledgement('回复成功')
       setReplyStatus((current) => ({ ...current, [key]: '回复成功' }))
+      await markRead(item)
     } catch (error) {
       setReplyStatus((current) => ({
         ...current,
@@ -1368,7 +1398,7 @@ export function NotificationsClient({
           {/* 头像区 */}
           <div className="notification-avatar relative shrink-0">
             {systemLike ? (
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-slate-50 p-1 ring-1 ring-slate-200 sm:h-9 sm:w-9">
+              <span className="notification-avatar-shell grid h-8 w-8 shrink-0 place-items-center sm:h-9 sm:w-9">
                 {siteLogoUrl ? (
                   <img src={publicImageVariantUrl(siteLogoUrl, 'thumb-sm') || siteLogoUrl} alt="私家E院" loading="lazy" decoding="async" className="h-full w-full object-contain" />
                 ) : (
@@ -1378,7 +1408,7 @@ export function NotificationsClient({
             ) : actorCardFriend ? (
               <button
                 type="button"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-950 p-0 text-xs font-black text-white sm:h-9 sm:w-9"
+                className="notification-avatar-shell grid h-8 w-8 shrink-0 place-items-center p-0 sm:h-9 sm:w-9"
                 aria-label={`查看${item.actorName || '该用户'}的资料卡`}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
@@ -1400,11 +1430,11 @@ export function NotificationsClient({
                 }}
                 onKeyDown={(event) => event.stopPropagation()}
               >
-                <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full" textClassName="text-xs" />
+                <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full rounded-full" textClassName="text-xs" />
               </button>
             ) : (
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-950 text-xs font-black text-white sm:h-9 sm:w-9">
-                <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full" textClassName="text-xs" />
+              <span className="notification-avatar-shell grid h-8 w-8 shrink-0 place-items-center sm:h-9 sm:w-9">
+                <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full rounded-full" textClassName="text-xs" />
               </span>
             )}
             {!systemLike && !isBirthday && category !== 'like' ? (
@@ -1438,6 +1468,33 @@ export function NotificationsClient({
               {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel && !protectedReview ? <span className="notification-source-label">{displayLabel}</span> : null}
               {item.actorRole ? <span className="notification-source-label"><strong>{item.actorName || '私家E院'}</strong> {item.actorRole}</span> : null}
               </div>
+              <div className="notification-card-heart">
+                {/* 后端只会对可访问的点赞目标下发该字段，继续保留原有交互和权限控制。 */}{item.replyLikeTargetId ? (
+                  <button
+                    type="button"
+                    disabled={commentLikePending.has(itemKey)}
+                    aria-pressed={item.replyLikeState?.liked ?? false}
+                    aria-label={item.replyLikeState?.liked ? '取消点赞' : '点赞'}
+                    onClick={(event) => {
+                      // 点赞不跳转详情，也不触发整卡已读/跳转。
+                      event.preventDefault()
+                      event.stopPropagation()
+                      void toggleReplyLike(item)
+                    }}
+                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${
+                      item.replyLikeState?.liked
+                        ? 'border-rose-200 bg-rose-50 text-rose-600'
+                        : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
+                    } ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
+                  >
+                    <span aria-hidden>♥</span>
+                    <span>{item.replyLikeState?.likeCount ?? 0}</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          <div className="notification-right-actions">
               <div className="notification-meta-actions">
               {smartEntry?.action === 'dock' ? (
               <button
@@ -1477,33 +1534,7 @@ export function NotificationsClient({
                     直接回复
                   </button>
                 ) : null}
-              <div className="notification-card-heart">
-                {/* 后端只会对可访问的点赞目标下发该字段，继续保留原有交互和权限控制。 */}{item.replyLikeTargetId ? (
-                  <button
-                    type="button"
-                    disabled={commentLikePending.has(itemKey)}
-                    aria-pressed={item.replyLikeState?.liked ?? false}
-                    aria-label={item.replyLikeState?.liked ? '取消点赞' : '点赞'}
-                    onClick={(event) => {
-                      // 点赞不跳转详情，也不触发整卡已读/跳转。
-                      event.preventDefault()
-                      event.stopPropagation()
-                      void toggleReplyLike(item)
-                    }}
-                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${
-                      item.replyLikeState?.liked
-                        ? 'border-rose-200 bg-rose-50 text-rose-600'
-                        : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
-                    } ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
-                  >
-                    <span aria-hidden>♥</span>
-                    <span>{item.replyLikeState?.likeCount ?? 0}</span>
-                  </button>
-                ) : null}
               </div>
-              </div>
-            </div>
-          </div>
           <div className="notification-action-pair">
             {!isNotificationRead(item) ? (
               <button type="button" disabled={isUpdating} title="标记已读" aria-label="标记已读"
@@ -1531,6 +1562,7 @@ export function NotificationsClient({
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>
               </button>
             ) : <span aria-hidden="true" />}
+          </div>
           </div>
         </article>
 
@@ -1598,6 +1630,7 @@ export function NotificationsClient({
             清除通知
           </button></div>
         </div>
+        {replyAcknowledgement ? <p role="status" className="notification-reply-acknowledgement">{replyAcknowledgement}<button type="button" aria-label="关闭回复成功提示" onClick={() => setReplyAcknowledgement('')}>×</button></p> : null}
         {actionError ? <p className="mt-3 rounded-sm border border-red-100 bg-red-50 px-3 py-2 text-sm font-black text-red-600">{actionError}</p> : null}
         {allReadError ? <p className="mt-3 rounded-sm border border-red-100 bg-red-50 px-3 py-2 text-sm font-black text-red-600">{allReadError}</p> : null}
         {loadError ? (

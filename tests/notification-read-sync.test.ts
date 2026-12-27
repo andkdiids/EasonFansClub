@@ -16,7 +16,7 @@ test('通知卡片、乐观计数和返回页面使用同一 readAt 已读状态
   assert.match(client, /window\.addEventListener\('pageshow', sync\)/)
   assert.doesNotMatch(client, /window\.addEventListener\('unread-summary:refresh', sync\)/)
   assert.match(client, /shouldRefreshNotificationList/)
-  assert.match(client, /new URLSearchParams\(\{ page: String\(currentPage\), pageSize: String\(NOTIFICATION_LIST_PAGE_SIZE\), order: 'time' \}\)/)
+  assert.match(client, /new URLSearchParams\(\{ page: String\(currentPage\), pageSize: String\(NOTIFICATION_LIST_PAGE_SIZE\) \}\)/)
   assert.match(client, /fetch\(`\/api\/notifications\?\$\{params\.toString\(\)\}`,[\s\S]*cache: 'no-store'/)
   assert.match(client, /mergeServerNotifications\(initialNotifications, initialPagination\)/)
   assert.match(client, /await Promise\.all\(\[refreshNotifications\(\), refreshUnreadSummary\(\)\]\)/)

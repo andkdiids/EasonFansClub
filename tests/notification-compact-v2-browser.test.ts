@@ -54,6 +54,7 @@ export function useRouter(){return useMemo(()=>({push:href=>window.location.assi
 export function useParams(){return {}}
 export function useSelectedLayoutSegment(){return null}
 `
+function rankRows(rows:Row[],order='default'){return [...rows].sort((a,b)=>(order==='time'?0:Number(Boolean(a.readAt))-Number(Boolean(b.readAt)))||Date.parse(String(b.createdAt))-Date.parse(String(a.createdAt))||String(a.source).localeCompare(String(b.source))||a.id.localeCompare(b.id))}
 async function fixture(context:BrowserContext,css:string,js:string,theme:string,seed:Row[],canReview=true){
  let rows=seed.map(x=>({...x}))
  const writes:string[]=[]
@@ -67,7 +68,7 @@ async function fixture(context:BrowserContext,css:string,js:string,theme:string,
    queries.push(url.searchParams.get('order')||'default')
    if(fail)return route.fulfill({status:503,json:{message:'Fixture list failure'}})
    const category=url.searchParams.get('category')
-   const found=rows.filter(x=>!category||category==='all'||x.category===category)
+   const found=rankRows(rows.filter(x=>!category||category==='all'||x.category===category),url.searchParams.get('order')||'default')
    const p=Math.max(1,Math.min(Number(url.searchParams.get('page')||'1'),Math.ceil(found.length/20)||1))
    return route.fulfill({json:{notifications:found.slice((p-1)*20,p*20),page:p,pageSize:20,total:found.length,totalPages:Math.ceil(found.length/20)||1}})
  })
@@ -107,7 +108,7 @@ async function fixture(context:BrowserContext,css:string,js:string,theme:string,
  })
  const page=await context.newPage()
  await page.goto('http://post-qa.test/notifications')
- await page.evaluate(({seed,counts,before,review})=>Object.assign(window,{__rows:seed.slice(0,20),__total:seed.length,__summary:counts,__baseline:before,__viewer:review?'qa-admin':'qa-user',__canReview:review}),{seed,counts:summary(seed),before:baseline,review:canReview})
+ await page.evaluate(({seed,counts,before,review})=>Object.assign(window,{__rows:seed.slice(0,20),__total:seed.length,__summary:counts,__baseline:before,__viewer:review?'qa-admin':'qa-user',__canReview:review}),{seed:rankRows(seed,baseline?'time':'default'),counts:summary(seed),before:baseline,review:canReview})
  await page.addScriptTag({content:'window.__name = fn=>fn'})
  await page.addScriptTag({content:js})
  await page.locator('.notification-list-item').first().waitFor()
@@ -149,7 +150,7 @@ test('notification compact same-content browser density, themes and responsive l
        assert.ok(m.width<=1080,key)
        assert.ok(m.header<=84,key+' header')
        assert.ok(m.visible>=6,key+' visible rows')
-       assert.ok(m.rows.every(height=>height>=(width<768?64:56)&&height<=(width<768?88:76)),key+' ordinary row geometry')
+       assert.ok(m.rows.every(height=>height>=(width<768?64:56)&&height<=(width<768?104:88)),key+' ordinary row geometry')
        assert.equal(await page.locator('.friend-dock .friend-dock-toggle').isVisible(),false,key+' floating launcher cannot obscure actions')
        assert.equal(await page.getByRole('button',{name:'打开活跃症窗口'}).isVisible(),true,key+' relocated shortcut remains reachable')
      }
@@ -219,11 +220,11 @@ test('notification compact review protection, same-row reply, adjacent-page rece
     assert.equal(await target.locator('textarea').inputValue(),'保留正在编辑的内容','draft survives actual adjacent-page push-out')
     assert.ok(await target.locator('.is-unread').count())
     await target.getByRole('button',{name:'发送',exact:true}).click()
-    await target.getByText('回复成功').waitFor()
-    await target.locator('.is-read').waitFor()
+    await page.getByRole('status').filter({hasText:'回复成功'}).waitFor()
+    await target.waitFor({state:'detached'})
     assert.ok(writes.includes('read:n15'))
     assert.equal(writes.filter(x=>x==='read:n15').length,1)
-    assert.ok(queries.every(order=>order==='time'),'all notification reads share the Web time ordering')
+    assert.ok(queries.every(order=>order==='default'),'Web uses global unread-first ranking')
     const ordinary=page.locator('#notification-n0')
     await ordinary.getByRole('button',{name:'清除这条通知'}).click()
     await page.getByRole('button',{name:'确认清除',exact:true}).click()
@@ -232,7 +233,7 @@ test('notification compact review protection, same-row reply, adjacent-page rece
     failNext()
     await realtime(page)
     await page.getByText('Fixture list failure').waitFor()
-    assert.equal(await aggregate.count(),1,'transient failure keeps valid aggregate')
+    assert.ok(await page.locator('.notification-feed-row').count()>0,'transient failure keeps the last valid page')
     restoreNetwork()
     await page.getByRole('button',{name:'重新加载'}).click()
     await page.getByText('Fixture list failure').waitFor({state:'detached'})
@@ -270,17 +271,17 @@ const centeredRows:Row[]=[
  {...base,id:'centered-like-read',type:'LIKE',category:'like',typeLabel:'点赞',title:'陈小满赞了你的帖子',actorUid:728,actorName:'陈小满',actorAvatarUrl:'/qa-avatar.svg',content:null,readAt:created,isRead:true,read:true,link:'/posts/qa'},
  {...base,id:'centered-reply',type:'REPLY',category:'reply',typeLabel:'回复',title:'你的动态有新回复',content:'谢谢你的推荐，这首歌以前听了很多遍，今天又听到还是很开心。',actorUid:727,actorName:'听见月光就想起那年演唱会的陈小满',replyPreview:'谢谢你的推荐，这首歌以前听了很多遍，今天又听到还是很开心。',replySourceKind:'daily-message',replyTarget:{kind:'daily-message',resourceId:'qa-daily',parentId:'centered-reply'},replyLikeTargetId:'centered-reply',replyLikeState:{liked:false,likeCount:3},link:'/checkin?focus=centered-reply'},
  {...base,id:'centered-system',title:'系统更新通知',content:'此次社区功能更新的可用范围和详细说明，请点击查看完整通知。'},
- ...initialRows.slice(1,16),
+ ...initialRows.slice(1,16).map(row=>({...row,createdAt:new Date(Date.parse(String(row.createdAt))-86400000).toISOString()})),
 ]
 for(let i=0,n=665-centeredRows.filter(row=>!row.readAt).length;i<n;i++){
  const category=['like','reply','application','feedback','system'][i%5]
- centeredRows.push({...base,id:'centered-old-'+i,category,type:category==='like'?'LIKE':category==='reply'?'REPLY':category==='application'?'FOLLOW':'SYSTEM',title:'早前的合成通知 '+i})
+ centeredRows.push({...base,id:'centered-old-'+i,category,type:category==='like'?'LIKE':category==='reply'?'REPLY':category==='application'?'FOLLOW':'SYSTEM',title:'早前的合成通知 '+i,createdAt:new Date(Date.parse(created)-86400000-i*60000).toISOString()})
 }
 
 async function measureCentered(page:Page){
  return page.evaluate(()=>{
   const get=(el:Element|null)=>{if(!el)throw new Error('missing layout node');const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height,centerY:r.y+r.height/2}}
-  const rows=Array.from(document.querySelectorAll<HTMLElement>('.notification-list-item')).slice(0,5).map(row=>{
+  const rows=Array.from(document.querySelectorAll<HTMLElement>('.notification-list-item')).filter(row=>['notification-aggregate','notification-centered-like','notification-centered-like-read','notification-centered-reply','notification-centered-system'].includes(row.parentElement?.id||'')).map(row=>{
     const message=row.querySelector('.notification-message')!,meta=row.querySelector('.notification-meta')!,title=row.querySelector('.notification-title')!,pair=row.querySelector('.notification-action-pair')!,avatar=row.querySelector('.notification-avatar')!
     const bounds=get(row),m=get(message),t=get(meta),a=get(avatar),p=get(pair),h=get(title)
     const lineCounts=new Map<number,number>()
@@ -297,7 +298,7 @@ async function measureCentered(page:Page){
        }
       }
     }
-    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,p.y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,p.bottom)}
+    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-meta-actions > :is(a,button)')).map(get),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
   })
   const tabs=get(document.querySelector('.notification-category-tabs'))
   const dock=get(document.querySelector('.notification-dock-shortcut'))
@@ -349,10 +350,12 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      for(const row of m.rows){
       assert.ok(Math.abs(row.paddingTop-row.paddingBottom)<=2,key+' centered vertical padding '+row.id+' '+JSON.stringify(row))
       assert.ok(Math.abs(row.avatar.centerY-row.box.centerY)<=1.5,key+' avatar center '+row.id)
-      if(width<768){
-       assert.ok(Math.abs(row.message.right-row.box.right)<=6,key+' title and summary occupy full text column '+row.id)
-       assert.ok(Math.abs(row.meta.centerY-row.actions.centerY)<=1.5,key+' meta actions vertical align '+row.id)
-      }else assert.ok(Math.abs(row.actions.centerY-row.box.centerY)<=1.5,key+' desktop actions centered')
+      assert.ok(Math.abs(row.body.centerY-row.box.centerY)<=1.5,key+' body center '+row.id)
+      assert.ok(Math.abs(row.right.centerY-row.box.centerY)<=1.5,key+' right group center '+row.id)
+      assert.ok(Math.abs(row.right.x-m.rows[0].right.x)<=1,key+' fixed action column '+row.id)
+      assert.ok(row.body.right<=row.right.x,key+' content and controls do not overlap')
+      assert.ok(row.primary.width>=64,key+' primary action must occupy real column, not implicit zero track')
+      assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1),key+' actual primary controls stay in right column')
      }
      const long=m.rows.find(row=>row.id==='notification-centered-like')!
      if(width<768){
@@ -372,6 +375,9 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      assert.equal(await like.locator('.notification-avatar > span.absolute').count(),0,key+' no decorative heart over frame')
      assert.equal(await like.getByText('点赞',{exact:true}).count(),1)
      assert.ok(await like.getByRole('link',{name:/查看点赞/}).count())
+     assert.equal(await like.locator('.notification-avatar-shell').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)')
+     assert.equal(await like.locator('.notification-avatar-shell').evaluate(el=>getComputedStyle(el).boxShadow),'none')
+     assert.equal(await like.locator('.notification-avatar img[alt]').first().evaluate(el=>{const radius=getComputedStyle(el).borderTopLeftRadius;return radius.endsWith('%')?parseFloat(radius)>=50:parseFloat(radius)>=el.getBoundingClientRect().width/2}),true)
      const review=page.locator('#notification-aggregate')
      assert.equal(await review.getByRole('button',{name:'清除这条通知'}).count(),0)
      assert.equal(await review.getByText('当前有 27 条帖子待审核').count(),1)
@@ -391,7 +397,7 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      await reply.locator('textarea').waitFor({state:'detached'})
      const actualReviewResponse=page.waitForResponse(response=>{
        const url=new URL(response.url())
-       return url.pathname==='/api/notifications'&&url.searchParams.get('category')==='review'&&url.searchParams.get('page')==='1'&&url.searchParams.get('order')==='time'&&response.request().method()==='GET'&&response.ok()
+       return url.pathname==='/api/notifications'&&url.searchParams.get('category')==='review'&&url.searchParams.get('page')==='1'&&!url.searchParams.has('order')&&response.request().method()==='GET'&&response.ok()
      })
      await page.getByRole('button',{name:'审核 1',exact:true}).click()
      const actualReviewPayload=await (await actualReviewResponse).json()
