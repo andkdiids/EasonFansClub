@@ -23,6 +23,7 @@ test('isolated MySQL and real HTTP: random published creator frames, revocation 
     const now=new Date()
     const owner='home-owner',closed='home-closed',viewer='home-viewer',other='home-other'
     await db.user.createMany({data:[owner,closed,viewer,other].map(id=>({id,username:id,usernameNormalized:id,email:id+'@example.invalid',emailVerifiedAt:now,nickname:id,passwordHash:'isolated-fixture',status:'ACTIVE',isDeleted:id===closed}))})
+    await db.profile.createMany({data:[owner,closed,viewer,other].map(userId=>({userId,displayName:userId}))})
     const rule=await db.frameMarketRule.create({data:{version:1,enabled:true,effectiveAt:new Date(0),capEffectiveMonth:'2000-01',createdById:'isolated-test'}})
     const names=['valid-1','valid-2','valid-3','valid-4','valid-5','valid-6','unlisted','violating','disabled','pending','closed','wrong-tool']
     for(const name of names){
