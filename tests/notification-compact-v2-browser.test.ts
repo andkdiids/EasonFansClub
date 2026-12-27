@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import test from 'node:test'
 import { chromium, webkit, type BrowserContext, type Page } from 'playwright'
@@ -31,7 +32,7 @@ const entry=`
 import { createRoot } from 'react-dom/client'
 import { NotificationsClient } from './app/notifications/NotificationsClient'
 import { OverlayScrollBoundaries } from './components/layout/OverlayScrollBoundaries'
-createRoot(document.getElementById('root')).render(<><OverlayScrollBoundaries/><div className="app-shell" data-notification-center-route={window.__baseline?undefined:true}><aside className="app-sidebar"/><div className="app-main-area"><header className="app-topbar">私家E院</header><div className="app-page-content"><main className={"site-page-main flat-page mx-auto max-w-7xl px-4 py-6 sm:px-5 sm:py-8 "+(window.__baseline?"":"notification-page")}><NotificationsClient key={window.__viewer} viewerId={window.__viewer} initialNotifications={window.__rows} initialPagination={{page:1,pageSize:20,total:window.__rows.length,totalPages:1}} canReview={window.__canReview} initialSnapshotAt={Date.now()} /></main></div></div><nav className="app-mobile-nav"><button>导航</button></nav><div className="friend-dock"><button className="friend-dock-toggle">活跃症</button></div></div></>)
+createRoot(document.getElementById('root')).render(<><OverlayScrollBoundaries/><div className="app-shell" data-notification-center-route={window.__baseline?undefined:true}><aside className="app-sidebar"/><div className="app-main-area"><header className="app-topbar">私家E院</header><div className="app-page-content"><main className={"site-page-main flat-page mx-auto max-w-7xl px-4 py-6 sm:px-5 sm:py-8 "+(window.__baseline?"":"notification-page")}><NotificationsClient key={window.__viewer} viewerId={window.__viewer} initialNotifications={window.__rows} initialPagination={{page:1,pageSize:20,total:window.__total,totalPages:Math.max(1,Math.ceil(window.__total/20))}} canReview={window.__canReview} initialSnapshotAt={Date.now()} /></main></div></div><nav className="app-mobile-nav"><button>导航</button></nav><div className="friend-dock"><button className="friend-dock-toggle">活跃症</button></div></div></>)
 `
 const provider=`
 import {useCallback,useState} from 'react'
@@ -71,6 +72,14 @@ async function fixture(context:BrowserContext,css:string,js:string,theme:string,
    return route.fulfill({json:{notifications:found.slice((p-1)*20,p*20),page:p,pageSize:20,total:found.length,totalPages:Math.ceil(found.length/20)||1}})
  })
  await context.route('**/api/notifications/unread-summary',route=>route.fulfill({json:summary(rows)}))
+ await context.route('**/api/avatar-frames/equipped?**',route=>route.fulfill({json:{frames:{'728':{frameId:'fixture-frame',name:'QA avatar frame',imageUrl:'/qa-frame.svg',avatarScale:1,avatarOffsetX:0,avatarOffsetY:0,frameScale:1,effects:null}}}}))
+ await context.route('**/qa-frame.svg',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><circle cx="64" cy="64" r="59" fill="none" stroke="#db9d31" stroke-width="8"/></svg>'}))
+ await context.route('**/qa-avatar.svg',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#7589a9"/><circle cx="64" cy="47" r="24" fill="#f0e3cc"/><path d="M15 120 Q64 53 113 120" fill="#334458"/></svg>'}))
+ await context.route('**/api/daily-message-comments/centered-reply/like',route=>{
+   const liked=route.request().method()==='POST'
+   writes.push(liked?'like:centered-reply':'unlike:centered-reply')
+   return route.fulfill({json:{isLiked:liked,likeCount:liked?4:3}})
+ })
  await context.route('http://post-qa.test/admin/review?**',route=>route.fulfill({contentType:'text/html',body:'<html><body>Isolated review destination</body></html>'}))
  await context.route('**/api/notifications/*/read',route=>{
    const id=new URL(route.request().url()).pathname.split('/')[3]
@@ -98,7 +107,7 @@ async function fixture(context:BrowserContext,css:string,js:string,theme:string,
  })
  const page=await context.newPage()
  await page.goto('http://post-qa.test/notifications')
- await page.evaluate(({seed,counts,before,review})=>Object.assign(window,{__rows:seed,__summary:counts,__baseline:before,__viewer:review?'qa-admin':'qa-user',__canReview:review}),{seed,counts:summary(seed),before:baseline,review:canReview})
+ await page.evaluate(({seed,counts,before,review})=>Object.assign(window,{__rows:seed.slice(0,20),__total:seed.length,__summary:counts,__baseline:before,__viewer:review?'qa-admin':'qa-user',__canReview:review}),{seed,counts:summary(seed),before:baseline,review:canReview})
  await page.addScriptTag({content:'window.__name = fn=>fn'})
  await page.addScriptTag({content:js})
  await page.locator('.notification-list-item').first().waitFor()
@@ -255,3 +264,132 @@ test('notification compact review protection, same-row reply, adjacent-page rece
  }
 })
 function aggregateRowForTest(){return aggregate}
+const centeredRows:Row[]=[
+ aggregate,
+ {...base,id:'centered-like',type:'LIKE',category:'like',typeLabel:'点赞',title:'听见月光就想起那年演唱会的陈小满和另外150位院友赞了你的帖子',actorUid:728,actorName:'听见月光就想起那年演唱会的陈小满',actorAvatarUrl:'/qa-avatar.svg',content:null,link:'/posts/qa'},
+ {...base,id:'centered-like-read',type:'LIKE',category:'like',typeLabel:'点赞',title:'陈小满赞了你的帖子',actorUid:728,actorName:'陈小满',actorAvatarUrl:'/qa-avatar.svg',content:null,readAt:created,isRead:true,read:true,link:'/posts/qa'},
+ {...base,id:'centered-reply',type:'REPLY',category:'reply',typeLabel:'回复',title:'你的动态有新回复',content:'谢谢你的推荐，这首歌以前听了很多遍，今天又听到还是很开心。',actorUid:727,actorName:'听见月光就想起那年演唱会的陈小满',replyPreview:'谢谢你的推荐，这首歌以前听了很多遍，今天又听到还是很开心。',replySourceKind:'daily-message',replyTarget:{kind:'daily-message',resourceId:'qa-daily',parentId:'centered-reply'},replyLikeTargetId:'centered-reply',replyLikeState:{liked:false,likeCount:3},link:'/checkin?focus=centered-reply'},
+ {...base,id:'centered-system',title:'系统更新通知',content:'此次社区功能更新的可用范围和详细说明，请点击查看完整通知。'},
+ ...initialRows.slice(1,16),
+]
+for(let i=0,n=665-centeredRows.filter(row=>!row.readAt).length;i<n;i++){
+ const category=['like','reply','application','feedback','system'][i%5]
+ centeredRows.push({...base,id:'centered-old-'+i,category,type:category==='like'?'LIKE':category==='reply'?'REPLY':category==='application'?'FOLLOW':'SYSTEM',title:'早前的合成通知 '+i})
+}
+
+async function measureCentered(page:Page){
+ return page.evaluate(()=>{
+  const get=(el:Element|null)=>{if(!el)throw new Error('missing layout node');const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height,centerY:r.y+r.height/2}}
+  const rows=Array.from(document.querySelectorAll<HTMLElement>('.notification-list-item')).slice(0,5).map(row=>{
+    const message=row.querySelector('.notification-message')!,meta=row.querySelector('.notification-meta')!,title=row.querySelector('.notification-title')!,pair=row.querySelector('.notification-action-pair')!,avatar=row.querySelector('.notification-avatar')!
+    const bounds=get(row),m=get(message),t=get(meta),a=get(avatar),p=get(pair),h=get(title)
+    const lineCounts=new Map<number,number>()
+    const walker=document.createTreeWalker(title,NodeFilter.SHOW_TEXT)
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      const value=node.textContent||''
+      for(let i=0;i<value.length;i++){
+       if(/\s/.test(value[i]))continue
+       const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+1)
+       const rect=range.getBoundingClientRect()
+       if(rect.width>0&&rect.top<h.bottom-.5&&rect.bottom>h.y+.5){
+        const key=Math.round(rect.top)
+        lineCounts.set(key,(lineCounts.get(key)||0)+1)
+       }
+      }
+    }
+    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,p.y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,p.bottom)}
+  })
+  const tabs=get(document.querySelector('.notification-category-tabs'))
+  const dock=get(document.querySelector('.notification-dock-shortcut'))
+  const header=get(document.querySelector('.notification-header-bar'))
+  return {rows,tabs,dock,header,overflow:document.documentElement.scrollWidth>innerWidth}
+ })
+}
+
+test('notification centered mobile rows, 665 unread, narrow long titles, complete tabs and original reply actions',{skip:!enabled||baseline,timeout:180_000},async()=>{
+ const overrides=new Map([[join(process.cwd(),'components/NotificationProvider.tsx'),provider],[join(process.cwd(),'tests/fixtures/next-navigation-stub.ts'),navigation]])
+ const [compiled,bundle]=await Promise.all([productionCss(),buildFixtureBundle(entry,overrides)])
+ const baselineSha=process.env.NOTIFICATION_CENTERED_BASELINE_SHA
+ const styles=[{version:'after',css:compiled+'\n'+bundle.css,js:bundle.js}]
+ if(baselineSha){
+  assert.match(baselineSha,/^[a-f0-9]{40}$/)
+  const begin=compiled.indexOf('/* Notification center V3 centered rows: begin */'),end=compiled.indexOf('/* Notification center V3 centered rows: end */')
+  assert.ok(begin>=0&&end>begin,'compiled baseline markers')
+  const source=execFileSync('git',['show',baselineSha+':app/notifications/NotificationsClient.tsx'],{encoding:'utf8'})
+  const before=await buildFixtureBundle(entry,new Map([...overrides,[join(process.cwd(),'app/notifications/NotificationsClient.tsx'),source]]))
+  styles.unshift({version:'before',css:compiled.slice(0,begin)+compiled.slice(end+'/* Notification center V3 centered rows: end */'.length)+'\n'+before.css,js:before.js})
+ }
+ await mkdir(out,{recursive:true})
+ for(const engine of [chromium,webkit]){
+  const browser=await engine.launch()
+  try{
+   for(const width of [320,390,430,1280])for(const theme of ['day','midnight'])for(const style of styles){
+    const key=style.version+'-centered-'+engine.name()+'-'+width+'-'+theme
+    const context=await browser.newContext({viewport:{width,height:900},deviceScaleFactor:1,hasTouch:width<768})
+    try{
+     const {page,writes}=await fixture(context,style.css,style.js,theme,centeredRows)
+     await page.getByText('未读通知 665 条',{exact:true}).first().waitFor()
+     await page.locator('#notification-centered-like [data-avatar-frame-layer="fixture-frame"]').waitFor()
+     await page.locator('#notification-centered-like .avatar-frame-layer img').evaluate(async image=>{await (image as HTMLImageElement).decode()})
+     await page.screenshot({path:join(out,key+'.png')})
+     if(style.version==='before')continue
+     const m=await measureCentered(page)
+     await writeFile(join(out,key+'-metrics.json'),JSON.stringify(m,null,2))
+     console.info('CENTERED',key,JSON.stringify({overflow:m.overflow,header:m.header.height,dock:m.dock.width,rows:m.rows.map(row=>({id:row.id,height:row.box.height,paddingTop:row.paddingTop,paddingBottom:row.paddingBottom,avatarCenterDelta:row.avatar.centerY-row.box.centerY,lines:row.lines}))}))
+     assert.equal(m.overflow,false,key+' no overflow')
+     for(const row of m.rows){
+      assert.ok(Math.abs(row.paddingTop-row.paddingBottom)<=2,key+' centered vertical padding '+row.id+' '+JSON.stringify(row))
+      assert.ok(Math.abs(row.avatar.centerY-row.box.centerY)<=1.5,key+' avatar center '+row.id)
+      if(width<768){
+       assert.ok(Math.abs(row.message.right-row.box.right)<=6,key+' title and summary occupy full text column '+row.id)
+       assert.ok(Math.abs(row.meta.centerY-row.actions.centerY)<=1.5,key+' meta actions vertical align '+row.id)
+      }else assert.ok(Math.abs(row.actions.centerY-row.box.centerY)<=1.5,key+' desktop actions centered')
+     }
+     const long=m.rows.find(row=>row.id==='notification-centered-like')!
+     if(width<768){
+      assert.ok(long.lines.length<=2&&long.lines.length>=1,key+' title two lines')
+      assert.ok(long.lines.length===1||long.lines[1]>=2,key+' no isolated ending character')
+      assert.equal(m.dock.width,44,key+' dock compact')
+      const tabs=page.locator('.notification-category-tabs')
+      await tabs.evaluate(el=>{el.scrollLeft=el.scrollWidth})
+      const bar=(await tabs.boundingBox())!,review=(await page.getByRole('button',{name:'审核 1',exact:true}).boundingBox())!
+      assert.ok(review.x>=bar.x-1&&review.x+review.width<=bar.x+bar.width+1,key+' all categories reachable')
+      const targets=await page.locator('.notification-header-action,.notification-icon-action').evaluateAll(els=>els.map(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height})))
+      assert.ok(targets.every(rect=>rect.w>=44&&rect.h>=44),key+' touch targets')
+      const dot=(await page.locator('#notification-centered-like .notification-unread-dot').boundingBox())!
+      assert.ok(dot.x>=long.title.x&&dot.x>=long.avatar.right,key+' unread dot cannot cover avatar')
+     }
+     const like=page.locator('#notification-centered-like')
+     assert.equal(await like.locator('.notification-avatar > span.absolute').count(),0,key+' no decorative heart over frame')
+     assert.equal(await like.getByText('点赞',{exact:true}).count(),1)
+     assert.ok(await like.getByRole('link',{name:/查看点赞/}).count())
+     const review=page.locator('#notification-aggregate')
+     assert.equal(await review.getByRole('button',{name:'清除这条通知'}).count(),0)
+     assert.equal(await review.getByText('当前有 27 条帖子待审核').count(),1)
+     const reply=page.locator('#notification-centered-reply')
+     await reply.getByRole('button',{name:'点赞',exact:true}).click()
+     await reply.getByRole('button',{name:'取消点赞',exact:true}).waitFor()
+     await reply.getByRole('button',{name:'取消点赞',exact:true}).click()
+     await reply.getByRole('button',{name:'点赞',exact:true}).waitFor()
+     assert.deepEqual(writes,['like:centered-reply','unlike:centered-reply'])
+     const oldArticle=await reply.locator('article').boundingBox()
+     await reply.getByRole('button',{name:'直接回复'}).click()
+     await reply.locator('textarea').fill('合成回复编辑内容')
+     assert.equal(await reply.locator('article.is-unread').count(),1)
+     assert.deepEqual(writes,['like:centered-reply','unlike:centered-reply'])
+     assert.ok(Math.abs((await reply.locator('article').boundingBox())!.height-oldArticle!.height)<=1)
+     await reply.getByRole('button',{name:'直接回复'}).click()
+     await reply.locator('textarea').waitFor({state:'detached'})
+     await page.getByRole('button',{name:'审核 1',exact:true}).click()
+     await page.getByRole('button',{name:'此分类已读'}).waitFor()
+     await review.getByText('当前有 27 条帖子待审核').waitFor()
+     await waitRows(page,1)
+     assert.equal(await review.getByText('当前有 27 条帖子待审核').count(),1)
+     assert.equal(await review.getByRole('button',{name:'清除这条通知'}).count(),0)
+     await page.getByRole('button',{name:'此分类已读'}).waitFor()
+     assert.equal(await page.getByRole('button',{name:'此分类已读'}).count(),1)
+    }finally{await context.close()}
+   }
+  }finally{await browser.close()}
+ }
+})
