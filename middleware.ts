@@ -587,7 +587,7 @@ function adminNoAccessRedirect(request: NextRequest) {
   return withNoStoreHeaders(NextResponse.redirect(buildPublicAbsoluteUrl(target, request)))
 }
 
-export async function middleware(request: NextRequest) {
+async function authorizeRequest(request: NextRequest) {
   const { pathname } = request.nextUrl
   const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase()
   const hostHeader = request.headers.get('host')?.split(',')[0]?.trim().toLowerCase()
@@ -716,6 +716,17 @@ export async function middleware(request: NextRequest) {
   // 后台细粒度权限由服务端 requireAdmin / requireAdminPage 查询权限表；
   // 中间件只负责确认登录，避免把拥有权限但 role 尚未同步为 ADMIN 的用户提前拦截。
   return withNoStoreHeaders(NextResponse.next())
+}
+
+// Preserve existing auth, CSRF and account-admission behavior.
+// Private suggestion data must not lose its private cache directive
+// when the default middleware no-store response headers are merged.
+export async function middleware(request: NextRequest) {
+  const response = await authorizeRequest(request)
+  if (/^\/api\/(?:admin\/)?topic-suggestions(?:\/|$)/.test(request.nextUrl.pathname)) {
+    response.headers.set('Cache-Control', 'private, ' + noStoreValue)
+  }
+  return response
 }
 
 export const config = {

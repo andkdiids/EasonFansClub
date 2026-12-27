@@ -50,6 +50,24 @@ test('private SDK PUT HEAD GET DELETE use real signed TLS with anonymous/gateway
   }finally{await store.close();clean(dir)}
 })
 
+test('private API middleware marks its exact path and retains unrelated path and CSRF semantics',async()=>{
+  const {middleware}=await import('../middleware')
+  const {NextRequest}=await import('next/server')
+  for(const base of ['topic-suggestions','admin/topic-suggestions']){
+    const url='https://ecfc.fans/api/'+base
+    for(const suffix of ['', '/fixture/images/fixture']){
+      const response=await middleware(new NextRequest(url+suffix))
+      assert.equal(response.status,401)
+      assert.match(response.headers.get('cache-control')??'',/^private, no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0$/)
+    }
+    const denied=await middleware(new NextRequest(url,{method:'POST',headers:{Origin:'https://untrusted.example','Sec-Fetch-Site':'cross-site'}}))
+    assert.equal(denied.status,403);assert.match(denied.headers.get('cache-control')??'',/^private, no-store/)
+    assert.equal(denied.headers.get('vary'),'Origin, Referer, Sec-Fetch-Site')
+    const unrelated=await middleware(new NextRequest(url+'-unrelated'))
+    assert.equal(unrelated.status,401);assert.match(unrelated.headers.get('cache-control')??'',/^no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0$/)
+  }
+})
+
 async function stopApp(child:ChildProcess){
   if(child.exitCode!==null||child.signalCode!==null)return
   const done=new Promise<void>(resolve=>child.once('close',()=>resolve()))
@@ -73,6 +91,13 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
   app.stdout?.resume();app.stderr?.resume()
   try{
     const [{db:database}]=await db.$queryRaw<Array<{db:string}>>`SELECT DATABASE() AS db`;assert.equal(database,'ecfc_topic_suggestion_qa')
+    function privateResponse(response:Response, status:number, message?:string){
+      assert.equal(response.status,status,message)
+      const cache=response.headers.get('cache-control')??''
+      for(const directive of ['private','no-store','no-cache','max-age=0'])assert(cache.split(',').map(v=>v.trim()).includes(directive),'private API response missing '+directive+': '+cache)
+      assert.equal(response.headers.get('cdn-cache-control'),'no-store')
+      assert.equal(response.headers.get('cloudflare-cdn-cache-control'),'no-store')
+    }
     const until=Date.now()+90000;let ready=false
     while(Date.now()<until){try{const r=await fetch(origin+'/api/admin/topic-suggestions',{signal:AbortSignal.timeout(5000)});if(r.status===401){ready=true;break}}catch{}await pause(750)}
     assert(ready,'isolated authenticated route did not start')
@@ -102,10 +127,10 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       const form=new FormData();form.append('file',new Blob([new Uint8Array(bytes)],{type:mime}),name)
       return fetch(origin+imageURL,{method:'POST',headers:h,body:form})
     }
-    assert.equal((await upload(pngBytes,'image/png','fixture.png',{})).status,401)
+    privateResponse(await upload(pngBytes,'image/png','fixture.png',{}),401)
     const images:Array<{id:string;bytes:Buffer;mime:string}>=[]
     for(const [bytes,mime,name] of [[pngBytes,'image/png','fixture.png'],[jpegBytes,'image/jpeg','fixture.jpeg']] as const){
-      const r=await upload(bytes,mime,name,oa);assert.equal(r.status,201,'real private image upload must succeed')
+      const r=await upload(bytes,mime,name,oa);privateResponse(r,201,'real private image upload must succeed')
       const data=await r.json() as {image:{id:string;size:number;mimeType:string}}
       assert(!JSON.stringify(data).includes('storageKey'));assert.equal(data.image.size,bytes.length);assert.equal(data.image.mimeType,mime)
       const row=await db.topicSuggestionImage.findUniqueOrThrow({where:{id:data.image.id},select:{storageKey:true,uploadedByUserId:true,activityId:true,submissionId:true,size:true,mimeType:true}})
@@ -115,34 +140,36 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
     }
     assert.equal(store.metrics.puts,2);assert.equal(store.metrics.unsignedDenied,2);assert.equal(store.metrics.gatewayDenied,2)
     async function verify(path:string,h:Record<string,string>,asset:typeof images[number]){
-      const r=await fetch(origin+path,{headers:h});assert.equal(r.status,200)
-      assert.match(r.headers.get('cache-control')??'',/private/);assert.match(r.headers.get('cache-control')??'',/no-store/);assert.equal(r.headers.get('content-type'),asset.mime);assert.equal(r.headers.get('x-content-type-options'),'nosniff');assert.equal(Number(r.headers.get('content-length')),asset.bytes.length)
+      const r=await fetch(origin+path,{headers:h});privateResponse(r,200)
+      assert.equal(r.headers.get('content-type'),asset.mime);assert.equal(r.headers.get('x-content-type-options'),'nosniff');assert.equal(Number(r.headers.get('content-length')),asset.bytes.length)
       assert.deepEqual(Buffer.from(await r.arrayBuffer()),asset.bytes)
     }
     for(const asset of images){
       const path=imageURL+'/'+asset.id
       await verify(path,oa,asset)
       const gets=store.metrics.gets
-      assert.equal((await fetch(origin+path)).status,401)
-      assert.equal((await fetch(origin+path,{headers:ba})).status,404)
-      assert.equal((await fetch(origin+path+'?admin=1',{headers:ba})).status,403)
-      assert.equal((await fetch(origin+path+'?admin=1',{headers:ma})).status,404,'admin cannot read a private unsubmitted upload')
-      assert.equal((await fetch(origin+'/api/topic-suggestions/'+b.id+'/images/'+asset.id,{headers:oa})).status,404)
+      privateResponse(await fetch(origin+path),401)
+      privateResponse(await fetch(origin+path,{headers:ba}),404)
+      privateResponse(await fetch(origin+path+'?admin=1',{headers:ba}),403)
+      privateResponse(await fetch(origin+path+'?admin=1',{headers:ma}),404,'admin cannot read a private unsubmitted upload')
+      privateResponse(await fetch(origin+'/api/topic-suggestions/'+b.id+'/images/'+asset.id,{headers:oa}),404)
       assert.equal(store.metrics.gets,gets,'unauthorized reads cannot touch object storage')
     }
     const submit=await jsonRequest('/api/topic-suggestions/'+a.id,'POST',oa,{sectionId:a.section.id,version:a.section.version,requestKey:randomUUID(),body:'隔离私有图片传输验收，不涉及真正的运营内容。',assetIds:images.map(x=>x.id),confirmed:true})
-    assert.equal(submit.status,201)
+    privateResponse(submit,201)
     const submitted=await submit.json() as {id:string};assert(submitted.id)
     for(const asset of images){
       await verify(imageURL+'/'+asset.id,oa,asset)
       await verify(imageURL+'/'+asset.id+'?admin=1',ma,asset)
       const gets=store.metrics.gets
-      assert.equal((await fetch(origin+imageURL+'/'+asset.id,{headers:ba})).status,404)
-      assert.equal((await fetch(origin+'/api/topic-suggestions/'+b.id+'/images/'+asset.id+'?admin=1',{headers:ma})).status,404)
+      privateResponse(await fetch(origin+imageURL+'/'+asset.id,{headers:ba}),404)
+      privateResponse(await fetch(origin+'/api/topic-suggestions/'+b.id+'/images/'+asset.id+'?admin=1',{headers:ma}),404)
       assert.equal(store.metrics.gets,gets)
     }
-    const own=await (await fetch(origin+'/api/topic-suggestions/'+a.id,{headers:oa})).json()
-    const foreign=await (await fetch(origin+'/api/topic-suggestions/'+a.id,{headers:ba})).json()
+    const ownResponse=await fetch(origin+'/api/topic-suggestions/'+a.id,{headers:oa});privateResponse(ownResponse,200);const own=await ownResponse.json()
+    const foreignResponse=await fetch(origin+'/api/topic-suggestions/'+a.id,{headers:ba});privateResponse(foreignResponse,200);const foreign=await foreignResponse.json()
+    const adminResponse=await fetch(origin+'/api/admin/topic-suggestions',{headers:ca});privateResponse(adminResponse,200)
+    privateResponse(await fetch(origin+'/api/admin/topic-suggestions'),401)
     assert.equal(own.submissions.length,1);assert.equal(foreign.submissions.length,0);assert(!JSON.stringify(own).includes('storageKey'))
     assert.equal(await db.pointLog.count({where:{activityId:a.id,userId:owner.id}}),0)
     assert.equal((await db.user.findUniqueOrThrow({where:{id:owner.id}})).points,100)
