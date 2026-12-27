@@ -20,7 +20,7 @@ function clean(dir:string){const actual=realpathSync(dir);assert.equal(dirname(a
 function sandbox(store:Awaited<ReturnType<typeof startSuggestionPrivateStore>>){
   // Allowlist OS essentials only. Never read dotenv files or inherit any
   // production database, cloud, Redis, proxy, auth or SDK credential.
-  const env:NodeJS.ProcessEnv={}
+  const env:NodeJS.ProcessEnv={NODE_ENV:'test'}
   for(const name of ['PATH','Path','PATHEXT','SystemRoot','WINDIR','COMSPEC','HOME','USERPROFILE','TEMP','TMP','TMPDIR','LANG','LC_ALL']){
     if(process.env[name]!==undefined)env[name]=process.env[name]
   }
@@ -37,7 +37,7 @@ test('private SDK PUT HEAD GET DELETE use real signed TLS with anonymous/gateway
   const dir=temporary(),store=await startSuggestionPrivateStore(dir)
   const activity='direct-qa-'+randomUUID(),key='topic-suggestions/'+activity+'/'+randomUUID()+'.png',body=await png()
   store.allowActivity(activity)
-  const env={...sandbox(store),QA_KEY:key,QA_BYTES:body.toString('base64'),NODE_ENV:'test'}
+  const env:NodeJS.ProcessEnv={...sandbox(store),QA_KEY:key,QA_BYTES:body.toString('base64'),NODE_ENV:'test'}
   try{
     const code="const assert=require('node:assert/strict'); const {uploadPrivateSiteImage}=require('./lib/site-media-storage.ts'); const {getCosObject,headCosObject}=require('./lib/tencent-cos.ts'); (async()=>{const body=Buffer.from(process.env.QA_BYTES,'base64');await uploadPrivateSiteImage({key:process.env.QA_KEY,body,contentType:'image/png'});assert.equal(await headCosObject(process.env.QA_KEY),true);assert.deepEqual(await getCosObject(process.env.QA_KEY),body);console.log('PRIVATE_SDK_ROUNDTRIP_PASS')})().catch(()=>{console.error('PRIVATE_SDK_ROUNDTRIP_FAILED');process.exitCode=1})"
     const result=await exec(process.execPath,['--require','tsx/cjs','--eval',code],{env,encoding:'utf8',timeout:35000})
@@ -88,7 +88,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
   process.env.JWT_SECRET=jwt
   const origin='http://127.0.0.1:32222',dir=temporary(),store=await startSuggestionPrivateStore(dir)
   const db=new PrismaClient({datasourceUrl:dbUrl})
-  const environment={...sandbox(store),DATABASE_URL:dbUrl,NODE_ENV:'production',CI:'1',NEXT_TELEMETRY_DISABLED:'1'}
+  const environment:NodeJS.ProcessEnv={...sandbox(store),DATABASE_URL:dbUrl,NODE_ENV:'production',CI:'1',NEXT_TELEMETRY_DISABLED:'1'}
   const launch=(args:string[])=>{
     const child=spawn(process.execPath,['--max-old-space-size=4096','node_modules/next/dist/bin/next',...args],{env:environment,detached:process.platform!=='win32',windowsHide:true,stdio:['ignore','pipe','pipe']})
     // Retain no raw SDK/build logs or credentials. Only stage and exit status.
@@ -108,8 +108,9 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       console.log('TOPIC_SUGGESTION_PRIVATE_PRODUCTION_BUILD_PASS')
     }finally{if(timer)clearTimeout(timer);await stopApp(build)}
     store.setPhase('startup')
-    app=launch(['start','--hostname','127.0.0.1','--port','32222'])
-    app.once('error',()=>undefined)
+    const server=launch(['start','--hostname','127.0.0.1','--port','32222'])
+    app=server
+    server.once('error',()=>undefined)
 
     const [{db:database}]=await db.$queryRaw<Array<{db:string}>>`SELECT DATABASE() AS db`;assert.equal(database,'ecfc_topic_suggestion_qa')
     function privateResponse(response:Response, status:number, message?:string){
