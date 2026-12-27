@@ -233,10 +233,21 @@ function BadgeIcon({ badge, size = 44 }: Readonly<{ badge: { iconUrl: string | n
 }
 
 async function jsonRequest(url: string, init?: RequestInit) {
-  const response = await fetch(url, { ...init, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } })
-  const body = await response.json().catch(() => null) as { ok?: boolean; message?: string; [key: string]: unknown } | null
-  if (!response.ok || body?.ok === false) throw new Error(body?.message || '保存失败，请稍后重试')
-  return body || {}
+  const headers=new Headers(init?.headers)
+  headers.set('Content-Type','application/json')
+  const request=async()=>{
+    const response=await fetch(url,{...init,credentials:'same-origin',headers})
+    const body=await response.json().catch(()=>null) as {ok?:boolean;code?:string;message?:string;details?:{confirmation?:string};[key:string]:unknown}|null
+    return {response,body}
+  }
+  let result=await request()
+  if(result.response.status===409&&result.body?.code==='RANKING_TARGET_CONFIRMATION_REQUIRED'&&typeof result.body.details?.confirmation==='string'){
+    if(!window.confirm(result.body.message||'本期收藏目标已冻结，是否确认变更？'))throw new Error('已取消，本期配置未变更')
+    headers.set('x-ranking-target-confirmation',result.body.details.confirmation)
+    result=await request()
+  }
+  if(!result.response.ok||result.body?.ok===false)throw new Error(result.body?.message||'保存失败，请稍后重试')
+  return result.body||{}
 }
 
 export function AngelGiftAdminManager({ initialCampaigns }: Readonly<{ initialCampaigns: AngelGiftCampaignSummary[] }>) {

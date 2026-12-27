@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 import { runUnlessDeploymentHeld } from '@/lib/instagram/worker-hold'
-import { projectPharmacyRankingBatch } from '@/lib/pharmacy-ranking-projection'
+import { captureNewPharmacyRankingPeriod, projectPharmacyRankingBatch, type CampaignSnapshotSource } from '@/lib/pharmacy-ranking-projection'
+import { rankingPeriodHasStarted } from '@/lib/pharmacy-ranking-target-guard'
 import { settlePharmacyRankingPeriod } from '@/lib/pharmacy-ranking-settlement'
 
 const SWEEP_INTERVAL_MS=5000
@@ -23,6 +24,25 @@ export async function readyPharmacyRankingBatches(limit=MAX_READY) {
   `)
 }
 
+/** Capture started scheduled/active periods even if nobody draws. Legacy records are recovered separately. */
+export async function captureDuePharmacyRankingPeriods(now=new Date()){
+  if(process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED!=='1')return 0
+  const due=await prisma.$queryRaw<{id:string}[]>`SELECT c.id FROM PharmacyCampaign c WHERE c.status IN ('ACTIVE','SCHEDULED','PAUSED') AND (c.startsAt IS NULL OR c.startsAt<=${now}) AND (c.endsAt IS NULL OR c.endsAt>${now}) AND NOT EXISTS(SELECT 1 FROM PharmacyRankingPeriod p WHERE p.campaignId=c.id) AND NOT EXISTS(SELECT 1 FROM PharmacyDraw d WHERE d.campaignId=c.id) ORDER BY c.startsAt,c.id LIMIT 4`
+  let captured=0
+  for(const row of due){
+    if(isDeploymentDbMaintenanceHeld())break
+    try{
+      const result=await prisma.$transaction(async tx=>{
+        const current=(await tx.$queryRaw<(CampaignSnapshotSource&{status:string})[]>`SELECT id,title,visualUrl,startsAt,endsAt,status FROM PharmacyCampaign WHERE id=${row.id} FOR UPDATE`)[0]
+        if(!current||!rankingPeriodHasStarted(current,now)||current.status==='ENDED'||(current.endsAt&&current.endsAt<=now))return null
+        return captureNewPharmacyRankingPeriod(tx,current)
+      },{maxWait:1000,timeout:2000})
+      if(result==='CREATED')captured++
+    }catch(error){console.warn('[angel-gift.ranking-start.failed]',{name:error instanceof Error?error.name:'UNKNOWN'})}
+  }
+  return captured
+}
+
 /** Separate opt-in, no requests or production data writes while disabled.
  * Uses the existing worker's shutdown and DB maintenance gate; never executes a draw. */
 export function startPharmacyRankingWorker() {
@@ -35,6 +55,7 @@ export function startPharmacyRankingWorker() {
     running=(async()=>{
       const started=Date.now()
       try {
+        await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld,()=>captureDuePharmacyRankingPeriods())
         const ready=await runUnlessDeploymentHeld(isDeploymentDbMaintenanceHeld,()=>readyPharmacyRankingBatches())
         if(ready.held)return
         for(const row of ready.result){

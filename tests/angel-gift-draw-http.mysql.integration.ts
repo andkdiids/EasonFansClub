@@ -265,6 +265,43 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal(await prisma.pointLog.count({where:{userId:{in:scope}}}),beforeSealLogs)
   assert.equal((await post(winner.token,body,true)).status,200,'sealed history still supports committed receipt')
   assert.equal((await post(winner.token,{...body,idempotencyKey:randomUUID()})).status,400,'ended sealed period cannot add new results')
+  // A newly scheduled period freezes real formal targets at opening, even with zero draws.
+  const {captureDuePharmacyRankingPeriods}=await import('../lib/pharmacy-ranking-worker')
+  const {createPharmacyPrize,disablePharmacyPrize,savePharmacyPrizeProbabilities,PharmacyError}=await import('../lib/pharmacy')
+  const firstBadge=await prisma.badge.create({data:{name:'Frozen QA target',code:'HTTP_TARGET_A',slug:'http-target-a'}})
+  const newBadge=await prisma.badge.create({data:{name:'Added QA target',code:'HTTP_TARGET_B',slug:'http-target-b'}})
+  const scheduled=await prisma.pharmacyCampaign.create({data:{title:'HTTP target guard fixture',status:'SCHEDULED',drawCost:7,
+    startsAt:new Date(Date.now()+3600_000),endsAt:new Date(Date.now()+7200_000),PharmacyPrize:{create:[{type:'BADGE',badgeId:firstBadge.id,weight:100},{type:'POINTS',name:'QA points',rewardAmount:13,weight:100}]}}})
+  await captureDuePharmacyRankingPeriods()
+  assert.equal(await prisma.pharmacyRankingPeriod.count({where:{campaignId:scheduled.id}}),0,'no snapshot before scheduled start')
+  await prisma.pharmacyCampaign.update({where:{id:scheduled.id},data:{startsAt:new Date(Date.now()-1000)}})
+  assert.ok(await captureDuePharmacyRankingPeriods()>=1)
+  const frozen=await prisma.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId:scheduled.id}})
+  assert.deepEqual(frozen.targets,[{badgeId:firstBadge.id,hidden:false,limited:false}])
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:scheduled.id}}),0)
+  const add={operatorId:a.id,campaignId:scheduled.id,data:{type:'BADGE',badgeId:newBadge.id,weight:100,isHidden:true}}
+  let confirmation:unknown
+  await assert.rejects(createPharmacyPrize(add),error=>{
+    assert.ok(error instanceof PharmacyError);assert.equal(error.code,'RANKING_TARGET_CONFIRMATION_REQUIRED');assert.equal(error.details.added,1);confirmation=error.details.confirmation;return true
+  })
+  assert.equal(await prisma.pharmacyPrize.count({where:{campaignId:scheduled.id}}),2,'unconfirmed actual pool change rolls back')
+  await assert.rejects(createPharmacyPrize({...add,rankingConfirmation:'invalid'}),/本期已开始/)
+  const added=await createPharmacyPrize({...add,rankingConfirmation:confirmation})
+  assert.equal(added.badgeId,newBadge.id)
+  assert.deepEqual((await prisma.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId:scheduled.id}})).targets,frozen.targets,'confirmation does not alter frozen target set')
+  const original=await prisma.pharmacyPrize.findFirstOrThrow({where:{campaignId:scheduled.id,badgeId:firstBadge.id}})
+  let disableConfirmation:unknown
+  await assert.rejects(disablePharmacyPrize({operatorId:a.id,prizeId:original.id}),error=>{
+    assert.ok(error instanceof PharmacyError);assert.equal(error.code,'RANKING_TARGET_CONFIRMATION_REQUIRED');assert.equal(error.details.unavailable,1);disableConfirmation=error.details.confirmation;return true
+  })
+  assert.equal((await prisma.pharmacyPrize.findUniqueOrThrow({where:{id:original.id}})).enabled,true)
+  await assert.rejects(disablePharmacyPrize({operatorId:a.id,prizeId:original.id,rankingConfirmation:confirmation}),/本期已开始/)
+  await disablePharmacyPrize({operatorId:a.id,prizeId:original.id,rankingConfirmation:disableConfirmation})
+  const configured=await prisma.pharmacyPrize.findMany({where:{campaignId:scheduled.id}})
+  await savePharmacyPrizeProbabilities({operatorId:a.id,campaignId:scheduled.id,rows:configured.map(row=>({id:row.id,weight:row.weight,enabled:row.enabled,probability:row.enabled?'50':'0'}))})
+  assert.deepEqual((await prisma.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId:scheduled.id}})).targets,frozen.targets)
+  assert.deepEqual(await prisma.user.findMany({where:{id:{in:scope}},select:{id:true,points:true},orderBy:{id:'asc'}}),beforeSeal)
+  assert.equal(await prisma.pointLog.count({where:{userId:{in:scope}}}),beforeSealLogs)
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
   assert.equal((await post('invalid-token', body)).status, 401)

@@ -5,7 +5,7 @@ import { applyPharmacyRankingBatch, emptyPharmacyRankingState, pharmacyRankingSc
   type PharmacyRankingSnapshot, type PharmacyRankingState, type PharmacyRankingTarget, type PharmacyRankingEvidence } from '@/lib/pharmacy-ranking-core'
 
 type Db = Prisma.TransactionClient
-type CampaignSnapshotSource = { id: string; title: string; visualUrl: string | null; startsAt: Date | null; endsAt: Date | null }
+export type CampaignSnapshotSource = { id: string; title: string; visualUrl: string | null; startsAt: Date | null; endsAt: Date | null }
 type PrizeSnapshotSource = { type: string; badgeId: string | null; isHidden: boolean; Badge: { visibility: string; serialEdition: { enabled: boolean; kind: string } | null } | null }
 
 export function targetsFromEnabledPool(prizes: readonly PrizeSnapshotSource[]): PharmacyRankingTarget[] {
@@ -20,10 +20,18 @@ export function targetsFromEnabledPool(prizes: readonly PrizeSnapshotSource[]): 
   return [...targets.values()].sort((a,b) => a.badgeId.localeCompare(b.badgeId))
 }
 
+/** Locking read of current formal targets under the existing campaign lock. Do not filter limited inventory exhaustion. */
+export async function readCurrentRankingTargets(tx: Db, campaignId: string) {
+  const rows = await tx.$queryRaw<{type:string;badgeId:string|null;isHidden:boolean;weight:number;visibility:string|null;serialEnabled:boolean|null;serialKind:string|null}[]>`SELECT p.type,p.badgeId,p.isHidden,p.weight,b.visibility,s.enabled AS serialEnabled,s.kind AS serialKind FROM PharmacyPrize p LEFT JOIN Badge b ON b.id=p.badgeId LEFT JOIN BadgeSerialEdition s ON s.badgeId=b.id WHERE p.campaignId=${campaignId} AND p.enabled=TRUE FOR UPDATE`
+  const valid = rows.length > 0 && rows.every(row => row.weight>0 && (row.type==='BADGE' ? row.badgeId && row.visibility : row.type==='POINTS'))
+  const targets=targetsFromEnabledPool(rows.map(row=>({type:row.type,badgeId:row.badgeId,isHidden:Boolean(row.isHidden),Badge:row.visibility?{visibility:row.visibility,serialEdition:row.serialKind?{enabled:Boolean(row.serialEnabled),kind:row.serialKind}:null}:null})))
+  return {valid,targets}
+}
+
 /** Caller holds campaign row lock; never derives a historical snapshot from a modified current pool.
  * If old draws exist, only the separately audited backfill may supply the snapshot.
  * Attempted first draw rolls this insert back with the original transaction. */
-export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: CampaignSnapshotSource, prizes: readonly PrizeSnapshotSource[]) {
+export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: CampaignSnapshotSource) {
   // MySQL repeatable-read may already have opened a snapshot on the idempotency lookup.
   // Even after the campaign row lock, ordinary reads can miss the preceding committed draw.
   // Current locking reads under the existing campaign lock serialize first-period creation.
@@ -31,10 +39,12 @@ export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: Campaign
   if (present.length) return present[0].sealedAt ? 'SEALED' as const : 'PRESENT' as const
   const prior = await tx.$queryRaw<{ id: string }[]>`SELECT \`id\` FROM \`PharmacyDraw\` WHERE \`campaignId\` = ${campaign.id} LIMIT 1 FOR UPDATE`
   if (prior.length) return 'LEGACY' as const
+  const current = await readCurrentRankingTargets(tx,campaign.id)
+  if(!current.valid)return 'INVALID_POOL' as const
   const rule = await readPharmacyRankingRule(tx,campaign.startsAt ?? new Date())
   await tx.pharmacyRankingPeriod.create({ data: {
     campaignId: campaign.id, title: campaign.title, coverUrl: campaign.visualUrl, startsAt: campaign.startsAt, endsAt: campaign.endsAt,
-    targetEvidence: 'VERIFIED', targets: targetsFromEnabledPool(prizes) as Prisma.InputJsonValue, ruleVersion: rule.ruleVersion,
+    targetEvidence: 'VERIFIED', targets: current.targets as Prisma.InputJsonValue, ruleVersion: rule.ruleVersion,
     pointBands: rule.pointBands, backfillComplete: true,
   } })
   return 'CREATED' as const
