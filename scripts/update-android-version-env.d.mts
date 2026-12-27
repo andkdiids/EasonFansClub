@@ -196,6 +196,15 @@ export function configureAndroidVersionEnv(input: {
     releaseNotes: string[]
     rollback: { versionCode: number; objectKey: string; sha256: string; size: number }
   }
+  beta47Pin?: AndroidArtifactPin & {
+    versionName: string
+    versionCode: number
+    mobileCommit: string
+    builtSource: string
+    sourceFile: string
+    releaseNotes: string[]
+    rollback: { versionCode: number; objectKey: string; sha256: string; size: number }
+  }
   now?: Date
 }): { backupPath: string; changedKeys: string[]; envSha256: string }
 
@@ -211,6 +220,7 @@ export type AndroidVersionRollbackInput = {
   | { targetVersionCode: 56; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta43Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta43Pin']>; beta44Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta44Pin']> }
   | { targetVersionCode: 57; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta44Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta44Pin']>; beta45Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta45Pin']> }
   | { targetVersionCode: 58; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta45Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta45Pin']>; beta46Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta46Pin']> }
+  | { targetVersionCode: 59; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; beta46Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta46Pin']>; beta47Pin: NonNullable<Parameters<typeof configureAndroidVersionEnv>[0]['beta47Pin']> }
   | { targetVersionCode: 30; code30BackupObjectKey: string }
   | { targetVersionCode: 31; code30BackupObjectKey?: never }
   | { targetVersionCode: 32; code30BackupObjectKey?: never; expectedCurrentMetadata: AndroidVersionApiBaseline; expectedCurrentObjectKey: string; rc13Pin: AndroidArtifactPin }

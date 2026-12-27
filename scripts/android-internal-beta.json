@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.46",
-  "versionCode": 59,
-  "mobileCommit": "fa41d15612de76357260ddcfdaeb049e5ccc6a55",
-  "builtSource": "fa41d15612de76357260ddcfdaeb049e5ccc6a55",
-  "sha256": "A98042BE6B288535749A9C4E700B2E778AD61D53FC8AF57CE48C9A9D0C334720",
-  "size": 185740028,
-  "sourceFile": "ECFC-1.0.0-beta.46-angel-gift-fa41d15.apk",
+  "versionName": "1.0.0-beta.47",
+  "versionCode": 60,
+  "mobileCommit": "8c8ee403266358b5d1695bc8b192a386e22ae580",
+  "builtSource": "8c8ee403266358b5d1695bc8b192a386e22ae580",
+  "sha256": "994DF6BAF4E31A50ADF9F2681971ECFB0CA0C62B78A1C10EB1CC06709CD67EAB",
+  "size": 185744124,
+  "sourceFile": "ECFC-1.0.0-beta.47-angel-gift-8c8ee40.apk",
   "releaseNotes": [
-    "天使的禮物更新唱片收藏室，開盒後可直接輕觸唱片欣賞勳章。",
-    "本期藥櫃改用 CD 收藏架，與上方唱片池同步顯示正在試聽的唱片。",
-    "支援查看已公開的下一期活動預告。",
-    "唱片池可連續滑動，播放期間也能左右翻閱。",
-    "唱片機新增播放聲紋，並調整音量滑桿位置。",
-    "Beta.46 内测版本"
+    "天使的禮物恢復唱片池自動輪播，操作時暫停。",
+    "開盒與收盒時，唱片隨托盤移動，透明盒蓋獨立翻轉。",
+    "調整唱片機懸浮位置及取出唱片的流程。",
+    "試聽時不再要求麥克風權限，聲紋直接跟隨播放音訊。",
+    "恢復抽獎時的唱片池轉動及勳章揭曉動畫。",
+    "Beta.47 内测版本"
   ],
   "rollback": {
-    "sha256": "8873C5A0552687206EC94A74E90B292E40CA17F8D5EFB381594D5C343E01B945",
-    "size": 185723644,
-    "versionCode": 58,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.45-internal-code58-fd4d77be50c2491757926499b0380194a20f136c-run51705544273-attempt1.apk"
+    "sha256": "A98042BE6B288535749A9C4E700B2E778AD61D53FC8AF57CE48C9A9D0C334720",
+    "size": 185740028,
+    "versionCode": 59,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.46-internal-code59-fa41d15612de76357260ddcfdaeb049e5ccc6a55-run51966793068-attempt1.apk"
   }
 }
