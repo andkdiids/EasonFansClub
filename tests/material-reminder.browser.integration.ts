@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import {readFileSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {chromium,webkit} from 'playwright'
+import {chromium,webkit,type Locator} from 'playwright'
+import sharp from 'sharp'
 import {getBeijingDateKey} from '../lib/beijing-time'
 import {PUBLIC_COS_HOST} from '../lib/media-url'
 
@@ -16,6 +17,26 @@ async function eventually(check:()=>Promise<boolean>,ms=45000){
   const until=Date.now()+ms
   while(Date.now()<until){if(await check())return;await sleep(300)}
   assert.fail('isolated browser assertion timeout')
+}
+async function verifyVisibleCover(img:Locator,source:string,carousel=false){
+  await img.waitFor({state:'visible',timeout:20000})
+  await eventually(async()=>img.evaluate((el,needsSlide)=>{
+    const node=el as HTMLImageElement,rect=node.getBoundingClientRect()
+    if(!node.complete||node.naturalWidth!==1440||node.naturalHeight!==960||rect.width<=0||rect.height<=0||getComputedStyle(node).objectFit!=='contain')return false
+    if(!needsSlide)return true
+    const track=node.closest('article')?.parentElement
+    if(!track)return false
+    const clip=track.getBoundingClientRect()
+    return Math.min(rect.right,clip.right)-Math.max(rect.left,clip.left)>=rect.width*.98
+  },carousel).catch(()=>false),20000)
+  assert.equal(await img.getAttribute('src'),source)
+  const shot=await img.screenshot({animations:'disabled'})
+  const pixels=await sharp(shot).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+  const {width,height,channels}=pixels.info
+  const at=(x:number,y:number)=>Array.from(pixels.data.subarray((y*width+x)*channels,(y*width+x)*channels+3))
+  const center=at(Math.floor(width/2),Math.floor(height/2)),corner=at(2,2)
+  assert(center.every((v,i)=>Math.abs(v-[25,72,104][i])<15),'opaque synthetic artwork must render at center')
+  assert(center.some((v,i)=>Math.abs(v-corner[i])>20),'transparent corner must show the background, not opaque artwork')
 }
 async function main(){
   const {prisma}=await import('../lib/prisma')
@@ -39,10 +60,21 @@ async function main(){
       const create=async(title:string,upcoming=false)=>{
         const response=await fetch(config.baseUrl+'/api/admin/material-redemptions',{method:'POST',headers:{'Content-Type':'application/json',Cookie:adminCookie.name+'='+adminCookie.value},body:JSON.stringify({title,description:'isolated browser material',coverImageUrl:cover,instructions:'test',cost:7,stockTotal:3,perUserLimit:1,exchangeStartAt:(upcoming?tomorrow:midnight).toISOString(),exchangeEndAt:new Date(tomorrow.getTime()+86400000-1).toISOString(),redeemEndAt:new Date(tomorrow.getTime()+86400000-1).toISOString(),status:'PUBLISHED',redemptionRule:'DEFAULT',linkedActivityId:'',rules:[{type:'NONE',operator:'EQ',value:''}],reminder:{enabled:true,displayStartAt:date+'T00:00:00+08:00',displayEndAt:nextDate+'T23:59:00+08:00'}})})
         assert(response.ok,'isolated admin create '+response.status)
-        const data=await response.json() as {material:{id:string}}
+        const data=await response.json() as {material:{id:string;reminder:{preview:{imageUrl:string|null}}}}
         return data.material
       }
       const active=await create(prefix+' active'),upcoming=await create(prefix+' upcoming',true)
+      // Resolve the exact public URL through the real isolated application. Do not
+      // intercept its API or mistake the original COS URL for the actual image src.
+      const detail=await fetch(config.baseUrl+'/api/material-redemptions/'+active.id)
+      assert.equal(detail.status,200)
+      const publicCover=(await detail.json() as {material:{coverImageUrl:string}}).material.coverImageUrl
+      assert(publicCover&&publicCover!==cover)
+      assert.equal(active.reminder.preview.imageUrl,publicCover)
+      assert.equal(upcoming.reminder.preview.imageUrl,publicCover)
+      const fixtureCover=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960"><circle cx="720" cy="480" r="340" fill="#194868"/></svg>')).webp({lossless:true}).toBuffer()
+      const meta=await sharp(fixtureCover).metadata()
+      assert.equal(meta.width,1440);assert.equal(meta.height,960);assert.equal(meta.hasAlpha,true)
       const browser=await engine.launch()
       const dimensions=engine.name()==='webkit'?{width:390,height:760}:{width:1280,height:820}
       const context=await browser.newContext({viewport:dimensions,colorScheme:engine.name()==='webkit'?'dark':'light'})
@@ -50,7 +82,24 @@ async function main(){
       try{
         await context.addCookies([await cookie(viewer)])
         await concurrent.addCookies([await cookie(viewer)])
-        await context.route(cover,route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480"><rect width="720" height="480" fill="#194868"/><circle cx="360" cy="240" r="120" fill="#a8d3dc"/></svg>'}))
+        await context.route(publicCover,route=>route.fulfill({contentType:'image/webp',body:fixtureCover}))
+        await concurrent.route(publicCover,route=>route.fulfill({contentType:'image/webp',body:fixtureCover}))
+        if(engine.name()==='chromium'){
+          const adminContext=await browser.newContext({viewport:{width:1280,height:1000}})
+          try{
+            await adminContext.addCookies([adminCookie])
+            await adminContext.route(publicCover,route=>route.fulfill({contentType:'image/webp',body:fixtureCover}))
+            const adminPage=await adminContext.newPage()
+            await adminPage.goto(config.baseUrl+'/admin/material-redemptions',{waitUntil:'domcontentloaded',timeout:90000})
+            const item=adminPage.locator('article').filter({has:adminPage.getByRole('heading',{name:prefix+' active',exact:true})})
+            await item.getByRole('button',{name:'编辑',exact:true}).click({timeout:90000})
+            const settings=adminPage.locator('[aria-label="兑换提醒弹窗设置"]')
+            await settings.getByRole('button',{name:'预览提醒',exact:true}).click()
+            const preview=adminPage.locator('[aria-label="兑换提醒预览"]')
+            await verifyVisibleCover(preview.getByRole('img',{name:'物料提醒展示图'}),publicCover)
+            await settings.screenshot({path:join(output,engine.name()+'-admin-preview.png'),animations:'disabled'})
+          }finally{await adminContext.close()}
+        }
         const page=await context.newPage()
         // Actual application root+route, no reminder API interception.
         await page.goto(config.baseUrl+'/material-redemptions',{waitUntil:'domcontentloaded',timeout:90000})
@@ -59,7 +108,8 @@ async function main(){
         await eventually(async()=>await prisma.materialReminderExposure.count({where:{userId:viewer.id,materialId:{in:[active.id,upcoming.id]}}})===2)
         await eventually(async()=>await prisma.materialReminderExposure.count({where:{userId:viewer.id,shownAt:{not:null}}})===1)
         const geometry=await popup.boundingBox();assert(geometry&&geometry.width<=dimensions.width-16&&geometry.height<=dimensions.height-16)
-        await page.screenshot({path:join(output,engine.name()+'-initial.png')})
+        await verifyVisibleCover(popup.locator('article[aria-hidden="false"] img'),publicCover,true)
+        await page.screenshot({path:join(output,engine.name()+'-initial.png'),animations:'disabled'})
         const secondary=await concurrent.newPage()
         await secondary.goto(config.baseUrl+'/material-redemptions',{waitUntil:'domcontentloaded',timeout:90000})
         await secondary.waitForTimeout(4500)
@@ -67,7 +117,8 @@ async function main(){
         // Real next-slide gesture/control and actual visible impression.
         await popup.getByRole('button',{name:'下一项'}).click()
         await eventually(async()=>await prisma.materialReminderExposure.count({where:{userId:viewer.id,shownAt:{not:null}}})===2)
-        await page.screenshot({path:join(output,engine.name()+'-second.png')})
+        await verifyVisibleCover(popup.locator('article[aria-hidden="false"] img'),publicCover,true)
+        await page.screenshot({path:join(output,engine.name()+'-second.png'),animations:'disabled'})
         // Return to whichever slide holds the actual active material.
         const activeButton=popup.locator('article[aria-hidden="false"]').getByRole('button',{name:'立即兑换',exact:true})
         if(!await activeButton.isVisible()){await popup.getByRole('button',{name:'上一项'}).click()}
@@ -86,6 +137,7 @@ async function main(){
         const fresh=await browser.newContext({viewport:dimensions})
         try{
           await fresh.addCookies([await cookie(other)])
+          await fresh.route(publicCover,route=>route.fulfill({contentType:'image/webp',body:fixtureCover}))
           const p=await fresh.newPage()
           await p.goto(config.baseUrl+'/posts/new',{waitUntil:'domcontentloaded',timeout:90000})
           await p.locator('.post-composer-page').waitFor({timeout:90000})
