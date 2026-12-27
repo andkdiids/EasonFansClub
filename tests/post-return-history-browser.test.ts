@@ -130,9 +130,13 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
         if (viaHeader !== null) await page.evaluate(`(() => {
           const root = document.documentElement
           delete root.dataset.firstReturnScroll
+          delete root.dataset.testDetailCommitted
           let left = false
           const recordPaint = () => {
-            if (location.pathname.startsWith('/posts/')) left = true
+            // A fast CI runner can mount and leave detail between two animation frames.
+            // Mark the observed real detail commit independently; still record only
+            // the first actually visible restored feed frame below.
+            if (location.pathname.startsWith('/posts/') || root.dataset.testDetailCommitted === 'true') left = true
             if (!left || location.pathname !== '/forum' || document.querySelector('[data-detail]') ||
               document.querySelector('[data-post-return-pending]')) return requestAnimationFrame(recordPaint)
             root.dataset.firstReturnScroll = String(window.scrollY)
@@ -144,6 +148,10 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
         await link.click({ position: { x: 20, y: 20 } })
         const start = Number(await page.locator('html').getAttribute('data-test-anchor-top'))
         await page.locator('[data-detail]').waitFor()
+        if (viaHeader !== null) await page.evaluate(() => {
+          if (!location.pathname.startsWith('/posts/') || !document.querySelector('[data-detail]')) throw Error('fixture detail did not commit')
+          document.documentElement.dataset.testDetailCommitted = 'true'
+        })
         if (viaHeader === 'missing-detail-state') {
           // Simulate a Next route-state replacement after going into the post.
           // The router's own state remains, but not the custom detail marker.
