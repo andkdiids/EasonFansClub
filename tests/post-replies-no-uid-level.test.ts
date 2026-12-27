@@ -10,7 +10,7 @@ const publicUserModules = read('components/PublicUserModules.tsx')
 
 const visibleUidCount = (replySection.match(/UID \{formatUid\(reply\.author\.uid\)\}/g) || []).length
 const visibleLvCount = (replySection.match(/Lv\.\{reply\.author\.level\}/g) || []).length
-const nicknameLinkCount = (replySection.match(/<Link href=\{`\/user\/\$\{formatUid\(reply\.author\.uid\)\}`\}/g) || []).length
+const avatarCardCount = (replySection.match(/<PostProfileAvatar identity=\{\{id:reply\.author\.id,uid:reply\.author\.uid,name,avatarUrl:avatar\}\}/g) || []).length
 const ipLabelCount = (replySection.match(/<IpRegionLabel ipRegion=\{reply\.ipRegion\} \/>/g) || []).length
 
 test('帖子回复列表一级评论不渲染可见 UID', () => {
@@ -27,16 +27,16 @@ test('帖子回复列表一级评论与楼中楼均不渲染 Lv. 等级', () => 
   assert.doesNotMatch(replySection, /· Lv\.\{reply\.author\.level\}/)
 })
 
-test('回复作者仍可点击跳转个人主页并保留头像', () => {
-  // 楼中楼：头像 Link + 昵称 Link；一级评论：头像与昵称共用一个 Link。
-  assert.ok(nicknameLinkCount >= 3)
+test('回复作者头像打开资料卡并保留原头像', () => {
+  // 一级评论和楼中楼分别保留真实作者身份及头像。
+  assert.equal(avatarCardCount, 2)
   const avatarCount = (replySection.match(/<SafeAvatar src=\{avatar\} name=\{name\} uid=\{reply\.author\.uid\}(?:\s+[^>]*?)?\s*\/>/g) || []).length
   assert.equal(avatarCount, 2)
 })
 
 test('昵称与已佩戴勋章展示保留（两级评论共用 UserDisplayName）', () => {
-  const displayNames = (replySection.match(/<UserDisplayName name=\{name\} uid=\{reply\.author\.uid\} badges=\{reply\.author\.equippedBadges\} badge=\{reply\.author\.equippedBadge\} compact maxDisplay=\{1\} \/>/g) || []).length
-  assert.ok(displayNames >= 2)
+  const displayNames = (replySection.match(/<UserDisplayName name=\{name\} uid=\{reply\.author\.uid\} postProfileCard=\{\{id:reply\.author\.id,uid:reply\.author\.uid,name,avatarUrl:avatar\}\}(?: className="[^"]+")? badges=\{reply\.author\.equippedBadges\} badge=\{reply\.author\.equippedBadge\} compact maxDisplay=\{1\} \/>/g) || []).length
+  assert.equal(displayNames, 2)
 })
 
 test('回复时间、IP 属地、楼层、点赞、回复按钮、@回复对象与置顶均保留', () => {
