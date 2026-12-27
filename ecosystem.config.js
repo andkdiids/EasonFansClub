@@ -28,12 +28,14 @@ module.exports = {
         DAILY_PRESCRIPTION_SPECIAL_V2: "1",
         DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: "1",
         ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
-        // Ranking ships dark until the additive schema and historical source are reconciled.
-        ANGEL_GIFT_RANKING_CAPTURE_ENABLED: "0",
+        // Ordered capture only after verified additive schema. Read and settlement stay dark during historic reconciliation.
+        ANGEL_GIFT_RANKING_CAPTURE_ENABLED: "1",
         ANGEL_GIFT_RANKING_WORKER_ENABLED: "0",
         ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED: "0",
         ANGEL_GIFT_RANKING_READ_ENABLED: "0",
         ANGEL_GIFT_RANKING_BACKFILL_ENABLED: "0",
+        ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED: "0",
+        ANGEL_GIFT_RANKING_REPAIR_ENABLED: "0",
         // Stage A schema and Stage B Web/PWA have been verified dark. Protected skip-db activation only.
         MATERIAL_REDEMPTION_POPUP_ENABLED: "1",
         TOPIC_SUGGESTION_ENABLED: "1",
@@ -64,11 +66,13 @@ module.exports = {
       env: {
         NODE_ENV: "production",
         WEB_AUTH_READ_POOL_V1: "0",
-        ANGEL_GIFT_RANKING_CAPTURE_ENABLED: "0",
-        ANGEL_GIFT_RANKING_WORKER_ENABLED: "0",
+        ANGEL_GIFT_RANKING_CAPTURE_ENABLED: "1",
+        ANGEL_GIFT_RANKING_WORKER_ENABLED: "1",
         ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED: "0",
         ANGEL_GIFT_RANKING_READ_ENABLED: "0",
         ANGEL_GIFT_RANKING_BACKFILL_ENABLED: "0",
+        ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED: "0",
+        ANGEL_GIFT_RANKING_REPAIR_ENABLED: "0",
         POST_DRAFT_LIFECYCLE_V2: "0",
         POST_REJECTION_RETENTION_ENABLED: "false",
         // Video-ready transitions also write the durable queue event.
