@@ -22,7 +22,7 @@ export async function evaluateOfficialAvatarFramesForUser(
   const now = clock()
   const frames = await db.avatarFrame.findMany({
     where: {
-      status: 'ACTIVE', officialOffer: { not: Prisma.DbNull }, MarketProduct: null,
+      status: 'ACTIVE', seriesId: null, officialOffer: { not: Prisma.DbNull }, MarketProduct: null,
       UserAvatarFrame: { none: { userId } },
     },
     select: { id: true, officialOffer: true },

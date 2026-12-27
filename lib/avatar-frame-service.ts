@@ -3,6 +3,7 @@ import { getPublicUserDisplayName } from '@/lib/friend-display'
 import { createHash } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { assertSeriesGrant, lockSeriesFrame } from '@/lib/avatar-frame-series'
 import { publicImageUrl } from '@/lib/images'
 import {
   AVATAR_FRAME_SOURCE_LABELS,
@@ -56,6 +57,12 @@ function normalizeSourceType(value: string): AvatarFrameSourceType {
  * - 事务内先锁用户行，避免并发重复插入与佩戴状态竞争。
  */
 export async function grantAvatarFrameWithDb(db: Db, input: GrantAvatarFrameInput): Promise<GrantAvatarFrameResult> {
+  if ('$transaction' in db) return db.$transaction(tx => grantAvatarFrameWithDb(tx, input), { isolationLevel: 'ReadCommitted' })
+  // Keep the common owner-before-asset order for direct/admin and existing transaction callers.
+  const owner = await db.$queryRaw<{ id: string }[]>`SELECT id FROM User WHERE id = ${input.userId} FOR UPDATE`
+  if (!owner.length) throw new Error('AVATAR_FRAME_OWNER_NOT_FOUND')
+  const membership = await lockSeriesFrame(db, input.avatarFrameId)
+  if (!membership) throw new Error('AVATAR_FRAME_NOT_FOUND')
   const grantedAt = input.grantedAt || new Date()
   const sourceType = normalizeSourceType(input.sourceType)
   const grantKey = avatarFrameGrantKey({ userId: input.userId, avatarFrameId: input.avatarFrameId, scope: input.idempotencyScope })
@@ -63,6 +70,7 @@ export async function grantAvatarFrameWithDb(db: Db, input: GrantAvatarFrameInpu
   const existing = await db.userAvatarFrame.findUnique({ where: { grantKey }, select: { id: true, expiresAt: true } })
   if (existing) return { created: false, recordId: existing.id, expiresAt: existing.expiresAt }
 
+  if (membership.seriesId) await assertSeriesGrant(db, input, membership.seriesId)
   const frame = await db.avatarFrame.findUnique({
     where: { id: input.avatarFrameId },
     select: { id: true, status: true, name: true, defaultValidityType: true, defaultValidityDays: true, defaultExpiresAt: true },

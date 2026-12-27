@@ -5423,6 +5423,7 @@ model Task {
 }
 
 model User {
+  AvatarFrameSeriesChoices AvatarFrameSeriesChoice[]
   materialReminderExposures MaterialReminderExposure[]
   DailyActionBadgeEvents DailyActionBadgeEvent[]
   webAccountSlots WebAccountSlot[]
@@ -8223,7 +8224,33 @@ model RedemptionRecord {
 
 /// 头像框定义：透明 PNG 装饰层 + 头像在框内的定位参数。
 /// 删除策略用 Restrict：只要仍有发放记录，素材不可删除，历史发放记录不会丢失。
+model AvatarFrameSeries {
+  id String @id @default(cuid())
+  name String @db.VarChar(80)
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  Frames AvatarFrame[]
+  Choices AvatarFrameSeriesChoice[]
+}
+
+model AvatarFrameSeriesChoice {
+  userId String
+  seriesId String
+  avatarFrameId String
+  chosenAt DateTime @default(now())
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  Series AvatarFrameSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)
+  Frame AvatarFrame @relation(fields: [avatarFrameId], references: [id], onDelete: Restrict)
+  @@id([userId, seriesId])
+  @@index([seriesId])
+  @@index([avatarFrameId])
+}
+
 model AvatarFrame {
+  seriesId String?
+  Series AvatarFrameSeries? @relation(fields: [seriesId], references: [id], onDelete: Restrict)
+  SeriesChoices AvatarFrameSeriesChoice[]
   MarketProduct FrameMarketProduct?
   id                  String                 @id @default(cuid())
   name                String                 @db.VarChar(80)
@@ -8248,6 +8275,7 @@ model AvatarFrame {
   updatedAt           DateTime               @updatedAt
   UserAvatarFrame     UserAvatarFrame[]
   ActivityReward      ActivityAvatarFrameReward[]
+  @@index([seriesId])
 
   @@index([status, sortOrder])
   @@index([createdAt])

@@ -36,7 +36,7 @@ export async function runOfficialAvatarFrameCompensation() {
 export async function runOfficialAvatarFrameJob(db: PrismaClient = prisma, clock = () => new Date()) {
   const now = clock()
   const [rows, last] = await Promise.all([
-    db.avatarFrame.findMany({ where: { status: 'ACTIVE', officialOffer: { not: Prisma.DbNull }, MarketProduct: null },
+    db.avatarFrame.findMany({ where: { status: 'ACTIVE', seriesId: null, officialOffer: { not: Prisma.DbNull }, MarketProduct: null },
       select: { id: true, officialOffer: true }, orderBy: { id: 'asc' } }),
     db.siteSetting.findUnique({ where: { key: rotor }, select: { value: true } }),
   ])

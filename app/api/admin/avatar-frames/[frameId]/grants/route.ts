@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { AvatarFrameSeriesError } from '@/lib/avatar-frame-series'
 import { rejectInvalidRequestOrigin, requireAdmin, sanitizeText } from '@/lib/security'
 import { grantAvatarFrameWithDb, notifyAvatarFrameGranted } from '@/lib/avatar-frame-service'
 import { isAvatarFrameValidityType } from '@/lib/avatar-frame'
@@ -72,7 +73,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ fra
     validityDays: validityType === 'DAYS' ? validityDays : null,
     expiresAt: validityType === 'FIXED_DATE' ? expiresInput : null,
     idempotencyScope: scope,
+  }).catch(error => {
+    if(error instanceof AvatarFrameSeriesError) return null
+    throw error
   })
+  if(!result)return NextResponse.json({message:'该头像框只能由用户本人选择系列领取'},{status:409})
 
   if (result.created) {
     await notifyAvatarFrameGranted({

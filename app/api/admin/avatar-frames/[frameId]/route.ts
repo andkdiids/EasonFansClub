@@ -153,7 +153,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ f
     return NextResponse.json({ message: '该头像框仍被活动奖励引用，请先解除活动配置' }, { status: 409 })
   }
 
-  await prisma.avatarFrame.delete({ where: { id: frameId } })
+  const removed = await prisma.avatarFrame.deleteMany({ where: { id: frameId, seriesId: null } })
+  if (!removed.count) return NextResponse.json({ message: '系列头像框不可删除，可停用并保留用户选择' }, { status: 409 })
   if (frame.storageKey && !isDynamicAvatarFrameReference(frame.storageKey)) {
     await deleteFromCos(frame.storageKey).catch((error) => {
       console.error('[avatar-frame.delete] delete asset failed', { frameId, error })

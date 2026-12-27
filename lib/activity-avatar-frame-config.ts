@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client'
 import { ActivityConfigurationError } from '@/lib/activity-registration'
 import { isAvatarFrameValidityType, type AvatarFrameValidityType } from '@/lib/avatar-frame'
 import { parseActivityDateInput } from '@/lib/activity'
+import { lockSeriesFrame } from '@/lib/avatar-frame-series'
 
 export type ActivityAvatarFrameRewardInput = {
   enabled?: boolean
@@ -72,6 +73,8 @@ export async function syncActivityAvatarFrameReward(
     grantAt = parsed
   }
 
+  const membership = await lockSeriesFrame(tx, avatarFrameId)
+  if (membership?.seriesId) throw new ActivityConfigurationError('系列头像框仅允许用户本人手动选择领取')
   const frame = await tx.avatarFrame.findUnique({ where: { id: avatarFrameId }, select: { id: true, status: true } })
   if (!frame || frame.status !== 'ACTIVE') throw new ActivityConfigurationError('请选择有效且启用中的头像框')
 

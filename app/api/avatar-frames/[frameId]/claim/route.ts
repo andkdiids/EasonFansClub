@@ -12,12 +12,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ fra
   const { frameId } = await params
   const input = await request.json().catch(() => null)
   if (!/^[A-Za-z0-9_-]{1,191}$/.test(frameId) || !input || typeof input !== 'object' || Array.isArray(input) ||
-    Object.keys(input).some(key => key !== 'expectedPoints') ||
+    Object.keys(input).some(key => key !== 'expectedPoints' && key !== 'seriesConfirmation') ||
+    (input.seriesConfirmation !== undefined && (!input.seriesConfirmation || typeof input.seriesConfirmation !== 'object' ||
+      Object.keys(input.seriesConfirmation).some(key => key !== 'seriesId' && key !== 'version') ||
+      typeof input.seriesConfirmation.seriesId !== 'string' || !/^[A-Za-z0-9_-]{1,191}$/.test(input.seriesConfirmation.seriesId) || !Number.isSafeInteger(input.seriesConfirmation.version) || input.seriesConfirmation.version < 1)) ||
     (input.expectedPoints !== undefined && (!Number.isSafeInteger(input.expectedPoints) || input.expectedPoints < 1))) {
     return NextResponse.json({ code: 'BAD_REQUEST' }, { status: 400, headers })
   }
   try {
-    const result = await claimOfficialAvatarFrame({ frameId, userId: auth.user.id, trigger: 'manual', expectedPoints: input.expectedPoints })
+    const result = await claimOfficialAvatarFrame({ frameId, userId: auth.user.id, trigger: 'manual', expectedPoints: input.expectedPoints, seriesConfirmation: input.seriesConfirmation })
     return NextResponse.json(result, { headers })
   } catch (error) {
     if (error instanceof OfficialFrameClaimError) return NextResponse.json({ code: error.code }, { status: error.status, headers })
