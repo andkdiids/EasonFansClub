@@ -139,7 +139,7 @@ const categoryLabels: Record<NotificationCategory, string> = {
   like: '点赞',
   application: '申请',
   feedback: '反馈',
-  system: '系统',
+  system: '医务部',
   review: '审核',
 }
 
@@ -1355,7 +1355,8 @@ export function NotificationsClient({
     const smartEntry = getSmartEntry(item)
     const titleClass = isNotificationRead(item) ? 'font-semibold' : 'font-extrabold'
     // 生日通知分类文字显示为「今日」（仅前端展示，不动数据库枚举）
-    const displayLabel = (isBirthday ? '今日' : item.typeLabel)?.trim() || null
+    const originalLabel = (isBirthday ? '今日' : item.typeLabel)?.trim() || null
+    const displayLabel = originalLabel === '系统' ? '医务部' : originalLabel
     const hasDisplayLabel = Boolean(displayLabel?.trim())
     const unreadLabel = isNotificationRead(item) ? null : '未读'
     const displayActorName = item.actorName?.trim() || null
@@ -1449,7 +1450,7 @@ export function NotificationsClient({
             <div className="notification-message">
             <h2 className={`notification-title mt-0.5 break-words ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>
               {unreadLabel ? <span className="notification-unread-dot" role="img" aria-label={unreadLabel} /> : null}
-              {titleContent}
+              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel ? <span className="notification-source-label">{displayLabel}</span> : null}<span className="notification-title-text">{titleContent}</span>
             </h2>
             {isReplyNotification && displayReplyPreview && !isReplyTitleOptimization ? (
               <p className="notification-reply-preview mt-0.5 break-words text-xs font-bold leading-4 text-slate-600">
@@ -1465,9 +1466,9 @@ export function NotificationsClient({
             <div className="notification-meta">
               <div className="notification-meta-info">
               <time className="notification-time">{formatTime(protectedReview && item.postReviewUpdatedAt ? item.postReviewUpdatedAt : item.createdAt)}</time>
-              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel && !protectedReview ? <span className="notification-source-label">{displayLabel}</span> : null}
               {item.actorRole ? <span className="notification-source-label"><strong>{item.actorName || '私家E院'}</strong> {item.actorRole}</span> : null}
               </div>
+              <div className="notification-right-actions">
               <div className="notification-card-heart">
                 {/* 后端只会对可访问的点赞目标下发该字段，继续保留原有交互和权限控制。 */}{item.replyLikeTargetId ? (
                   <button
@@ -1481,20 +1482,12 @@ export function NotificationsClient({
                       event.stopPropagation()
                       void toggleReplyLike(item)
                     }}
-                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${
-                      item.replyLikeState?.liked
-                        ? 'border-rose-200 bg-rose-50 text-rose-600'
-                        : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
-                    } ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
+                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
-                    <span aria-hidden>♥</span>
-                    <span>{item.replyLikeState?.likeCount ?? 0}</span>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill={item.replyLikeState?.liked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" width="13" height="13"><path d="M12 21 4 13C-2 7 6 1 12 7c6-6 14 0 8 6l-8 8Z" /></svg>
                   </button>
                 ) : null}
               </div>
-            </div>
-          </div>
-          <div className="notification-right-actions">
               <div className="notification-meta-actions">
               {smartEntry?.action === 'dock' ? (
               <button
@@ -1563,6 +1556,8 @@ export function NotificationsClient({
               </button>
             ) : <span aria-hidden="true" />}
           </div>
+              </div>
+            </div>
           </div>
         </article>
 
@@ -1691,7 +1686,7 @@ export function NotificationsClient({
         ) : (
           <div className="rounded-[24px] border border-sky-100 bg-white/82 p-10 text-center">
             <p className="text-lg font-black text-brand-950">暂无通知</p>
-            <p className="mt-2 text-sm font-bold text-slate-500">新的回复、点赞、申请、反馈和系统消息会出现在这里。</p>
+            <p className="mt-2 text-sm font-bold text-slate-500">新的回复、点赞、申请、反馈和医务部消息会出现在这里。</p>
           </div>
         )}
       </div>
