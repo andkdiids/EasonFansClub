@@ -91,6 +91,14 @@ async function main(){
             await adminContext.route(publicCover,route=>route.fulfill({contentType:'image/webp',body:fixtureCover}))
             const adminPage=await adminContext.newPage()
             await adminPage.goto(config.baseUrl+'/admin/material-redemptions',{waitUntil:'domcontentloaded',timeout:90000})
+            // Admin is also an authenticated viewer. Close the real reminder
+            // before starting editing; do not force-click through its backdrop.
+            const adminPopup=adminPage.getByRole('dialog',{name:'物料兑换提醒'})
+            await adminPopup.waitFor({state:'visible',timeout:90000})
+            await adminPopup.getByRole('button',{name:'今日不再提醒',exact:true}).click()
+            await adminPopup.waitFor({state:'detached'})
+            await eventually(async()=>await prisma.materialReminderExposure.count({where:{userId:admin.id,materialId:{in:[active.id,upcoming.id]},dismissedAt:{not:null}}})===2)
+            assert.equal(await prisma.materialReminderExposure.count({where:{userId:viewer.id}}),0,'admin close must not affect the other fixture account')
             const item=adminPage.locator('article').filter({has:adminPage.getByRole('heading',{name:prefix+' active',exact:true})})
             await item.getByRole('button',{name:'编辑',exact:true}).click({timeout:90000})
             const settings=adminPage.locator('[aria-label="兑换提醒弹窗设置"]')
