@@ -115,7 +115,8 @@ test('普通用户编辑已审核帖子会开启新的审核周期，管理员�
   assert.match(discoveryHome, /forumNavigationMemory\.get\(viewerScope, sessionKey\)/)
   assert.match(read('lib/forum-discovery-session.ts'), /ttlMs: 120_000/)
   // Only an observed history or same-account confirmed draft-save return may reuse the longer snapshot.
-  assert.match(discoveryHome, /Boolean\(getPostReturnVisit\(\)\) \|\| Boolean\(draftReturn\) \|\| Date\.now\(\) - \(stored\.savedAt \?\? 0\) <= 20_000/)
+  assert.match(discoveryHome, /const returningFromPostOrProfile = Boolean\(getPostReturnVisit\(\) \|\| getPostProfileReturn\(\)\)/)
+  assert.match(discoveryHome, /returningFromPostOrProfile \|\| Boolean\(draftReturn\) \|\| Date\.now\(\) - \(stored\.savedAt \?\? 0\) <= 20_000/)
   const editForm = read('components/PostEditForm.tsx')
   assert.match(editForm, /moderationStatus === 'PENDING'[\s\S]{0,180}notifyForumDiscoveryFeedChanged\(\{ postId, allBoards: true \}\)/)
   assert.match(notifications, /split\(':', 1\)\[0\]/)

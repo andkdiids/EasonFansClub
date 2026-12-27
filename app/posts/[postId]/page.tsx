@@ -1,5 +1,6 @@
 import { historicalStickerSelect, historicalStickerUrl } from '@/lib/sticker-pack-history'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { PostProfileAvatar } from '@/components/PostProfileAvatar'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import type { Prisma } from '@prisma/client'
@@ -36,7 +37,6 @@ import { isSupabaseStorageUrl, profileImageUrl, publicImageUrl } from '@/lib/ima
 import { buildPublicPostWhere as publicPostWhere, getPostModerationAccess, isPublicPostModerationStatus } from '@/lib/post-moderation'
 import { isPostExpired, formatPostExpiry } from '@/lib/post-lifecycle'
 import { prisma } from '@/lib/prisma'
-import { formatUid } from '@/lib/uid'
 import { formatScheduledPostTime } from '@/lib/post-scheduling'
 import { PostScheduleCancelButton } from '@/components/PostScheduleCancelButton'
 import { isRetryableDatabaseConnectionError } from '@/lib/db-timeout'
@@ -1316,20 +1316,20 @@ export default async function PostDetailPage({ params, searchParams }: Readonly<
     .map((reply) => reply.id)
 
   // The author moved to the top bar; level is intentionally not rendered there.
-  const authorProfileHref = isArchivedAuthor ? null : `/user/${formatUid(post.User.uid)}`
+  const authorProfileIdentity = !isArchivedAuthor && !authorLoadFailed ? {id:post.User.id,uid:post.User.uid,name:authorName,avatarUrl:authorAvatar} : null
   const authorBadges = equippedBadgeMap.get(post.User.id) || []
   const authorAvatarNode = <SafeAvatar src={authorAvatar} name={authorName} uid={isArchivedAuthor?undefined:post.User.uid} className="post-detail-author-avatar-image h-full w-full" frameOutset={4} showFrame={!isArchivedAuthor} scene="detail" />
   const authorIdentity = (
     <>
-      {authorProfileHref ? (
-        <Link href={authorProfileHref} className="post-detail-author-avatar" aria-label={`查看 ${authorName} 的主页`}>{authorAvatarNode}</Link>
+      {authorProfileIdentity ? (
+        <PostProfileAvatar identity={authorProfileIdentity} className="post-detail-author-avatar">{authorAvatarNode}</PostProfileAvatar>
       ) : (
         <span className="post-detail-author-avatar">{authorAvatarNode}</span>
       )}
       <UserDisplayName
         name={authorName}
         uid={post.User.uid}
-        href={authorProfileHref || undefined}
+        postProfileCard={authorProfileIdentity || undefined}
         badges={authorBadges}
         badge={authorBadges[0] || null}
         maxDisplay={7}

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { FriendRequestDecision } from '@/components/FriendRequestActions'
 import { observeQuickRelationship, requestQuickRelationship, type QuickRelation } from '@/lib/quick-relationship'
@@ -36,7 +36,7 @@ export function FriendProfileCard({
   viewerId: string
   onClose: () => void
   onMessage?: () => void
-  onNavigate: () => void
+  onNavigate: (event:ReactMouseEvent<HTMLAnchorElement>) => void
   showMessage?: boolean
   unavailableMessage?: string
   loading?: boolean

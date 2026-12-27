@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { DeleteReplyButton, type DeleteCommentResult } from '@/components/DeleteCommentButton'
@@ -12,11 +11,12 @@ import { MentionText, type ReplyMentionView } from '@/components/MentionText'
 import { ReplyForm } from '@/components/ReplyForm'
 import { PostReplyBottomSheet } from '@/components/PostReplyBottomSheet'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { PostProfileAvatar } from '@/components/PostProfileAvatar'
+import { getPostProfileReturn, restoredPostProfileThreads } from '@/lib/post-profile-return'
 import { formatDate } from '@/lib/format'
 import { profileImageUrl } from '@/lib/images'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { publicImageVariantUrl } from '@/lib/image-variants'
-import { formatUid } from '@/lib/uid'
 import { contentImageSrc, splitContentImages } from '@/lib/content-images'
 import {
   canPinPostReply,
@@ -252,7 +252,7 @@ export function PostRepliesSection({
   const [singleCommentConfirmOpen, setSingleCommentConfirmOpen] = useState(false)
   const singleCommentDecisionRef = useRef<((allowed: boolean) => void) | null>(null)
   const activeReplyId = replyTo?.id
-  const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({})
+  const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>(()=>restoredPostProfileThreads(postId))
   const commentsTopRef = useRef<HTMLDivElement | null>(null)
   const navigationReasonRef = useRef<PostReplyNavigationReason>(null)
   const focusScrollKeyRef = useRef<string | null>(null)
@@ -687,6 +687,7 @@ export function PostRepliesSection({
       return
     }
     const focusScrollKey = `${postId}:${focusId}`
+    if(getPostProfileReturn()){focusScrollKeyRef.current=focusScrollKey;return}
     if (focusScrollKeyRef.current === focusScrollKey) return
     let current = replyMap.get(focusId)
     if (!current) return
@@ -824,12 +825,12 @@ export function PostRepliesSection({
     return (
       <div key={reply.id} id={`reply-${reply.id}`} className="min-w-0 scroll-mt-20 py-2">
         <div className="flex min-w-0 items-start gap-2">
-          <Link href={`/user/${formatUid(reply.author.uid)}`} className="avatar-frame-fit-slot grid h-6 w-6 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-[10px] font-black text-white">
+          <PostProfileAvatar identity={{id:reply.author.id,uid:reply.author.uid,name,avatarUrl:avatar}} className="avatar-frame-fit-slot grid h-6 w-6 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-[10px] font-black text-white">
             <SafeAvatar src={avatar} name={name} uid={reply.author.uid} frameOutset={4} scene="comments" />
-          </Link>
+          </PostProfileAvatar>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-              <Link href={`/user/${formatUid(reply.author.uid)}`} className="font-black text-brand-950"><UserDisplayName name={name} uid={reply.author.uid} badges={reply.author.equippedBadges} badge={reply.author.equippedBadge} compact maxDisplay={1} /></Link>
+              <UserDisplayName name={name} uid={reply.author.uid} postProfileCard={{id:reply.author.id,uid:reply.author.uid,name,avatarUrl:avatar}} className="font-black text-brand-950" badges={reply.author.equippedBadges} badge={reply.author.equippedBadge} compact maxDisplay={1} />
               <span className="font-bold text-slate-400">{formatDate(new Date(reply.createdAt))}</span>
               <IpRegionLabel ipRegion={reply.ipRegion} />
             </div>
@@ -909,15 +910,15 @@ export function PostRepliesSection({
     const canShowReviewActions = Boolean(submission && canShowTopicActivityCommentReviewActions({ canReview: canReviewTopicActivity, isV2Activity: topicActivityV2Enabled, status: submission.status, rewardEntryId: submission.rewardEntryId }))
 
     return (
-      <article key={reply.id} id={`reply-${reply.id}`} className="min-w-0 scroll-mt-20">
+      <article key={reply.id} id={`reply-${reply.id}`} data-post-profile-expanded={showAll?reply.id:undefined} className="min-w-0 scroll-mt-20">
         <div className="post-reply-card min-w-0 rounded-xl border p-5 shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-3 text-sm font-bold text-slate-500">
-            <Link href={`/user/${formatUid(reply.author.uid)}`} className="flex min-w-0 items-center gap-2 text-brand-950">
-              <span className="avatar-frame-fit-slot grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
+            <span className="flex min-w-0 items-center gap-2 text-brand-950">
+              <PostProfileAvatar identity={{id:reply.author.id,uid:reply.author.uid,name,avatarUrl:avatar}} className="avatar-frame-fit-slot grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-brand-950 text-white">
                 <SafeAvatar src={avatar} name={name} uid={reply.author.uid} frameOutset={4} scene="comments" />
-              </span>
-              <span><UserDisplayName name={name} uid={reply.author.uid} badges={reply.author.equippedBadges} badge={reply.author.equippedBadge} compact maxDisplay={1} /></span>
-            </Link>
+              </PostProfileAvatar>
+              <span><UserDisplayName name={name} uid={reply.author.uid} postProfileCard={{id:reply.author.id,uid:reply.author.uid,name,avatarUrl:avatar}} badges={reply.author.equippedBadges} badge={reply.author.equippedBadge} compact maxDisplay={1} /></span>
+            </span>
             {reply.isPinned ? <span className="rounded bg-sky-50 px-2 py-1 text-xs font-black text-brand-700">置顶</span> : null}
             <span>{reply.parentId === null && reply.floorNumber !== null ? `${reply.floorNumber}楼 · ` : ''}{formatDate(new Date(reply.createdAt))}</span>
             <IpRegionLabel ipRegion={reply.ipRegion} />
@@ -1011,7 +1012,7 @@ export function PostRepliesSection({
 
   return (
     <>
-    <section id={`post-comments-${postId}`} className="post-replies-section min-w-0 max-w-full scroll-mt-16 space-y-3">
+    <section id={`post-comments-${postId}`} data-post-profile-replies className="post-replies-section min-w-0 max-w-full scroll-mt-16 space-y-3">
       {topicCommentTab !== 'PLATFORM' && currentUserId && canInteract && !replyTo ? (
         <div id={`post-primary-composer-${postId}`} data-post-primary-composer={postId}>
           {!topicRootComposerUnlocked ? (

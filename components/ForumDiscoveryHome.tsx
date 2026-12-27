@@ -13,6 +13,7 @@ import { isMobileForumTab, MOBILE_FORUM_TABS, type MobileForumTab, useForumDisco
 import swipeStyles from '@/components/ForumDiscoverySwipe.module.css'
 import { ForumFishModePostRow, type FishModeOpenOptions } from '@/components/ForumFishModePostRow'
 import { ForumFishModePreview } from '@/components/ForumFishModePreview'
+import { getPostProfileFishSource,getPostProfileReturn } from '@/lib/post-profile-return'
 import {
   FORUM_DISCOVERY_FEED_CHANGED_EVENT,
   clearLegacyForumSnapshots,
@@ -378,6 +379,9 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
       setFishPreviewPostId(null)
       setFishPreviewFocusComments(false)
       if (readFishPreviewId(window.location.hash)) {
+        // The client first hydrates with the default presentation. Do not
+        // erase a verified same-tab fish preview before its preference loads.
+        if(getPostProfileFishSource() && window.matchMedia('(min-width: 768px)').matches){setPresentationPreference('fish');return}
         fishPreviewHistoryRef.current = false
         window.history.replaceState(window.history.state, '', currentUrlWithoutFishPreview())
       }
@@ -390,7 +394,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
         setFishPreviewPostId(null)
         setFishPreviewFocusComments(false)
       } else if (postsRef.current.length && postsRef.current.some((post) => post.id === postId)) {
-        fishPreviewHistoryRef.current = false
+        fishPreviewHistoryRef.current = Boolean(getPostProfileFishSource()?.fishHistory)
         setFishActivePostId(postId)
         setFishPreviewPostId(postId)
         setFishPreviewFocusComments(false)
@@ -406,7 +410,7 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
     initializedFishHashRef.current = true
     const postId = readFishPreviewId(window.location.hash)
     if (postId && posts.some((post) => post.id === postId)) {
-      fishPreviewHistoryRef.current = false
+      fishPreviewHistoryRef.current = Boolean(getPostProfileFishSource()?.fishHistory)
       setFishActivePostId(postId)
       setFishPreviewPostId(postId)
     }
@@ -421,11 +425,11 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
   useEffect(() => {
     if (!isDesktop || presentationMode !== 'fish') return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector('.friend-profile-card-layer')) return
       const target = event.target
       if (target instanceof HTMLElement) {
         const tagName = target.tagName.toLowerCase()
-        if (tagName === 'input' || tagName === 'textarea' || tagName === 'select' || target.isContentEditable || target.closest('[contenteditable="true"]')) return
+        if (tagName === 'input' || tagName === 'textarea' || tagName === 'select' || target.isContentEditable || target.closest('[contenteditable="true"],.ecfc-post-profile-avatar-trigger,.ecfc-post-profile-name-trigger')) return
       }
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
 
@@ -547,13 +551,14 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
       draftReturnScroll.current = pendingTabScroll.current.y
       pendingTabScroll.current = null
     }
-    const bookmarked = getPostReturnVisit() ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
+    const returningFromPostOrProfile = Boolean(getPostReturnVisit() || getPostProfileReturn())
+    const bookmarked = returningFromPostOrProfile ? forumNavigationMemory.get(viewerScope, 'return:' + sessionKey) : undefined
     const preview = pendingMobilePreview.current
     const moved = preview?.url === discoveryReturnTo && preview.generation === memoryGeneration.current ? preview.session : undefined
     pendingMobilePreview.current = null
     const stored = bookmarked ?? moved ?? forumNavigationMemory.get(viewerScope, sessionKey)
     recentRecommendedPostIdsRef.current = stored?.recentRecommendedPostIds || []
-    const canRestoreStoredFeed = stored && (Boolean(moved) || Boolean(getPostReturnVisit()) || Boolean(draftReturn) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
+    const canRestoreStoredFeed = stored && (Boolean(moved) || returningFromPostOrProfile || Boolean(draftReturn) || Date.now() - (stored.savedAt ?? 0) <= 20_000) && (mode !== 'recommend' || typeof stored.feedSeed === 'string')
     if (canRestoreStoredFeed) {
       const restoredPosts = viewerScope.startsWith('viewer:') ? stored.posts.map((post) => {
         const projection = restoreWarmPublicBadgeEquipment(viewerScope.slice(7), post.author.uid, stored.savedAt)
@@ -849,6 +854,11 @@ export function ForumDiscoveryHome({ showDesktopRefresh = false, viewerScope, in
 
   const rememberBeforeOpenRef = useRef(rememberFeedOnDeparture)
   useLayoutEffect(() => { rememberBeforeOpenRef.current = rememberFeedOnDeparture })
+  useEffect(()=>{
+    const remember=()=>rememberBeforeOpenRef.current()
+    window.addEventListener('ecfc:post-profile-departure',remember)
+    return ()=>window.removeEventListener('ecfc:post-profile-departure',remember)
+  },[])
   const openPost = useCallback((postId: string) => {
     rememberBeforeOpenRef.current()
     router.push(postDetailHref(postId, discoveryReturnTo), { scroll: false })
