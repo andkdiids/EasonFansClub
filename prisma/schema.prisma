@@ -4231,6 +4231,8 @@ model PharmacyCampaign {
   CollectionRewardBadge      Badge?                       @relation("PharmacyCampaignCollectionReward", fields: [collectionRewardBadgeId], references: [id], onDelete: SetNull)
   PharmacyPrize              PharmacyPrize[]
   PharmacyDraw               PharmacyDraw[]
+  PharmacyRankingDrawBatch   PharmacyRankingDrawBatch[]
+  PharmacyRankingPeriod      PharmacyRankingPeriod?
   PharmacyDuplicateInventory PharmacyDuplicateInventory[]
   PharmacyRecycleLog         PharmacyRecycleLog[]
   PharmacyUserCampaignState  PharmacyUserCampaignState[]
@@ -4270,6 +4272,7 @@ model PharmacyDraw {
   campaignId            String
   prizeId               String?
   idempotencyKey        String
+  rankingOrdinal        Int?
   drawAt                DateTime               @default(now())
   campaignTitle         String                 @db.VarChar(191)
   drawCost              Int
@@ -4300,9 +4303,101 @@ model PharmacyDraw {
   PointLogs             PointLog[]             @relation("PharmacyDrawPointLogs")
 
   @@unique([userId, idempotencyKey])
+  @@unique([userId, campaignId, rankingOrdinal])
   @@index([campaignId, drawAt])
   @@index([userId, campaignId, drawAt])
   @@index([prizeId, drawAt])
+}
+
+model PharmacyRankingDrawBatch {
+  id           String           @id @default(cuid())
+  campaignId   String
+  userId       String
+  firstOrdinal Int
+  drawCount    Int
+  drawIds      Json
+  createdAt    DateTime         @default(now())
+  processedAt  DateTime?
+  Campaign     PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  User         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, campaignId, firstOrdinal], map: "PharmacyRankingDrawBatch_order_key")
+  @@index([processedAt, createdAt], map: "PharmacyRankingDrawBatch_pending_idx")
+  @@index([campaignId])
+}
+
+model PharmacyRankingPeriod {
+  campaignId       String           @id
+  title            String           @db.VarChar(191)
+  coverUrl         String?          @db.Text
+  startsAt         DateTime?
+  endsAt           DateTime?
+  targetEvidence   String           @db.VarChar(32)
+  targets          Json
+  ruleVersion      Int
+  pointBands       Json
+  backfillComplete Boolean          @default(false)
+  sealedAt         DateTime?
+  createdAt        DateTime         @default(now())
+  Campaign         PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  Participants     PharmacyRankingUserPeriod[]
+  Settlements      PharmacyRankingSettlement[]
+
+  @@index([sealedAt, endsAt])
+}
+
+model PharmacyRankingUserPeriod {
+  campaignId        String
+  userId            String
+  state             Json
+  evidence          String                @db.VarChar(32)
+  actualDraws       Int
+  cost              BigInt
+  collected         Int
+  completionOrdinal Int?
+  completedAt       DateTime?
+  firstDrawAt       DateTime?
+  lastDrawAt        DateTime?
+  fortuneScore      Int?
+  blackScore        Int?
+  updatedAt         DateTime              @updatedAt
+  Period            PharmacyRankingPeriod @relation(fields: [campaignId], references: [campaignId], onDelete: Restrict)
+  User              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, userId])
+  @@index([campaignId, fortuneScore, completedAt, userId], map: "PharmacyRankUser_fortune_idx")
+  @@index([campaignId, blackScore, userId], map: "PharmacyRankUser_black_idx")
+  @@index([userId, campaignId], map: "PharmacyRankUser_owner_idx")
+}
+
+model PharmacyRankingSettlement {
+  campaignId String
+  kind String @db.VarChar(16)
+  userId String
+  score Int
+  rank Int
+  points Int
+  collected Int
+  complete Boolean
+  achievedAt DateTime
+  settledAt DateTime
+  ruleVersion Int
+  Period PharmacyRankingPeriod @relation(fields: [campaignId], references: [campaignId], onDelete: Restrict)
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, kind, userId])
+  @@index([campaignId, kind, rank, achievedAt, userId], map: "PharmacyRankSettlement_board_idx")
+  @@index([kind, userId, campaignId], map: "PharmacyRankSettlement_total_idx")
+}
+
+model PharmacyRankingPointPolicy {
+  version Int @id
+  pointBands Json
+  effectiveAt DateTime
+  createdAt DateTime @default(now())
+  createdById String
+
+  @@index([effectiveAt, version])
 }
 
 model PharmacyUserCampaignState {
@@ -5732,6 +5827,9 @@ model User {
   GrowthTaskCompletion                                   GrowthTaskCompletion[]
   GrowthWeeklyMilestoneClaim                             GrowthWeeklyMilestoneClaim[]
   PharmacyDraws                                          PharmacyDraw[]
+  PharmacyRankingDrawBatches                              PharmacyRankingDrawBatch[]
+  PharmacyRankingUserPeriods                              PharmacyRankingUserPeriod[]
+  PharmacyRankingSettlements                              PharmacyRankingSettlement[]
   PharmacyUserCampaignState                              PharmacyUserCampaignState[]
   PharmacyDuplicateInventories                           PharmacyDuplicateInventory[]
   PharmacyRecycleLogs                                    PharmacyRecycleLog[]

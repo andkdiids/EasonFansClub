@@ -1,4 +1,6 @@
 import { ANGEL_GIFT_PROBABILITY_TOTAL, parseAngelGiftProbability } from '@/lib/angel-gift-probability'
+import { captureNewPharmacyRankingPeriod } from '@/lib/pharmacy-ranking-projection'
+import { beginRankingTargetMutation, finishRankingTargetMutation, rankingPeriodHasStarted, type RankingTargetMutation } from '@/lib/pharmacy-ranking-target-guard'
 import { randomInt, randomUUID } from 'node:crypto'
 import { Prisma, type PharmacyCampaignStatus, type PharmacyDrawResultType, type PharmacyPrizeType } from '@prisma/client'
 import { createAdminActionAudit, adminAuditOperations } from '@/lib/admin-audit'
@@ -33,6 +35,7 @@ export type PharmacyErrorCode =
   | 'INVALID_PROBABILITY'
   | 'INVALID_PROBABILITY_TOTAL'
   | 'PRIZE_POOL_CHANGED'
+  | 'RANKING_TARGET_CONFIRMATION_REQUIRED'
   | 'CAMPAIGN_NOT_FOUND'
   | 'CAMPAIGN_NOT_ACTIVE'
   | 'CAMPAIGN_DRAFT'
@@ -611,9 +614,13 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     const cdVisual = readCdVisual(campaign.cdVisual)
     const dateKey = getBeijingDateKey(now)
     const { start, end } = getShanghaiDayRange(now)
+    // The ordered capture is dark until its additive schema and history pipeline are ready.
+    // Existing user/campaign locks serialize count and result insertion, including across devices.
+    const rankingCapture = process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1'
+    if (rankingCapture && await captureNewPharmacyRankingPeriod(tx, campaign) === 'SEALED') throw new PharmacyError('CAMPAIGN_ENDED', '该主题已经结束', 409)
     const [todayCount, totalCount] = await Promise.all([
       campaign.dailyDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id, drawAt: { gte: start, lt: end } } }),
-      campaign.totalDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),
+      campaign.totalDrawLimit === null && !rankingCapture ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),
     ])
     if (campaign.dailyDrawLimit !== null && todayCount + drawCount > campaign.dailyDrawLimit) throw new PharmacyError('DAILY_LIMIT_REACHED', '今日剩余执药次数不足，无法完成本次执药。', 409, { current: todayCount, requested: drawCount, limit: campaign.dailyDrawLimit, dateKey })
     if (campaign.totalDrawLimit !== null && totalCount + drawCount > campaign.totalDrawLimit) throw new PharmacyError('TOTAL_LIMIT_REACHED', '本期剩余执药次数不足，无法完成本次执药。', 409, { current: totalCount, requested: drawCount, limit: campaign.totalDrawLimit })
@@ -651,6 +658,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
           campaignId: campaign.id,
           prizeId: selected.id,
           idempotencyKey: keys[index],
+          ...(rankingCapture ? { rankingOrdinal: totalCount + index + 1 } : {}),
           drawAt: now,
           campaignTitle: campaign.title,
           drawCost: campaign.drawCost,
@@ -714,6 +722,12 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     if (campaign.pityEnabled || state) {
       await tx.pharmacyUserCampaignState.upsert({ where: { userId_campaignId: { userId: input.userId, campaignId: campaign.id } }, update: { pityCount }, create: { userId: input.userId, campaignId: campaign.id, pityCount } })
     }
+    // Insert only after every original result/ledger/grant has succeeded. Rollbacks and retries
+    // cannot publish an event. The async projector must claim this event idempotently.
+    if (rankingCapture) await tx.pharmacyRankingDrawBatch.create({ data: {
+      userId: input.userId, campaignId: campaign.id, firstOrdinal: totalCount + 1,
+      drawCount, drawIds: rows.map(row => row.id),
+    } })
     return { rows, duplicateRequest: false, balance: currentBalance, duplicateRequired: campaign.duplicateRecycleRequired, campaignId: campaign.id }
   }, { maxWait: 12000, timeout: 30000 })
 
@@ -1445,6 +1459,19 @@ async function validateCollectionRewardBadge(tx: Prisma.TransactionClient, campa
   if (member) throw new PharmacyError('INVALID_CAMPAIGN_CONFIG', '全收集奖励勋章不能同时作为本主题成员')
 }
 
+async function verifyRankingTargetMutation(tx:Prisma.TransactionClient,context:RankingTargetMutation|null,operatorId:string,operation:string,confirmation:unknown){
+  const impact=await finishRankingTargetMutation(tx,context,operatorId,operation)
+  if(!impact)return
+  const unavailable=impact.unavailable===null?'历史目标证据不完整，无法确认全部目标。':impact.unavailable?'原目标中有 '+impact.unavailable+' 枚将不再出现在启用奖池，部分用户可能无法继续集齐。':'原目标仍保留。'
+  const message='本期已开始。此操作新增 '+impact.added+'、移除 '+impact.removed+'、调整 '+impact.changed+' 枚收藏目标。'+unavailable+' 已冻结的收藏标准和已锁定成绩不会改变。是否确认继续？'
+  if(typeof confirmation!=='string'||confirmation!==impact.confirmation)throw new PharmacyError('RANKING_TARGET_CONFIRMATION_REQUIRED',message,409,{confirmation:impact.confirmation,added:impact.added,removed:impact.removed,changed:impact.changed,unavailable:impact.unavailable,evidence:impact.evidence})
+  await createAdminActionAudit(tx,{operatorId,action:'UPDATE_SETTING',operationType:adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE,targetType:'PHARMACY_CAMPAIGN',targetId:context!.campaignId,metadata:{scope:'RANKING_TARGET_CHANGE',operation,confirmed:true,evidence:impact.evidence,unavailable:impact.unavailable,before:impact.before,next:impact.next,frozen:impact.frozen} as Prisma.InputJsonValue})
+}
+
+async function captureStartedRankingPeriod(tx:Prisma.TransactionClient,campaign:Parameters<typeof beginRankingTargetMutation>[1],activationBoundary?:Date){
+  if(process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED==='1'&&rankingPeriodHasStarted(campaign,new Date()))await captureNewPharmacyRankingPeriod(tx,campaign,activationBoundary)
+}
+
 async function createPharmacyPrizesInTransaction(
   tx: Prisma.TransactionClient,
   operatorId: string,
@@ -1471,6 +1498,7 @@ export async function createPharmacyCampaign(input: { operatorId: string; data: 
     const campaign = await tx.pharmacyCampaign.create({ data: { ...data, createdById: input.operatorId, updatedById: input.operatorId } })
     await createPharmacyPrizesInTransaction(tx, input.operatorId, campaign, prizes)
     await validateCollectionRewardBadge(tx, campaign.id, data.collectionRewardBadgeId)
+    await captureStartedRankingPeriod(tx,campaign,new Date())
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_CAMPAIGN_CREATE, targetType: 'PHARMACY_CAMPAIGN', targetId: campaign.id, targetTitle: campaign.title, metadata: { status: campaign.status, drawCost: campaign.drawCost, prizeCount: prizes.length } as Prisma.InputJsonValue })
     return campaign
   })
@@ -1482,9 +1510,15 @@ export async function updatePharmacyCampaign(input: { operatorId: string; campai
     const current = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId } })
     if (!current) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
     const data = normalizePharmacyCampaignInput(input.data, current)
+    await captureStartedRankingPeriod(tx,current)
+    if (process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1') {
+      const ranking = await tx.pharmacyRankingPeriod.findUnique({where:{campaignId:current.id},select:{sealedAt:true}})
+      if (ranking?.sealedAt && effectivePharmacyCampaignStatus(data, new Date()) !== 'ENDED') throw new PharmacyError('CAMPAIGN_ENDED', '该主题的歷史榜單已封存，不能重新开放执药', 409)
+    }
     await validateCollectionRewardBadge(tx, current.id, data.collectionRewardBadgeId)
     const updated = await tx.pharmacyCampaign.update({ where: { id: current.id }, data: { ...data, updatedById: input.operatorId } })
     if (updated.status === 'ACTIVE' || updated.status === 'SCHEDULED') await getEnabledPrizePool(tx, updated.id)
+    await captureStartedRankingPeriod(tx,updated,rankingPeriodHasStarted(current,new Date())?undefined:new Date())
     const operationType = current.status !== updated.status ? adminAuditOperations.ANGEL_GIFT_CAMPAIGN_STATUS : adminAuditOperations.ANGEL_GIFT_CAMPAIGN_UPDATE
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType, targetType: 'PHARMACY_CAMPAIGN', targetId: updated.id, targetTitle: updated.title, metadata: { fromStatus: current.status, toStatus: updated.status, drawCost: updated.drawCost } as Prisma.InputJsonValue })
     return updated
@@ -1522,31 +1556,36 @@ export async function setPharmacyCdVisual(input: { operatorId: string; campaignI
   })
 }
 
-export async function createPharmacyPrize(input: { operatorId: string; campaignId: string; data: Record<string, unknown> }) {
+export async function createPharmacyPrize(input: { operatorId: string; campaignId: string; data: Record<string, unknown>; rankingConfirmation?: unknown }) {
   const data = normalizePrizeInput(input.data)
   return prisma.$transaction(async (tx) => {
     await lockCampaign(tx, input.campaignId)
     const campaign = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId } })
     if (!campaign) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
     await assertPrizeBadgesAndUniqueness(tx, campaign.id, [data])
+    const ranking=await beginRankingTargetMutation(tx,campaign)
     const prize = await tx.pharmacyPrize.create({ data: { campaignId: input.campaignId, ...data } })
+    await verifyRankingTargetMutation(tx,ranking,input.operatorId,'CREATE_PRIZE',input.rankingConfirmation)
     if (campaign.status === 'ACTIVE' || campaign.status === 'SCHEDULED') await getEnabledPrizePool(tx, campaign.id)
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE, targetType: 'PHARMACY_PRIZE', targetId: prize.id, targetTitle: data.name, metadata: { campaignId: campaign.id, type: data.type, badgeId: data.badgeId, weight: data.weight, rewardAmount: data.rewardAmount } as Prisma.InputJsonValue })
     return prize
   })
 }
 
-export async function createPharmacyPrizes(input: { operatorId: string; campaignId: string; data: Record<string, unknown> }) {
+export async function createPharmacyPrizes(input: { operatorId: string; campaignId: string; data: Record<string, unknown>; rankingConfirmation?: unknown }) {
   const prizes = normalizePrizeInputs(input.data)
   return prisma.$transaction(async (tx) => {
     await lockCampaign(tx, input.campaignId)
-    const campaign = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId }, select: { id: true, title: true, status: true } })
+    const campaign = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId } })
     if (!campaign) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
-    return createPharmacyPrizesInTransaction(tx, input.operatorId, campaign, prizes)
+    const ranking=await beginRankingTargetMutation(tx,campaign)
+    const created=await createPharmacyPrizesInTransaction(tx, input.operatorId, campaign, prizes)
+    await verifyRankingTargetMutation(tx,ranking,input.operatorId,'CREATE_PRIZES',input.rankingConfirmation)
+    return created
   })
 }
 
-export async function savePharmacyPrizeProbabilities(input: { operatorId: string; campaignId: string; rows: unknown }) {
+export async function savePharmacyPrizeProbabilities(input: { operatorId: string; campaignId: string; rows: unknown; rankingConfirmation?: unknown }) {
   if (!Array.isArray(input.rows) || !input.rows.length) throw new PharmacyError('INVALID_PROBABILITY', '请提交完整奖池')
   const requested = new Map<string, { units: number; weight: number; enabled: boolean }>()
   let total = 0
@@ -1563,8 +1602,9 @@ export async function savePharmacyPrizeProbabilities(input: { operatorId: string
   return prisma.$transaction(async (tx) => {
     // Serialize with draws, prize edits, and other probability saves.
     await lockCampaign(tx, input.campaignId)
-    const campaign = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId }, select: { id: true, title: true } })
+    const campaign = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId } })
     if (!campaign) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
+    const ranking=await beginRankingTargetMutation(tx,campaign)
     const current = await tx.pharmacyPrize.findMany({ where: { campaignId: campaign.id }, select: { id: true, weight: true, enabled: true } })
     if (current.length !== requested.size || current.some((row) => {
       const next = requested.get(row.id)
@@ -1580,6 +1620,7 @@ export async function savePharmacyPrizeProbabilities(input: { operatorId: string
       await tx.pharmacyPrize.update({ where: { id: row.id }, data: { weight, enabled: weight > 0 } })
     }
     await getEnabledPrizePool(tx, campaign.id)
+    await verifyRankingTargetMutation(tx,ranking,input.operatorId,'PROBABILITY',input.rankingConfirmation)
     if (changed.length) await createAdminActionAudit(tx, {
       operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE,
       targetType: 'PHARMACY_CAMPAIGN', targetId: campaign.id, targetTitle: campaign.title,
@@ -1589,7 +1630,7 @@ export async function savePharmacyPrizeProbabilities(input: { operatorId: string
   })
 }
 
-export async function updatePharmacyPrize(input: { operatorId: string; prizeId: string; data: Record<string, unknown> }) {
+export async function updatePharmacyPrize(input: { operatorId: string; prizeId: string; data: Record<string, unknown>; rankingConfirmation?: unknown }) {
   return prisma.$transaction(async (tx) => {
     const target = await tx.pharmacyPrize.findUnique({ where: { id: input.prizeId }, select: { id: true, campaignId: true } })
     if (!target) throw new PharmacyError('INVALID_PRIZE', '奖品不存在', 404)
@@ -1598,21 +1639,25 @@ export async function updatePharmacyPrize(input: { operatorId: string; prizeId: 
     if (!current) throw new PharmacyError('INVALID_PRIZE', '奖品不存在', 404)
     const data = normalizePrizeInput(input.data.metadataOnly === true ? { ...input.data, weight: current.weight, enabled: current.enabled } : input.data)
     await assertPrizeBadgesAndUniqueness(tx, current.campaignId, [data], current.id)
+    const ranking=await beginRankingTargetMutation(tx,current.Campaign)
     const updated = await tx.pharmacyPrize.update({ where: { id: current.id }, data })
+    await verifyRankingTargetMutation(tx,ranking,input.operatorId,'UPDATE_PRIZE',input.rankingConfirmation)
     if (current.Campaign.status === 'ACTIVE' || current.Campaign.status === 'SCHEDULED') await getEnabledPrizePool(tx, current.campaignId)
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE, targetType: 'PHARMACY_PRIZE', targetId: updated.id, targetTitle: data.name, metadata: { campaignId: current.campaignId, type: data.type, weight: data.weight, rewardAmount: data.rewardAmount } as Prisma.InputJsonValue })
     return updated
   })
 }
 
-export async function disablePharmacyPrize(input: { operatorId: string; prizeId: string }) {
+export async function disablePharmacyPrize(input: { operatorId: string; prizeId: string; rankingConfirmation?: unknown }) {
   return prisma.$transaction(async (tx) => {
     const target = await tx.pharmacyPrize.findUnique({ where: { id: input.prizeId }, select: { id: true, campaignId: true } })
     if (!target) throw new PharmacyError('INVALID_PRIZE', '奖品不存在', 404)
     await lockCampaign(tx, target.campaignId)
     const current = await tx.pharmacyPrize.findUnique({ where: { id: input.prizeId }, include: { Campaign: true } })
     if (!current) throw new PharmacyError('INVALID_PRIZE', '奖品不存在', 404)
+    const ranking=await beginRankingTargetMutation(tx,current.Campaign)
     const updated = await tx.pharmacyPrize.update({ where: { id: current.id }, data: { enabled: false, weight: 0 } })
+    await verifyRankingTargetMutation(tx,ranking,input.operatorId,'DISABLE_PRIZE',input.rankingConfirmation)
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE, targetType: 'PHARMACY_PRIZE', targetId: current.id, targetTitle: current.name, reason: '停用奖品以保留历史开奖快照', metadata: { campaignId: current.campaignId, softDeleted: true } as Prisma.InputJsonValue })
     if (current.Campaign.status === 'ACTIVE' || current.Campaign.status === 'SCHEDULED') {
       try {
