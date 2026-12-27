@@ -45,9 +45,9 @@ test('observation admits at most two actual transactions, skips overload without
   const db={
     $transaction:async (op:(tx:unknown)=>Promise<number>,options:unknown)=>{
       entered++
-      assert.deepEqual(options,{maxWait:250,timeout:1000})
+      assert.deepEqual(options,{maxWait:250,timeout:1000,isolationLevel: 'ReadCommitted'})
       await gate
-      return op({mediaObjectInventory:{createMany:async()=>({count:rows.length}),findMany:async()=>rows}})
+      return op({$queryRaw:async()=>rows,mediaObjectInventory:{createMany:async()=>{throw new Error('immutable replay must not insert')}}})
     }
   } as unknown as Parameters<typeof observe>[0]
   const first=observe(db,owner,family,fixture()),second=observe(db,owner,family,fixture())
@@ -64,7 +64,7 @@ test('caller deadline does not free blocked transaction admission slots',async()
   const rows=buildContentImageInventoryRows(owner,family,fixture())
   const db={$transaction:async (op:(tx:unknown)=>Promise<number>)=>{
     entered++;await gate
-    return op({mediaObjectInventory:{createMany:async()=>({count:rows.length}),findMany:async()=>rows}})
+    return op({$queryRaw:async()=>rows,mediaObjectInventory:{createMany:async()=>{throw new Error('immutable replay must not insert')}}})
   }} as unknown as Parameters<typeof observe>[0]
   const start=Date.now()
   const first=observe(db,owner,family,fixture()),second=observe(db,owner,family,fixture())

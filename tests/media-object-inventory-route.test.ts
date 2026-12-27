@@ -17,9 +17,9 @@ const fixtureDb={
   siteSetting:{findUnique:async()=>null},
   $transaction:async (op:(tx:unknown)=>Promise<unknown>)=>{
     if(failInventory)throw Error('synthetic inventory failure')
-    return op({mediaObjectInventory:{
+    return op({$queryRaw:async (_query:TemplateStringsArray,familyId:string)=>writes.filter(row=>row.familyId===familyId),mediaObjectInventory:{
       createMany:async ({data}:{data:InventoryRow[]})=>{writes.push(...data);return {count:data.length}},
-      findMany:async ()=>writes,
+
     }})
   },
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { PrismaClient } from '@prisma/client'
+import type { MediaObjectInventory, PrismaClient } from '@prisma/client'
 
 /** Storage acknowledgement captured by the actual server-side uploader.
  * No client URLs, keys or claimed MIME values are accepted by this function.
@@ -50,8 +50,20 @@ type InventoryDb = Pick<PrismaClient,'$transaction'>
 export async function recordContentImageInventory(db:InventoryDb, ownerId:string, familyId:string, observations:readonly MediaUploadObservation[]) {
   const rows=buildContentImageInventoryRows(ownerId,familyId,observations)
   return db.$transaction(async tx=>{
-    await tx.mediaObjectInventory.createMany({data:rows,skipDuplicates:true})
-    const stored=await tx.mediaObjectInventory.findMany({where:{id:{in:rows.map(r=>r.id)}}})
+    // Existing immutable families only need a current shared read. Do not
+    // replay INSERT IGNORE against their unique keys: a held exclusive lock
+    // can leave the driver waiting past the interactive transaction timeout.
+    // NOWAIT fails closed at the lock itself while concurrent readers coexist.
+    const readFamily=()=>tx.$queryRaw<MediaObjectInventory[]>`
+      SELECT id,familyId,backend,bucket,region,objectKey,sha256,bytes,contentType,producer,role,observedAt
+      FROM MediaObjectInventory WHERE familyId=${familyId} FOR SHARE NOWAIT
+    `
+    let stored=await readFamily()
+    if(stored.length===0){
+      await tx.mediaObjectInventory.createMany({data:rows,skipDuplicates:true})
+      stored=await readFamily()
+    }
+    if(stored.length!==rows.length)throw new Error('CONTENT_MEDIA_OBSERVATION_CONFLICT')
     const byId=new Map(stored.map(r=>[r.id,r]))
     // Duplicates are only valid if the immutable stored proof is identical.
     // No overwrite, partial family, or hash collision may be accepted.
@@ -60,7 +72,7 @@ export async function recordContentImageInventory(db:InventoryDb, ownerId:string
       if (!found || Object.entries(row).some(([k,v])=>found[k as keyof typeof row]!==v)) throw new Error('CONTENT_MEDIA_OBSERVATION_CONFLICT')
     }
     return rows.length
-  },{maxWait:250,timeout:1000})
+  },{maxWait:250,timeout:1000,isolationLevel: 'ReadCommitted'})
 }
 
 /** Only best-effort observation, never a new bottleneck for publishing.
