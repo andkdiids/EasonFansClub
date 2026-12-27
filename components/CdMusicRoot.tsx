@@ -1,4 +1,5 @@
 'use client'
+import { registerVoiceMusicBridge,retireVoiceMedia,voiceMusicUserAction,type VoiceMusicBridge } from '@/lib/voice-media-session'
 import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useCallback,type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
@@ -27,6 +28,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const legacyVolume=useRef<number|null>(null)
   const played=useRef<number|null>(null)
   const [cue]=useState(createCdAudio)
+  const voiceBridgeRef=useRef<VoiceMusicBridge>({suspend:()=>undefined})
   const bridge=useRef<Driver|null>(null)
   const seq=useRef(0)
   const latest=useRef(0)
@@ -84,6 +86,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const retired=useRef(false)
   useEffect(()=>{
     const retire=()=>{
+      retireVoiceMedia()
       retired.current=true
       latest.current=++seq.current
       setLoading(null)
@@ -114,6 +117,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   },[music.muted,cue])
   const requestLoad=async(campaignId:string,prize:CdPrize,audible:boolean,from?:CdDeckPoint)=>{
     if(retired.current||!prize.badgeId)return false
+    voiceMusicUserAction(true)
     current.current.prepareExternalMedia?.()
     const serial=++seq.current;latest.current=serial
     // Seat the visible disc immediately. The previous authorized lease stays
@@ -134,7 +138,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     if(retired.current)return
     if(state.state==='empty'&&selection.current){void requestLoad(selection.current.campaignId,selection.current.prize,false);return}
     if(state.serial===serial){
-      if(state.state==='paused'||state.state==='blocked'||state.state==='error'){void driver.resume(serial);return}
+      if(state.state==='paused'||state.state==='blocked'||state.state==='error'){voiceMusicUserAction(true);void driver.resume(serial);return}
       if(state.state==='ended'&&selection.current){
         void requestLoad(selection.current.campaignId,selection.current.prize,false)
         return
@@ -144,6 +148,7 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
     if(driver.activeSnapshot().serial===serial && driver.activeDetails() && selection.current?.serial===serial)activeDisc.current=selection.current
   }
   const eject=()=>{
+    voiceMusicUserAction(false)
     latest.current=++seq.current
     setLoading(null)
     selection.current=null;activeDisc.current=null
@@ -204,12 +209,30 @@ function useCdRootState(viewerId:string,scope:string,owned:React.MutableRefObjec
   const playback:CdDeckPlayback|undefined=serial&&ready?.serial===serial?{
     serial,title:played.current===serial?(state.title??ready.title):undefined,
     elapsed:state.serial===serial?progress.elapsed:0,duration:state.serial===serial?progress.duration:0,sampleLevels,volume,
-    muted:music.muted,requestStop:value=>{driver.stop(value);setProgress(p=>({...p,elapsed:0}))},
+    muted:music.muted,requestStop:value=>{voiceMusicUserAction(false);driver.stop(value);setProgress(p=>({...p,elapsed:0}))},
     requestVolume:value=>{setVolume(value);const audio=current.current.audioRef.current;if(audio&&owned.current?.audio===audio)audio.volume=value},requestMute:()=>current.current.toggleMuted(),
     autoplay:true,state:state.serial===serial&&state.state==='playing'?'playing':
       state.state==='empty'||state.serial===serial&&['paused','blocked','error','ended'].includes(state.state)?'paused':'ready',
-    requestPlay,requestPause:value=>driver.pause(value)
+    requestPlay,requestPause:value=>{voiceMusicUserAction(false);return driver.pause(value)}
   }:undefined
+  voiceBridgeRef.current={suspend:()=>{
+    const pending=driver.pendingSnapshot()?.serial??pendingRef.current
+    if(pending!==null&&pending!==undefined){
+      latest.current=++seq.current;driver.cancelPending(pending);setLoading(null);cue.stopTransport(pending)
+      if(driver.activeSnapshot().serial===null){selection.current=null;setReady(null);ejectTray()}
+      else restoreConfirmed()
+    }
+    const audio=current.current.audioRef.current,active=driver.activeSnapshot()
+    if(!audio||owned.current?.audio!==audio)return undefined
+    if(active.state!=='playing'||active.serial===null||audio.paused||audio.ended)return null
+    const serial=active.serial,source=audio.currentSrc
+    if(!driver.pause(serial))return null
+    return {resume:async stillCurrent=>{
+      if(!stillCurrent()||current.current.audioRef.current!==audio||audio.currentSrc!==source||driver.activeSnapshot().serial!==serial||driver.activeSnapshot().state!=='paused'||audio.ended)return
+      await driver.resume(serial)
+    }}
+  }}
+  useEffect(()=>registerVoiceMusicBridge({suspend:()=>voiceBridgeRef.current.suspend()},10),[])
   return {transport,expanded,setExpanded,requestLoad,eject,playback,cue,loadingAudio:pendingSerial!==null&&pendingSerial===serial}
 }
 function RootSurface({children,viewerId,scope,owned,legacy}:{children:ReactNode;viewerId:string;scope:string;owned:React.MutableRefObject<Observer|null>;legacy:React.MutableRefObject<(()=>void)|null>}){

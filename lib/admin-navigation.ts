@@ -19,6 +19,8 @@ export const adminNavigationGroups: readonly AdminNavigationGroup[] = [
     title: '用户管理',
     desc: '维护用户账号与默认资料资源。',
     items: [
+      { href: '/admin/voice-comments', title: '語音評論管理', desc: '語音小黑屋、成長權限配置及真實語音統計。' },
+      { href: '/admin/voice-comments/reports', title: '語音舉報審核', desc: '獨立語音舉報工單與受限證據人工審核。' },
       { href: '/admin/users', title: '用户管理', desc: '管理用户状态、权限、昵称冷却和重复账号。' },
       { href: '/admin/user-operations', title: '用户操作记录', desc: '查看今日重要操作、高风险用户，以及单个用户的统一审计时间线。' },
       { href: '/admin/checkin-makeup', title: '手动补签', desc: '免费为用户补历史挂号，并记录管理员审计原因。' },

@@ -12,6 +12,17 @@ on:
       - 'prisma/migrations/*voice_comment*/**'
       - 'prisma/schema.prisma'
       - 'tests/voice-comment*'
+      - 'tests/voice-media-session.test.ts'
+      - 'components/VoiceComment*.tsx'
+      - 'components/ReplyForm.tsx'
+      - 'components/PostRepliesSection.tsx'
+      - 'components/NotificationReplyComposer.tsx'
+      - 'components/music/MusicPlayerProvider.tsx'
+      - 'components/CdMusicRoot.tsx'
+      - 'lib/voice-media-session.ts'
+      - 'lib/web-account-media-view.ts'
+      - 'app/admin/voice-comments/**'
+      - 'app/notifications/NotificationsClient.tsx'
       - '.github/workflows/voice-comment-permission-mysql.yml'
 permissions:
   contents: read
@@ -49,3 +60,25 @@ jobs:
       - run: pnpm exec prisma generate
       - name: Isolated actual source and HTTP permission regression
         run: pnpm exec tsx --test tests/voice-comment-policy.test.ts tests/voice-comment-audio.test.ts tests/voice-comment-resource.test.ts tests/voice-comment-moderation.test.ts tests/voice-comment-permission.mysql.integration.ts
+  voice-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VOICE_COMMENT_BROWSER_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - name: Actual browser recording, lazy playback and music lease
+        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts

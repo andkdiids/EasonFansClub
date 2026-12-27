@@ -1,5 +1,6 @@
 'use client'
 
+import { VoiceCommentComposer,type VoiceCommentComposerHandle,type VoiceDraftState } from '@/components/VoiceCommentComposer'
 import { usePopupBlocker } from '@/components/PopupPriority'
 
 import { useRouter } from 'next/navigation'
@@ -46,6 +47,8 @@ export function ReplyForm({
 }>) {
   const router = useRouter()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const voiceRef=useRef<VoiceCommentComposerHandle>(null)
+  const [voiceState,setVoiceState]=useState<VoiceDraftState>({ready:false,busy:false,open:false})
   const imageUploaderRef = useRef<ContentImageUploaderHandle>(null)
   const submittingRef = useRef(false)
   const mountedRef = useRef(false)
@@ -63,14 +66,14 @@ export function ReplyForm({
   const [success, setSuccess] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const imageDrop=useDesktopImageDrop({
-    enabled:allowImageAttachments,
+    enabled:allowImageAttachments&&!voiceState.ready&&!voiceState.busy,
     disabled:()=>submittingRef.current,
     maxFiles:MAX_DESKTOP_PHOTO_DROP_FILES,
     onFiles:files=>void imageUploaderRef.current?.addDroppedFiles(files),
     onError:message=>imageUploaderRef.current?.rejectDrop(message),
   })
   const content = draftContent ?? localContent
-  usePopupBlocker(isSubmitting || pickerOpen || Boolean(content.trim()) || imageUrls.length>0 || imageUploadState.pendingCount>0)
+  usePopupBlocker(voiceState.open||voiceState.busy||voiceState.ready||isSubmitting || pickerOpen || Boolean(content.trim()) || imageUrls.length>0 || imageUploadState.pendingCount>0)
   const contentLength = getReplyLengthMetrics(content)
   const isOverLimit = contentLength.exceededBy > 0
   useEffect(() => {
@@ -129,7 +132,9 @@ export function ReplyForm({
       return
     }
     const minimumError = replyMinimumContentError(content, imageUrls.length, Boolean(pendingSticker), isTopicRootComment && !replyTo ? '参与评论' : '回复内容')
-    if (minimumError) {
+    if(voiceState.busy){setError('請先完成語音錄製。');return}
+    if(voiceState.ready&&(imageUrls.length||pendingSticker)){setError('語音暫不支持同時添加圖片或表情。');return}
+    if (minimumError&&!voiceState.ready) {
       setError(minimumError)
       return
     }
@@ -147,6 +152,9 @@ export function ReplyForm({
           : '图片尚未上传完成。')
         return
       }
+      const voiceResourceId=await voiceRef.current?.prepareForSend()
+      if(!mountedRef.current)return
+      if(voiceState.ready&&!voiceResourceId){setError('語音尚未完成上傳，請重試。');return}
       const response = await fetch(`/api/posts/${postId}/replies`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -156,6 +164,7 @@ export function ReplyForm({
           imageUrls,
           mentions,
           stickerId: pendingSticker?.id || undefined,
+          ...(voiceResourceId?{voiceResourceId}:{}),
         }),
       })
       const data = await response.json().catch(() => ({}))
@@ -167,6 +176,7 @@ export function ReplyForm({
         setError('回复已提交，但评论数据加载失败，请刷新评论区重试')
         return
       }
+      voiceRef.current?.clear()
       onDraftClear?.()
       if (draftContent === undefined) setLocalContent('')
       setMentions([])
@@ -188,8 +198,8 @@ export function ReplyForm({
           setError('评论刷新失败，请稍后重试')
         }
       }
-    } catch {
-      setError('网络连接失败，请重试')
+    } catch (submitError) {
+      setError(voiceState.ready&&submitError instanceof Error?submitError.message:'网络连接失败，请重试')
     } finally {
       submittingRef.current = false
       setIsSubmitting(false)
@@ -223,16 +233,17 @@ export function ReplyForm({
           onChange={setContent}
           onMentionsChange={setMentions}
           onSubmitShortcut={() => void submitReply()}
-          canSubmitShortcut={!isSubmitting && !isOverLimit && !imageUploadState.blocked && (content.trim().length >= 2 || imageUrls.length > 0 || Boolean(pendingSticker))}
+          canSubmitShortcut={!isSubmitting && !voiceState.busy && !isOverLimit && !imageUploadState.blocked && (voiceState.ready || content.trim().length >= 2 || imageUrls.length > 0 || Boolean(pendingSticker))}
         />
       </label>
-      {allowImageAttachments ? <div className="mt-3"><DesktopImageDropHint active={imageDrop.active}/><ContentImageUploader gifUploadEndpoint={'/api/posts/'+encodeURIComponent(postId)+'/replies'} ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
+      {allowImageAttachments&&!voiceState.ready&&!voiceState.busy ? <div className="mt-3"><DesktopImageDropHint active={imageDrop.active}/><ContentImageUploader gifUploadEndpoint={'/api/posts/'+encodeURIComponent(postId)+'/replies'} ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
       {imageUploadState.blocked ? <p role="status" className="mt-2 text-sm font-bold text-amber-700">{imageUploadState.failedCount > 0 ? '图片上传失败，请重试或删除失败图片后再发布。' : '图片尚未上传完成。'}</p> : null}
       <div className="relative mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
+            disabled={voiceState.ready||voiceState.busy}
             onClick={() => setPickerOpen((value) => !value)}
             className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm font-black text-slate-600 transition hover:bg-slate-50"
             aria-label="选择表情包"
@@ -240,13 +251,14 @@ export function ReplyForm({
           >
             😊 表情
           </button>
+          <VoiceCommentComposer ref={voiceRef} postId={postId} accountKey={mentionDraftScope?.viewerId} enabled={!isTopicRootComment||Boolean(replyTo)} nested={Boolean(replyTo)} hasText={Boolean(content.trim())} disabled={isSubmitting} blocked={Boolean(imageUrls.length||pendingSticker||imageUploadState.blocked)} onStateChange={setVoiceState}/>
           <ReplyLengthCounter value={content} />
         </div>
-        <button type="submit" disabled={isSubmitting || isOverLimit || imageUploadState.blocked} className="max-w-full shrink-0 whitespace-normal rounded-lg bg-brand-700 px-5 py-3 font-black text-white disabled:opacity-60">
+        <button type="submit" disabled={isSubmitting || voiceState.busy || isOverLimit || imageUploadState.blocked} className="max-w-full shrink-0 whitespace-normal rounded-lg bg-brand-700 px-5 py-3 font-black text-white disabled:opacity-60">
           {isSubmitting ? '发布中...' : imageUploadState.failedCount > 0 ? '请处理失败图片' : imageUploadState.blocked ? '图片处理中…' : '发布回复'}
         </button>
         <StickerPicker
-          open={pickerOpen}
+          open={pickerOpen&&!voiceState.ready&&!voiceState.busy}
           onClose={() => setPickerOpen(false)}
           onSelectSticker={(sticker) => {
             setPendingSticker(sticker)

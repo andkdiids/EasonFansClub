@@ -17,9 +17,9 @@ export async function GET(request:Request){
   const userFilter=users?{userId:{in:users.map(x=>x.id)}}:{}
   if(status==='HISTORY'){
    const [events,total]=await Promise.all([prisma.voiceRestrictionEvent.findMany({where:userFilter,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(page-1)*pageSize,take:pageSize}),prisma.voiceRestrictionEvent.count({where:userFilter})])
-   const subjects=await prisma.user.findMany({where:{id:{in:events.map(x=>x.userId)}},select:{id:true,uid:true,nickname:true,avatarUrl:true}})
+   const subjects=await prisma.user.findMany({where:{id:{in:[...new Set(events.flatMap(x=>[x.userId,x.actorId]))]}},select:{id:true,uid:true,nickname:true,avatarUrl:true}})
    const map=new Map(subjects.map(x=>[x.id,x]))
-   return NextResponse.json({ok:true,items:events.map(event=>({...event,subject:map.get(event.userId)??null})),total,page,pageSize},{headers})
+   return NextResponse.json({ok:true,items:events.map(event=>({...event,subject:map.get(event.userId)??null,actor:map.get(event.actorId)??null})),total,page,pageSize},{headers})
   }
   const active:Prisma.VoicePermissionStateWhereInput={OR:[{penaltyPermanent:true},{penaltyEndsAt:{gt:now}}]}
   const where:Prisma.VoicePermissionStateWhereInput={...userFilter,...(status==='ACTIVE'?active:status==='TEMPORARY'?{penaltyPermanent:false,penaltyEndsAt:{gt:now}}:status==='PERMANENT'?{penaltyPermanent:true}:status==='RELEASED'?{restrictionOrdinal:{gt:0},penaltyPermanent:false,OR:[{penaltyEndsAt:null},{penaltyEndsAt:{lte:now}}]}:{restrictionOrdinal:{gt:0}})}

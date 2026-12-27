@@ -7,6 +7,7 @@ import { notificationNavigationMemory as listMemory, notificationReadMemory } fr
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SystemNotificationDialog } from '@/components/SystemNotificationDialog'
+import { getReplyErrorMessage } from '@/lib/reply-errors'
 import { NotificationReplyComposer, type NotificationReplyPayload } from '@/components/NotificationReplyComposer'
 import { FriendProfileCard } from '@/components/FriendProfileCard'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -1136,8 +1137,8 @@ export function NotificationsClient({
     const key = `${item.source}:${item.id}`
     const target = item.replyTarget
     const content = payload.content.trim()
-    const hasRichContent = Boolean(content || payload.imageUrls.length || payload.stickerId)
-    if (!target || !hasRichContent || sendingReply) return
+    const hasRichContent = Boolean(content || payload.imageUrls.length || payload.stickerId || payload.voiceResourceId)
+    if (!target || !hasRichContent || sendingReply || payload.voiceResourceId&&target.kind!=='post') return
 
     const request = target.kind === 'post'
       ? {
@@ -1148,6 +1149,7 @@ export function NotificationsClient({
             imageUrls: payload.imageUrls,
             mentions: payload.mentions,
             stickerId: payload.stickerId,
+            ...(payload.voiceResourceId?{voiceResourceId:payload.voiceResourceId}:{}),
           },
         }
       : target.kind === 'daily-message'
@@ -1166,7 +1168,7 @@ export function NotificationsClient({
       })
       const data = await response.json().catch(() => ({})) as { message?: string }
       if (accountRetiredRef.current) return
-      if (!response.ok) throw new Error(data.message || '回复失败，请稍后重试')
+      if (!response.ok) throw new Error(getReplyErrorMessage(response.status,data))
       setReplyDrafts((current) => ({ ...current, [key]: '' }))
       replyingKeyRef.current = null
       setReplyingKey(null)
@@ -1569,6 +1571,7 @@ export function NotificationsClient({
             maxLength={REPLY_MAX_LENGTH}
             rich={item.replyTarget.kind === 'post'}
             postId={item.replyTarget.kind==='post'?item.replyTarget.resourceId:undefined}
+            parentId={item.replyTarget.kind==='post'?item.replyTarget.parentId:undefined}
             submitting={sendingReply === itemKey}
             disabled={sendingReply === itemKey}
             onDraftChange={(content) => setReplyDrafts((current) => ({ ...current, [itemKey]: content }))}
