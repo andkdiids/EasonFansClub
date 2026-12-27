@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { isAnywhereDoorEnabled } from '@/lib/anywhere-door/config'
 import { runInstagramSyncWorkerOnce, type InstagramWorkerResult } from '@/lib/instagram/worker'
 import { prisma } from '@/lib/prisma'
+import { startPharmacyRankingWorker } from '@/lib/pharmacy-ranking-worker'
 import { isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 import { runUnlessDeploymentHeld } from '@/lib/instagram/worker-hold'
 import { InstagramAdmissionUnavailableError } from '@/lib/instagram/maintenance-protocol'
@@ -86,6 +87,7 @@ const postVideoLoop = createWebPostVideoLoop(async () => {
   return 'idle'
 })
 async function main() {
+  const stopRanking = startPharmacyRankingWorker()
   const stopWatch = watchWebPostVideoWork(postVideoLoop.wake)
   postVideoLoop.wake()
   try {
@@ -114,6 +116,7 @@ async function main() {
   } finally {
     stopWatch()
     await postVideoLoop.stop()
+    await stopRanking()
     await prisma.$disconnect()
   }
 }

@@ -47,4 +47,3 @@ test('competition ties share the rank and points, with independent asc/desc boar
   assert.throws(()=>validatePharmacyRankingPoints([{through:2,points:4},{through:1,points:3}]))
   assert.equal(pharmacyRankingScore(emptyPharmacyRankingState('VERIFIED'),'BLACK'),null)
 })
-

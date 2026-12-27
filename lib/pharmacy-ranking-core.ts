@@ -139,4 +139,3 @@ export function pharmacyCompetitionRanks(entries: readonly PharmacyRankingEntry[
     return { ...row, rank }
   })
 }
-

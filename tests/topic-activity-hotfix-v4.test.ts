@@ -1295,7 +1295,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.ok(comparableBlocks.delete('PharmacyRankingUserPeriod'))
   for(const [path,hash] of [
     ['prisma/migrations/20261228010000_pharmacy_ranking_draw_order/migration.sql','895125c6d5cbcc024cda7e6c545b7853d2f9bfb5ba103bbbb7ac76c0b50a8a7b'],
-    ['prisma/migrations/20261228013000_pharmacy_ranking_projection/migration.sql','b9237bf9a54e875b9a01fce2f0944eae5474514078df4d6d1fb419c29a4e3d7b'],
+    ['prisma/migrations/20261228013000_pharmacy_ranking_projection/migration.sql','3ae6601aeaa9814da35588c6504db3f659f115a4cc8c52277d966162fe99555a'],
   ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g,'\n')).digest('hex'),hash,'exact reviewed ranking DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')

@@ -48,4 +48,3 @@ ALTER TABLE `PharmacyRankingUserPeriod` ADD CONSTRAINT `PharmacyRankingUserPerio
 
 -- AddForeignKey
 ALTER TABLE `PharmacyRankingUserPeriod` ADD CONSTRAINT `PharmacyRankingUserPeriod_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `User`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-

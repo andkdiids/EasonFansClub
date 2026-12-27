@@ -23,10 +23,13 @@ export function targetsFromEnabledPool(prizes: readonly PrizeSnapshotSource[]): 
  * If old draws exist, only the separately audited backfill may supply the snapshot.
  * Attempted first draw rolls this insert back with the original transaction. */
 export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: CampaignSnapshotSource, prizes: readonly PrizeSnapshotSource[]) {
-  const present = await tx.pharmacyRankingPeriod.findUnique({ where: { campaignId: campaign.id }, select: { campaignId: true } })
-  if (present) return
-  const prior = await tx.pharmacyDraw.findFirst({ where: { campaignId: campaign.id }, select: { id: true } })
-  if (prior) return
+  // MySQL repeatable-read may already have opened a snapshot on the idempotency lookup.
+  // Even after the campaign row lock, ordinary reads can miss the preceding committed draw.
+  // Current locking reads under the existing campaign lock serialize first-period creation.
+  const present = await tx.$queryRaw<{ campaignId: string }[]>`SELECT \`campaignId\` FROM \`PharmacyRankingPeriod\` WHERE \`campaignId\` = ${campaign.id} FOR UPDATE`
+  if (present.length) return
+  const prior = await tx.$queryRaw<{ id: string }[]>`SELECT \`id\` FROM \`PharmacyDraw\` WHERE \`campaignId\` = ${campaign.id} LIMIT 1 FOR UPDATE`
+  if (prior.length) return
   await tx.pharmacyRankingPeriod.create({ data: {
     campaignId: campaign.id, title: campaign.title, coverUrl: campaign.visualUrl, startsAt: campaign.startsAt, endsAt: campaign.endsAt,
     targetEvidence: 'VERIFIED', targets: targetsFromEnabledPool(prizes) as Prisma.InputJsonValue, ruleVersion: 1,
