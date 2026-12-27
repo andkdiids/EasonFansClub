@@ -45,3 +45,24 @@ test('ordinary, defense and target challenge losses share capacity; reversal his
   assert.equal(result.actual.get('target'),5)
   assert.equal(result.pending.get('target'),undefined)
 })
+
+test('whole-day quota reads preserve scope and pending/actual separation without giant ID lists', async () => {
+  const filters: Record<string, unknown> = {}
+  const tx = {
+    shunMasterRound: { groupBy: async (q: Prisma.ShunMasterRoundGroupByArgs) => { filters.takes=q.where; return [{victimId:'target',_count:{_all:3}},{victimId:'other',_count:{_all:99}}] } },
+    shunDefenseReceipt: { groupBy: async (q: Prisma.ShunDefenseReceiptGroupByArgs) => { filters.defenses=q.where; return [{actorId:'target',_count:{_all:1}},{actorId:'other',_count:{_all:99}}] } },
+    shunExclusiveChallenge: { findMany: async (q: Prisma.ShunExclusiveChallengeFindManyArgs) => { filters.challenges=q.where; return [
+      {targetId:'target',status:'WAITING',targetDelta:null},
+      {targetId:'target',status:'SETTLED',targetDelta:-7},
+      {targetId:'target',status:'SETTLED',targetDelta:7},
+      {targetId:'other',status:'WAITING',targetDelta:null},
+      {targetId:'other',status:'TIMED_OUT',targetDelta:-7},
+    ] } },
+  } as unknown as Prisma.TransactionClient
+  const data=await readShunDailyReceiveQuota(tx,'2026-12-12',['target','target'],{exclusive:true,wholeDay:true})
+  assert.deepEqual([...data.actual],[['target',5]])
+  assert.deepEqual([...data.pending],[['target',1]])
+  assert.deepEqual(filters.takes,{day:'2026-12-12',amount:{gt:0}})
+  assert.deepEqual(filters.defenses,{day:'2026-12-12',reflected:{gt:0}})
+  assert.deepEqual(filters.challenges,{day:'2026-12-12',OR:[{status:'WAITING'},{status:{in:['SETTLED','TIMED_OUT']},targetDelta:{lt:0}}]})
+})

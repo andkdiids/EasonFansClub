@@ -25,7 +25,7 @@ import { matchesTargetFriend } from './shun-friend-search'
 import { getMutualFriendIds } from '@/lib/relation'
 import { advanceShunExclusiveChallenge, openShunExclusiveChallenge, readShunHeld, ShunExclusiveError } from './shun-exclusive-challenge'
 import { challengeHold, isShunChallengeChoice, type ChallengeKind } from './shun-challenge-state'
-import { readShunDailyReceiveQuota, shunReceiveQuotaUsed, SHUN_DAILY_RECEIVE_LIMIT } from './shun-daily-receive-limit'
+import { readShunDailyReceiveQuota, readShunOrdinaryDayQuota, shunReceiveQuotaUsed, SHUN_DAILY_RECEIVE_LIMIT } from './shun-daily-receive-limit'
 
 // Re-exported for callers that historically imported it from the service.
 export { shunPerson } from './shun-person'
@@ -84,10 +84,14 @@ async function loadTargetPopulation(rangeStart: Date, day: string, now: Date): P
     SELECT u.id, u.uid, u.lastActiveAt, u.lastLoginAt FROM User u
     WHERE ${candidateAccount} AND ${hasSpendableBalance}`
   if (!pool.length) return []
-  const checkins = await prisma.checkIn.findMany({ where: { userId: { in: pool.map(({ id }) => id) },
+  // Scan the existing date-key index once, not a 17k+ ID IN-list. Keep the
+  // exact original account snapshot and distinct activity-day semantics.
+  const candidateIds = new Set(pool.map(({ id }) => id))
+  const checkins = await prisma.checkIn.findMany({ where: {
     checkinDateKey: { gte: shunDay(rangeStart), lte: day }, isMakeUp: false }, select: { userId: true, checkinDateKey: true } })
   const activeDays = new Map<string, Set<string>>()
   for (const checkin of checkins) {
+    if (!candidateIds.has(checkin.userId)) continue
     const days = activeDays.get(checkin.userId) || new Set<string>()
     days.add(checkin.checkinDateKey)
     activeDays.set(checkin.userId, days)
@@ -288,9 +292,9 @@ function exclusiveShunReady() {
   return canServiceExistingShunPack()
 }
 
-function shunReceiveQuota(tx: Tx, day: string, ids: readonly string[], reservations = true) {
+function shunReceiveQuota(tx: Tx, day: string, ids: readonly string[], reservations = true, wholeDay = false) {
   return readShunDailyReceiveQuota(tx, day, ids, {
-    exclusive: exclusiveShunReady(), reservations,
+    exclusive: exclusiveShunReady(), reservations, wholeDay,
   })
 }
 
@@ -745,7 +749,12 @@ export async function shunAttempt(actorId: string, requestId: string, clock: () 
     const blocks = await tx.block.findMany({ where: { OR: [{ blockerId: actorId }, { blockedId: actorId }] },
       select: { blockerId: true, blockedId: true } })
     const quotaIds = [...new Set([...population.map((target) => target.id), ...played.map((round) => round.victimId)])]
-    const [quotas, sharedQuota] = await Promise.all([receiveQuotas(tx, day, quotaIds), shunReceiveQuota(tx, day, quotaIds)])
+    // This is the full candidate-pool snapshot inside the settings lock. Use
+    // the day-scoped aggregate, avoiding repeated giant ID lists while keeping
+    // the exact same membership and locked per-victim rechecks below.
+    const [quotas, sharedQuota] = await Promise.all([
+      readShunOrdinaryDayQuota(tx, day, quotaIds), shunReceiveQuota(tx, day, quotaIds, true, true),
+    ])
     mark('quotas+blocks')
     const hitsByUser = quotas.normal
     const baseExcluded = new Set([actorId, ...played.map((round) => round.victimId), ...exclusiveAttempts.map(row => row.targetId), ...defenseAttempts.map(row => row.targetId),

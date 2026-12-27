@@ -78,6 +78,9 @@ test('the lottery uses the whole eligible population instead of a 128-row sample
   assert.doesNotMatch(service, /LIMIT 128/, '不得再用 128 行采样')
   assert.doesNotMatch(service, /slots/, '不得再用 UID 抽样引入额外偏差')
   assert.match(service, /tier: activityTier\(days\.size\)/, '活跃度判定沿用原有映射')
+  assert.match(service, /const candidateIds = new Set\(pool\.map\(\(\{ id \}\) => id\)\)/)
+  assert.match(service, /if \(!candidateIds\.has\(checkin\.userId\)\) continue/, 'day index scan retains the exact candidate snapshot')
+  assert.doesNotMatch(service, /userId: \{ in: pool\.map/, 'avoid mass candidate-ID bind lists')
   // The snapshot must be read before the settlement transaction, otherwise the
   // serialised section times out under concurrent clicks.
   assert.match(service, /const \[population, friendIds\] = await Promise\.all\(\[\s*loadTargetPopulation\(rangeStart, day, now\),\s*loadFriendIds\(actorId\),\s*\]\)/)
