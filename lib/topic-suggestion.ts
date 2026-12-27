@@ -7,11 +7,12 @@ import { processBadgeGrantEffects } from '@/lib/badge-phase3'
 import { grantTopicActivityPointsInTransaction } from '@/lib/topic-activity-points'
 import { USER_REWARD_MAX_AMOUNT } from '@/lib/user-reward-constants'
 
-export const SUGGESTION_CONFIRMATION = '投稿通过审核后可获得对应分区奖励。若与他人已投稿内容大体重复，可能无法获得奖励。是否确认投稿？'
-export const SUGGESTION_MAX_IMAGES = 9
+import { SUGGESTION_MAX_IMAGES } from '@/lib/topic-suggestion-view'
+export { SUGGESTION_CONFIRMATION, SUGGESTION_MAX_IMAGES } from '@/lib/topic-suggestion-view'
 export const suggestionIdPattern = /^[A-Za-z0-9_-]{1,191}$/
 const requestKeyPattern = /^[A-Za-z0-9_-]{16,64}$/
-export const topicSuggestionEnabled = () => process.env.TOPIC_SUGGESTION_ENABLED === '1'
+export { topicSuggestionEnabled } from '@/lib/topic-suggestion-visibility'
+import { topicSuggestionEnabled } from '@/lib/topic-suggestion-visibility'
 export class TopicSuggestionError extends Error {
   constructor(readonly code:string, message:string, readonly status=409){super(message)}
 }
@@ -89,8 +90,24 @@ export async function saveSuggestionSection(actorId:string,activityId:string,inp
   })
 }
 const publicSection={id:true,name:true,description:true,enabled:true,rewardPoints:true,badgeId:true,version:true,sortOrder:true} as const
-const submissionFields={id:true,sectionId:true,sectionName:true,ruleVersion:true,body:true,rewardPoints:true,badgeId:true,status:true,submittedAt:true,reviewedAt:true,rejectReason:true,rewardedAt:true,
+const submissionFields={id:true,sectionId:true,sectionName:true,ruleVersion:true,body:true,rewardPoints:true,badgeId:true,status:true,submittedAt:true,reviewedAt:true,rejectReason:true,rewardedAt:true,badgeRecordId:true,
   Images:{select:{id:true,mimeType:true,size:true}}} as const
+type CountGroup={sectionId:string;status:string;_count:{_all:number}}
+function countSuggestions(groups:CountGroup[]){
+  let total=0,approved=0
+  const sections:Record<string,{total:number;approved:number}>={}
+  for(const group of groups){
+    total+=group._count._all
+    const entry=sections[group.sectionId]??={total:0,approved:0}
+    entry.total+=group._count._all
+    if(group.status==='APPROVED'){approved+=group._count._all;entry.approved+=group._count._all}
+  }
+  return {total,approved,sections}
+}
+async function readSuggestionBadges(db:Pick<PrismaClient,'badge'>,rows:{badgeId:string|null}[]){
+  const ids=[...new Set(rows.flatMap(row=>row.badgeId?[row.badgeId]:[]))]
+  return ids.length?db.badge.findMany({where:{id:{in:ids}},select:{id:true,name:true}}):[]
+}
 export async function readSuggestionProgram(activityId:string,userId:string,db:PrismaClient=prisma,page=1){
   requireEnabled()
   const program=await db.topicSuggestionProgram.findUnique({where:{activityId},select:{enabled:true,Activity:{select:{title:true,description:true,status:true,activityPostId:true}},
@@ -98,9 +115,11 @@ export async function readSuggestionProgram(activityId:string,userId:string,db:P
   if(!program||program.Activity.activityPostId||program.Activity.status!=='PUBLISHED')fail('NOT_FOUND','建议征集不存在',404)
   const p=Math.min(10000,Math.max(1,Number.isSafeInteger(page)?page:1)),size=30
   const where={activityId,userId}
-  const [submissions,total]=await Promise.all([db.topicSuggestionSubmission.findMany({where,orderBy:[{submittedAt:'desc'},{id:'desc'}],skip:(p-1)*size,take:size,select:submissionFields}),db.topicSuggestionSubmission.count({where})])
-  return {enabled:program.enabled,title:program.Activity.title,description:program.Activity.description,sections:program.Sections,
-    submissions,pagination:{page:p,pageSize:size,total,totalPages:Math.ceil(total/size)}}
+  const [submissions,groups]=await Promise.all([db.topicSuggestionSubmission.findMany({where,orderBy:[{submittedAt:'desc'},{id:'desc'}],skip:(p-1)*size,take:size,select:submissionFields}),db.topicSuggestionSubmission.groupBy({by:['sectionId','status'],where,_count:{_all:true}})])
+  const counts=countSuggestions(groups)
+  const badges=await readSuggestionBadges(db,[...program.Sections,...submissions])
+  return {enabled:program.enabled,title:program.Activity.title,description:program.Activity.description,sections:program.Sections,badges,counts,
+    submissions:submissions.map(({badgeRecordId,...row})=>({...row,badgeRewardFulfilled:Boolean(badgeRecordId)})),pagination:{page:p,pageSize:size,total:counts.total,totalPages:Math.max(1,Math.ceil(counts.total/size))}}
 }
 export async function readSuggestionAdmin(activityId:string,actorId:string,db:PrismaClient=prisma,page=1){
   requireEnabled()
@@ -110,8 +129,16 @@ export async function readSuggestionAdmin(activityId:string,actorId:string,db:Pr
     const p=Math.min(10000,Math.max(1,Number.isSafeInteger(page)?page:1)),size=30
     const [sections,submissions,total]=await Promise.all([
       tx.topicSuggestionSection.findMany({where:{activityId},orderBy:[{sortOrder:'asc'},{id:'asc'}],select:publicSection}),
-      tx.topicSuggestionSubmission.findMany({where:{activityId},orderBy:[{status:'asc'},{submittedAt:'desc'},{id:'desc'}],skip:(p-1)*size,take:size,select:{...submissionFields,User:{select:{uid:true,nickname:true}}}}),tx.topicSuggestionSubmission.count({where:{activityId}})])
-    return {enabled:program.enabled,title:program.Activity.title,sections,submissions,pagination:{page:p,pageSize:size,total,totalPages:Math.ceil(total/size)}}
+      tx.topicSuggestionSubmission.findMany({where:{activityId},orderBy:[{status:'asc'},{submittedAt:'desc'},{id:'desc'}],skip:(p-1)*size,take:size,select:{...submissionFields,userId:true,reviewedById:true,User:{select:{uid:true,nickname:true}}}}),tx.topicSuggestionSubmission.count({where:{activityId}})])
+    const owners=[...new Set(submissions.map(row=>row.userId))]
+    const reviewers=[...new Set(submissions.flatMap(row=>row.reviewedById?[row.reviewedById]:[]))]
+    const [groups,badges,reviewerRows]=await Promise.all([
+      owners.length?tx.topicSuggestionSubmission.groupBy({by:['userId','sectionId','status'],where:{activityId,userId:{in:owners}},_count:{_all:true}}):[],
+      readSuggestionBadges(tx,[...sections,...submissions]),reviewers.length?tx.user.findMany({where:{id:{in:reviewers}},select:{id:true,uid:true}}):[],
+    ])
+    const countsByUser=new Map(owners.map(id=>[id,countSuggestions(groups.filter(group=>group.userId===id))]))
+    const reviewedByUid=new Map(reviewerRows.map(row=>[row.id,row.uid]))
+    return {enabled:program.enabled,title:program.Activity.title,sections,badges,submissions:submissions.map(({badgeRecordId,userId,reviewedById,...row})=>({...row,badgeRewardFulfilled:Boolean(badgeRecordId),selfOwned:userId===actorId,userCounts:countsByUser.get(userId),reviewedByUid:reviewedById?reviewedByUid.get(reviewedById)??null:null})),pagination:{page:p,pageSize:size,total,totalPages:Math.max(1,Math.ceil(total/size))}}
   })
 }
 export type SuggestionSubmit={activityId:string;userId:string;sectionId:string;version:number;requestKey:string;body:string;assetIds:string[];confirmed:boolean}

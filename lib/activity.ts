@@ -72,6 +72,8 @@ export type ActivityView = {
   createdAt: string
   updatedAt: string
   topics?: Array<{ id: string; name: string }>
+  suggestionMode?: boolean
+  suggestionAccepting?: boolean
 }
 
 export type ActivityLinkedMaterialView = {

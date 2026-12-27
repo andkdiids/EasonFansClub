@@ -1,0 +1,43 @@
+name: Topic suggestion UI browser QA
+on:
+  pull_request:
+    branches: [main, feat/topic-suggestion-v1-backend-dark]
+    paths:
+      - 'components/activities/SuggestionTopic*.tsx'
+      - 'app/activities/**'
+      - 'app/admin/activities/**'
+      - 'app/api/topic-suggestions/**'
+      - 'app/api/admin/topic-suggestions/**'
+      - 'lib/topic-suggestion*.ts'
+      - 'tests/topic-suggestion-ui-browser.test.ts'
+      - 'tests/fixtures/post-detail-harness.ts'
+      - '.github/workflows/topic-suggestion-ui.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      TOPIC_SUGGESTION_UI_QA: '1'
+      TOPIC_SUGGESTION_UI_EVIDENCE: /tmp/ecfc-suggestion-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/topic-suggestion-ui-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: suggestion-ui-browser-evidence
+          path: /tmp/ecfc-suggestion-ui
+          if-no-files-found: ignore
+          retention-days: 7

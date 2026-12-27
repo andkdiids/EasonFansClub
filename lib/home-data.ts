@@ -3,6 +3,7 @@ import { getShanghaiDateKey, startOfLocalDay } from '@/lib/checkin'
 import { withForumBoardDisplayName } from '@/lib/boards'
 import { getDailyMusicRecommendation, getFallbackDailyMusicRecommendation } from '@/lib/daily-music'
 import { safeDb } from '@/lib/db-timeout'
+import { topicSuggestionEnabled,visibleSuggestionActivities } from '@/lib/topic-suggestion-visibility'
 import { publicImageUrl } from '@/lib/images'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { getEntertainmentLeaderboard, type EntertainmentLeaderboardResult } from '@/lib/entertainment-leaderboard'
@@ -256,12 +257,13 @@ async function getHomeDailyMessagesUncached() {
 
 export async function getHomeActivities() {
   const now = new Date()
-  return cachedHomeData('home.activities', () => safeDb(
+  return cachedHomeData(topicSuggestionEnabled()?'home.activities.suggestion-enabled':'home.activities', () => safeDb(
     'Activity.findMany home.activities',
     prisma.activity.findMany({
       where: {
         status: 'PUBLISHED',
         AND: [
+          visibleSuggestionActivities(),
           { OR: [{ registrationStartAt: { lte: now } }, { registrationStartAt: null }] },
           { OR: [{ endsAt: { gt: now } }, { endsAt: null }] },
         ],

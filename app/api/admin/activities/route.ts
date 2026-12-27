@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   const query = sanitizeText(params.get('q'), 160)
   const status = sanitizeText(params.get('status'), 30).toUpperCase()
   const type = sanitizeText(params.get('type'), 30).toUpperCase()
-  const and: Prisma.ActivityWhereInput[] = []
+  const and: Prisma.ActivityWhereInput[] = [{TopicSuggestionProgram:{is:null}}]
   if (query) and.push({ OR: [{ title: { contains: query } }, { subtitle: { contains: query } }, { description: { contains: query } }] })
   if (['DRAFT', 'PUBLISHED', 'CANCELLED'].includes(status)) and.push({ status: status as 'DRAFT' | 'PUBLISHED' | 'CANCELLED' })
   if (status === 'ENDED') and.push({ status: 'PUBLISHED', endsAt: { lt: new Date() } })

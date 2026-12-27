@@ -1,7 +1,7 @@
 name: Topic suggestion private reward QA
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/topic-suggestion-v1-backend-dark]
     paths:
       - 'prisma/schema.prisma'
       - 'prisma/migrations/20261227100000_topic_suggestion_v1/**'

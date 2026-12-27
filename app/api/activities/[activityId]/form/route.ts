@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(_request: Request, context: { params: Promise<{ activityId: string }> }) {
   const { activityId } = await context.params
   const activity = await prisma.activity.findFirst({
-    where: { id: activityId, type: 'TOPIC_ACTIVITY', status: 'PUBLISHED' },
+    where: { id: activityId, type: 'TOPIC_ACTIVITY', status: 'PUBLISHED',TopicSuggestionProgram:{is:null} },
     select: { id: true, title: true, startsAt: true, endsAt: true, activityPostId: true, participationMode: true, allowImageAttachments: true, formSchema: true, participationRule: true },
   })
   if (!activity || !['FORM', 'BOTH'].includes(activity.participationMode)) return NextResponse.json({ message: '该活动未开放表单参与' }, { status: 404 })
