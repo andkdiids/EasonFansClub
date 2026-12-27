@@ -28,11 +28,11 @@ module.exports = {
         DAILY_PRESCRIPTION_SPECIAL_V2: "1",
         DAILY_PRESCRIPTION_LYRIC_TITLE_WRITES: "1",
         ANGEL_GIFT_CD_MUSIC_ENABLED: "1",
-        // Ordered capture only after verified additive schema. Read and settlement stay dark during historic reconciliation.
+        // Ordered capture and public read after verified additive schema and complete source reconciliation.
         ANGEL_GIFT_RANKING_CAPTURE_ENABLED: "1",
         ANGEL_GIFT_RANKING_WORKER_ENABLED: "0",
         ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED: "0",
-        ANGEL_GIFT_RANKING_READ_ENABLED: "0",
+        ANGEL_GIFT_RANKING_READ_ENABLED: "1",
         ANGEL_GIFT_RANKING_BACKFILL_ENABLED: "0",
         ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED: "0",
         ANGEL_GIFT_RANKING_REPAIR_ENABLED: "0",
@@ -68,7 +68,7 @@ module.exports = {
         WEB_AUTH_READ_POOL_V1: "0",
         ANGEL_GIFT_RANKING_CAPTURE_ENABLED: "1",
         ANGEL_GIFT_RANKING_WORKER_ENABLED: "1",
-        ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED: "0",
+        ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED: "1",
         ANGEL_GIFT_RANKING_READ_ENABLED: "0",
         ANGEL_GIFT_RANKING_BACKFILL_ENABLED: "0",
         ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED: "0",
