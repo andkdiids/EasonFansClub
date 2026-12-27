@@ -1,0 +1,33 @@
+name: Material reminder release controls
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ecosystem.config.js'
+      - 'scripts/deploy-safety.sh'
+      - 'scripts/deploy-production-git.sh'
+      - 'scripts/rollback-production-git.sh'
+      - 'tests/material-reminder-runtime-deploy.test.mjs'
+      - 'tests/frame-salary-runtime-deploy.test.mjs'
+      - 'tests/special-prescription-title-writes-deploy.test.mjs'
+      - '.github/workflows/material-reminder-runtime-deploy.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-release-flag:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate official script syntax
+        run: |
+          bash -n scripts/deploy-safety.sh
+          bash -n scripts/deploy-production-git.sh
+          bash -n scripts/rollback-production-git.sh
+      - name: Test actual flag builders, Linux process and isolated PM2 snapshots
+        run: node --test tests/material-reminder-runtime-deploy.test.mjs tests/frame-salary-runtime-deploy.test.mjs tests/special-prescription-title-writes-deploy.test.mjs

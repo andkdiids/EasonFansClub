@@ -132,6 +132,10 @@ if [ "$post_review_restore" != 000 ]; then
   deploy_post_review_live_flags_match "$post_review_restore" || die "Post review writer flags do not agree before Web-only rollback."
 fi
 
+# The external rollback reloads only Web; explicitly restore its chosen artifact
+# value (an older artifact without the flag is OFF), not inherited PM2 state.
+material_restore="$(deploy_material_reminder_flag "$rollback_target" "$PM2_APP_NAME")" || die "Rollback material reminder flag is indeterminate."
+deploy_material_reminder_flag "$rollback_target" instagram-sync-worker >/dev/null || die "Rollback Worker material reminder must remain OFF."
 salary_force_off=false
 salary_failed_flag="$(deploy_frame_salary_web_flag "$active_target")" || die "Failed Web creator salary flag is indeterminate."
 salary_target_flag="$(deploy_frame_salary_web_flag "$rollback_target")" || die "Target Web creator salary flag is indeterminate."
@@ -177,6 +181,9 @@ verify_pm2_app() {
   if [ "$app_name" = "$PM2_APP_NAME" ] && deploy_prescription_title_reader_present "$rollback_target"; then
     deploy_prescription_title_writes_proc_matches "$pid" "$title_writes_restore" || return 1
   fi
+  if [ "$app_name" = "$PM2_APP_NAME" ]; then
+    deploy_material_reminder_proc_matches "$pid" "$material_restore" || return 1
+  fi
   if [ "$app_name" = "$PM2_APP_NAME" ] && [ "$salary_force_off" = true ]; then
     deploy_frame_salary_web_proc_matches "$pid" 0 || return 1
   fi
@@ -205,30 +212,32 @@ reload_named_app() {
   export NODE_ENV=production DEPLOY_SHA="$rollback_sha" PORT="${APP_PORT:-3000}"
   cd "$current_link"
   [ -s .env ] || return 1
-  if [ "$salary_force_off" = true ]; then
-    # Rebuild the one Web application definition instead of merging a stale PM2 value.
-    local config_file reload_result=0
-    config_file="$(mktemp "$rollback_target/.pm2-salary-off.XXXXXX.json")" || return 1
-    if ! node - "$config_file" "$rollback_sha" "${APP_PORT:-3000}" <<'NODE'
+  # Rebuild the same selected Web application definition to override inherited
+  # material reminder state. Preserve existing salary-off semantics separately.
+  local config_file reload_result=0
+  config_file="$(mktemp "$rollback_target/.pm2-web-restore.XXXXXX.json")" || return 1
+  if ! node - "$config_file" "$rollback_sha" "${APP_PORT:-3000}" "$salary_force_off" <<'NODE'
 const fs = require('node:fs');
 try {
-  const [output, sha, port] = process.argv.slice(2);
+  const [output, sha, port, salaryForceOff] = process.argv.slice(2);
+  if (!['true', 'false'].includes(salaryForceOff)) throw Error();
   const apps = require('./ecosystem.config.js').apps.filter(a => a.name === 'easonfansclub');
   if (apps.length !== 1) throw Error();
   const app = apps[0];
+  const configured = app.env?.MATERIAL_REDEMPTION_POPUP_ENABLED;
+  const materialReminder = configured === undefined ? '0' : configured;
+  if (!['0', '1'].includes(materialReminder)) throw Error();
   const DATABASE_URL = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
   if (!DATABASE_URL || new URL(DATABASE_URL).protocol !== 'mysql:') throw Error();
   fs.writeFileSync(output, JSON.stringify({ apps: [{ ...app, env: { ...app.env, NODE_ENV: 'production', PORT: port,
-    DEPLOY_SHA: sha, DATABASE_URL, FRAME_CREATOR_WEEKLY_SALARY_V2: '0' } }] }), { mode: 0o600 });
+    DEPLOY_SHA: sha, DATABASE_URL, MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
+    ...(salaryForceOff === 'true' ? { FRAME_CREATOR_WEEKLY_SALARY_V2: '0' } : {}) } }] }), { mode: 0o600 });
 } catch { process.exit(1); }
 NODE
-    then rm -f -- "$config_file"; return 1; fi
-    deploy_run_pm2_reload "$app_name" 2m pm2 reload "$config_file" --only "$app_name" --update-env || reload_result=$?
-    rm -f -- "$config_file" || return 1
-    [ "$reload_result" -eq 0 ] || return "$reload_result"
-  else
-    deploy_run_pm2_reload "$app_name" 2m pm2 reload ecosystem.config.js --only "$app_name" --update-env || return $?
-  fi
+  then rm -f -- "$config_file"; return 1; fi
+  deploy_run_pm2_reload "$app_name" 2m pm2 reload "$config_file" --only "$app_name" --update-env || reload_result=$?
+  rm -f -- "$config_file" || return 1
+  [ "$reload_result" -eq 0 ] || return "$reload_result"
   for attempt in $(seq 1 30); do
     if verify_pm2_app "$app_name"; then return 0; fi
     sleep 1
@@ -268,6 +277,10 @@ echo "Restoring prior release ${rollback_sha} after guarded health failure."
 deploy_atomic_switch "$rollback_target" "$current_link" "$releases_dir" || die "Atomic rollback switch failed."
 reload_named_app "$PM2_APP_NAME" || die "Primary application did not reload on the rollback release."
 verify_local_health || die "Rollback release SHA or local health verification failed."
+pm2 save >/dev/null 2>&1 || die "Restored material reminder reboot snapshot did not persist."
+deploy_material_reminder_dump_matches "$PM2_APP_NAME" "$material_restore" ||
+  die "Restored Web material reminder reboot snapshot disagrees."
+echo "MATERIAL_REMINDER_ROLLBACK_WEB_FLAG=$material_restore"
 if [ "$salary_force_off" = true ]; then
   pm2 save >/dev/null 2>&1 || die "Web OFF is live but the PM2 reboot snapshot did not persist."
   echo "CREATOR_SALARY_WEB_FLAG=0"

@@ -47,7 +47,7 @@ test('only Web receives runtime ON and both recovery paths propagate verifiable 
   const config = { apps: [{ name: 'easonfansclub', env: { OTHER_FEATURE: 'unchanged', FRAME_CREATOR_WEEKLY_SALARY_V2: '1' } },
     { name: 'instagram-sync-worker', env: { OTHER_FEATURE: 'worker unchanged' } }] }
   let output
-  runInNewContext(build, { process: { argv: ['node', '-', 'owned-path', floor, '3000'], exit() { assert.fail('reload config rejected') } },
+  runInNewContext(build, { process: { argv: ['node', '-', 'owned-path', floor, '3000', 'true'], exit() { assert.fail('reload config rejected') } },
     URL,
     require: name => {
       if (name === './ecosystem.config.js') return config
