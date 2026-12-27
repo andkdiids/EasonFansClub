@@ -22,7 +22,7 @@ import { mergeSiteAppearanceConfig } from './lib/site-config'
 import { DecorationProvider } from './components/decorations/DecorationProvider'
 createRoot(document.getElementById('root')).render(createElement(DecorationProvider,{initial:null,preview:true,sitewide:true,viewerId:null},createElement(MusicPlayerProvider,null,createElement(HomeLayoutSurface,{siteConfig:mergeSiteAppearanceConfig({}),slides:[],announcement:null,viewerScope:'synthetic-home-door'}))))
 `
-const media=(id:string,type:string,url:string,thumbnailUrl:string,width:number,height:number,sortOrder:number)=>({id,type,url,thumbnailUrl,width,height,durationMs:type==='VIDEO'?6000:null,sortOrder})
+const media=(id:string,type:string,url:string,thumbnailUrl:string,width:number,height:number,sortOrder:number)=>({id,type,url,thumbnailUrl,width,height,durationMs:type==='VIDEO'?30000:null,sortOrder})
 const doors=[
   {id:'door-images',title:'四张合成图片预览',media:[0,1,2,3].map((i)=>media('img-'+i,'IMAGE','/original-'+i+'.svg','/thumb-'+i+'.svg',i===1?240:320,i===1?320:160,i))},
   {id:'door-video',title:'合成视频预览',media:[media('video','VIDEO','/fixture.mp4','/poster.svg',320,180,0)]},
@@ -70,7 +70,7 @@ test('real home single-slide media fills the card, keeps sources intact and swit
   let server:Server|undefined
   try{
     const ffmpeg=createRequire(import.meta.url)('@ffmpeg-installer/ffmpeg') as {path:string}
-    execFileSync(ffmpeg.path,['-f','lavfi','-i','color=c=blue:s=320x180:r=12','-t','6','-pix_fmt','yuv420p','-c:v','libx264','-movflags','+faststart','-y',clip],{stdio:'ignore'})
+    execFileSync(ffmpeg.path,['-f','lavfi','-i','testsrc2=size=320x180:rate=24','-t','30','-pix_fmt','yuv420p','-c:v','libx264','-preset','ultrafast','-crf','16','-movflags','+faststart','-y',clip],{stdio:'ignore'})
     const [bundle,css,mp4]=await Promise.all([buildFixtureBundle(entry),productionCss(),readFile(clip)])
     let videoReads=0,rangeReads=0,homeReads=0,writes=0
     server=createServer((req,res)=>{
@@ -95,8 +95,22 @@ test('real home single-slide media fills the card, keeps sources intact and swit
       if(path==='/fixture.mp4'){
         videoReads++
         const range=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range||'')
-        const header={'accept-ranges':'bytes'}
-        if(!range)return send(200,'video/mp4',mp4,header)
+        const header={'accept-ranges':'bytes','cache-control':'no-store'}
+        if(!range){
+          if(req.method==='HEAD')return send(200,'video/mp4',mp4,header)
+          // A progressively loaded source makes native seek/range behavior
+          // observable rather than fully buffering a tiny fixture.
+          res.writeHead(200,{'content-type':'video/mp4','content-length':String(mp4.length),...header})
+          let offset=0
+          const writeChunk=()=>{
+            if(res.destroyed||res.writableEnded)return
+            const end=Math.min(offset+16384,mp4.length)
+            res.write(mp4.subarray(offset,end));offset=end
+            if(offset===mp4.length)res.end()
+          }
+          const timer=setInterval(writeChunk,50)
+          res.on('close',()=>clearInterval(timer));writeChunk();return
+        }
         rangeReads++
         const start=range[1]?Number(range[1]):Math.max(0,mp4.length-Number(range[2]))
         const end=range[1]&&range[2]?Math.min(Number(range[2]),mp4.length-1):mp4.length-1
@@ -192,7 +206,13 @@ test('real home single-slide media fills the card, keeps sources intact and swit
             await syntheticSwipe(page,-100,0)
             assert.equal(await section.locator('[data-active-slide=door-video]').count(),1,'active playback is never swiped away')
             assert.ok(videoReads>videoAtStart)
-            assert.ok(rangeReads>rangeAtStart,'real range playback requests from this browser context')
+            if(rangeReads===rangeAtStart){
+              const seekTarget=await section.locator('video').evaluate((video:HTMLVideoElement)=>{const target=video.duration*.75;video.currentTime=target;return target})
+              const deadline=Date.now()+8000
+              while(rangeReads===rangeAtStart&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50))
+              await page.waitForFunction(target=>{const v=document.querySelector<HTMLVideoElement>('.home-anywhere-door-section video');return Boolean(v&&!v.seeking&&v.currentTime>=target-1)},seekTarget)
+            }
+            assert.ok(rangeReads>rangeAtStart,'real range playback requests from this browser context '+engine.name()+' '+theme)
             if(evidence)await page.screenshot({path:join(evidence,`playback-${engine.name()}-${theme}.png`)})
             await section.getByRole('button',{name:'随意门第3项',exact:true}).click()
             assert.equal(await section.locator('video').count(),0)

@@ -213,7 +213,7 @@ test('new homepage modules keep compact responsive and theme-token based styles'
   assert.match(css, /\.home-checkin-stats \.stat-prescription[\s\S]*align-items: flex-start/)
 })
 
-test('homepage entertainment, daily music, and activity cards share a desktop three-column row', () => {
+test('homepage activity moves up on desktop while entertainment, daily music and the market share a natural-height secondary row', () => {
   const surface = read('components/HomeLayoutSurface.tsx')
   const css = read('app/globals.css')
   const entertainmentIndex = surface.indexOf('{renderEntertainmentPanel()}')
@@ -222,7 +222,12 @@ test('homepage entertainment, daily music, and activity cards share a desktop th
 
   assert.ok(entertainmentIndex >= 0)
   assert.ok(musicIndex > entertainmentIndex)
-  assert.ok(activityIndex > musicIndex)
+  assert.ok(activityIndex < entertainmentIndex)
+  assert.match(surface, /device === 'desktop' \? renderActivityCenterPanel\(\) : null/)
+  assert.match(surface, /device === 'mobile' \? renderActivityCenterPanel\(\) : null/)
+  assert.match(surface, /<HomeMarketRecommendations viewerScope=\{viewerScope\} \/>/)
+  assert.match(css, /\.home-first-column \{ display:flex; flex-direction:column; gap:16px; min-width:0; \}/)
+  assert.match(css, /\.home-first-row \{ grid-template-rows:none; grid-auto-rows:auto; align-items:start; \}/)
   assert.doesNotMatch(surface, /className="hero-primary-button home-entertainment-button"/)
 
   assert.match(css, /@media \(min-width:1200px\) \{[\s\S]*\.home-secondary-columns \{[\s\S]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[\s\S]*gap: 16px 14px;/)
