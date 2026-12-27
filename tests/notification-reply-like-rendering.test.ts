@@ -71,14 +71,13 @@ test('删除 / 不可访问的回复不下发可用点赞按钮（replyLikeTarge
   assert.match(client, /\{item\.replyLikeTargetId \? \(/)
 })
 
-test('客户端渲染：单一按钮条件覆盖三类，图标 / 计数 / 点赞态 / 防抖禁用齐全', () => {
+test('客户端渲染：单一按钮覆盖三类，空心/实心状态、隐藏数字和防抖禁用齐全', () => {
   assert.match(client, /aria-pressed=\{item\.replyLikeState\?\.liked \?\? false\}/)
   assert.match(client, /aria-label=\{item\.replyLikeState\?\.liked \? '取消点赞' : '点赞'\}/)
   assert.match(client, /disabled=\{commentLikePending\.has\(itemKey\)\}/)
-  assert.match(client, /<span aria-hidden>♥<\/span>/)
-  assert.match(client, /<span>\{item\.replyLikeState\?\.likeCount \?\? 0\}<\/span>/)
-  // 点赞态用 rose 高亮、未点赞用中性描边，深色模式下亦可读（跟随 CSS 变量 / 固定浅底）。
-  assert.match(client, /border-rose-200 bg-rose-50 text-rose-600/)
+  assert.match(client, /<svg aria-hidden="true"[^>]*fill=\{item\.replyLikeState\?\.liked \? 'currentColor' : 'none'\}/)
+  assert.doesNotMatch(client, /<span>\{item\.replyLikeState\?\.likeCount \?\? 0\}<\/span>/)
+  assert.match(read('app/globals.css'), /\.notification-card-heart button\[aria-pressed='true'\] \{ color:var\(--danger\); \}/)
 })
 
 test('客户端交互：不跳转 / 不误标已读、乐观切换 + 失败回滚、状态与详情页同源', () => {

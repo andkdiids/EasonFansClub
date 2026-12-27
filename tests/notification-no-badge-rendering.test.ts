@@ -17,13 +17,15 @@ test('通知中心只渲染纯文字 actor，不创建空昵称或勋章外壳',
   assert.match(displaySection, /displayActorName \? <span[^>]*>\{displayActorName\}：<\/span> : null/)
 })
 
-test('通知类型和未读状态只在文案有值时渲染胶囊', () => {
+test('通知类型和未读状态只在文案有值时渲染标题旁标签', () => {
   const client = read('app/notifications/NotificationsClient.tsx')
   const css = read('app/globals.css')
-  assert.match(client, /const displayLabel = \(isBirthday \? '今日' : item\.typeLabel\)\?\.trim\(\) \|\| null/)
+  assert.match(client, /const originalLabel = \(isBirthday \? '今日' : item\.typeLabel\)\?\.trim\(\) \|\| null/)
+  assert.match(client, /const displayLabel = originalLabel === '系统' \? '医务部' : originalLabel/)
   assert.match(client, /const unreadLabel = isNotificationRead\(item\) \? null : '未读'/)
   assert.match(client, /const hasDisplayLabel = Boolean\(displayLabel\?\.trim\(\)\)/)
-  assert.match(client, /: hasDisplayLabel && !protectedReview \? <span[^>]*>\{displayLabel\}<\/span> : null\}/)
+  assert.match(client, /: hasDisplayLabel \? <span[^>]*>\{displayLabel\}<\/span> : null\}/)
+  assert.match(client, /sourceLabel \? <span className="notification-source-label">\{sourceLabel\}/)
   assert.match(client, /\{unreadLabel \? <span className="notification-unread-dot" role="img" aria-label=\{unreadLabel\} \/> : null\}/)
   assert.doesNotMatch(css, /\.flat-page \[class\*='bg-sky-50'\]/)
   assert.match(css, /\.flat-page \[class~='bg-sky-50'\]/)
