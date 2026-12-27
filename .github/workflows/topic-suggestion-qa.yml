@@ -1,0 +1,78 @@
+name: Topic suggestion private reward QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20261227100000_topic_suggestion_v1/**'
+      - 'lib/topic-suggestion*.ts'
+      - 'lib/topic-activity*.ts'
+      - 'app/api/topic-suggestions/**'
+      - 'app/api/admin/topic-suggestions/**'
+      - 'app/api/activities/**'
+      - 'app/api/admin/activities/**'
+      - 'tests/topic-suggestion*.test.ts'
+      - '.github/workflows/topic-suggestion-qa.yml'
+permissions:
+  contents: read
+jobs:
+  mysql-http:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: topic-suggestion-fixture
+          MYSQL_DATABASE: ecfc_topic_suggestion_qa
+        ports: ['127.0.0.1:33392:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptopic-suggestion-fixture"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:topic-suggestion-fixture@127.0.0.1:33392/ecfc_topic_suggestion_qa
+      TOPIC_SUGGESTION_QA: '1'
+      JWT_SECRET: isolated-topic-suggestion-fixture-key-not-a-production-key
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Exact additive migration on isolated reviewed baseline
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'mysql://root:topic-suggestion-fixture@127.0.0.1:33392/ecfc_topic_suggestion_qa'
+          git show 'f62f24f93202c6ce5cd30cb55a5e3a53dd57a671:prisma/schema.prisma' > "$RUNNER_TEMP/topic-suggestion-base.prisma"
+          pnpm exec prisma db push --schema "$RUNNER_TEMP/topic-suggestion-base.prisma" --skip-generate
+          pnpm exec prisma db execute --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma generate
+      - name: Default-off route blocks all use
+        run: |
+          set -euo pipefail
+          TOPIC_SUGGESTION_ENABLED=0 node --max-old-space-size=4096 node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 32221 > "$RUNNER_TEMP/topic-suggestion-dark.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          node -e 'void(async()=>{for(let i=0;i<90;i++){try{const r=await fetch("http://127.0.0.1:32221/api/admin/topic-suggestions",{signal:AbortSignal.timeout(5000)});if(r.status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error("DARK_HTTP_NOT_READY")})().catch(e=>{console.error(e.message);process.exitCode=1})'
+          TOPIC_SUGGESTION_DARK_QA=1 TOPIC_SUGGESTION_ENABLED=0 pnpm exec tsx --test tests/topic-suggestion-mysql.test.ts
+      - name: Actual authenticated HTTP and atomic suggestion approvals
+        env:
+          TOPIC_SUGGESTION_ENABLED: '1'
+        run: |
+          set -euo pipefail
+          node --max-old-space-size=4096 node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 32220 > "$RUNNER_TEMP/topic-suggestion-api.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          node -e 'void(async()=>{for(let i=0;i<90;i++){try{if((await fetch("http://127.0.0.1:32220/api/admin/topic-suggestions",{signal:AbortSignal.timeout(5000)})).status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error("ISOLATED_HTTP_NOT_READY")})().catch(e=>{console.error(e.message);process.exitCode=1})'
+          pnpm exec tsx --test tests/topic-suggestion-mysql.test.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: isolated-suggestion-api-log
+          path: ${{ runner.temp }}/topic-suggestion-*.log
+          if-no-files-found: ignore

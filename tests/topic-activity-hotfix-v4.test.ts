@@ -1212,6 +1212,50 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   ])
   assert.ok(comparableBlocks.delete('AvatarFrameSeriesChoice'))
   assert.equal(execFileSync('git', ['hash-object','prisma/migrations/20261227090000_avatar_frame_exclusive_series/migration.sql'], gitOptions).trim(), '1254c90e5b8af0742a20547d91ab8cb76620e907', 'exact reviewed additive avatar-frame series DDL')
+  // Private suggestion subtype additive schema; only exact inverse relations on older models.
+  for(const [name,relations] of [
+    ['Activity',['TopicSuggestionProgram TopicSuggestionProgram?']],
+    ['User',['TopicSuggestionSubmissions TopicSuggestionSubmission[]','TopicSuggestionImages TopicSuggestionImage[]']],
+  ] as const){
+    const fields=comparableBlocks.get(name)!
+    for(const relation of relations)assert.equal(fields.filter(field=>field===relation).length,1)
+    comparableBlocks.set(name,fields.filter(field=>!relations.some(relation=>relation===field)))
+  }
+  assert.deepEqual(comparableBlocks.get('TopicSuggestionProgram'),[
+    'activityId String @id','enabled Boolean @default(false)','createdAt DateTime @default(now())','updatedAt DateTime @updatedAt',
+    'Activity Activity @relation(fields: [activityId], references: [id], onDelete: Restrict)',
+    'Sections TopicSuggestionSection[]','Submissions TopicSuggestionSubmission[]','Images TopicSuggestionImage[]',
+  ])
+  assert.ok(comparableBlocks.delete('TopicSuggestionProgram'))
+  assert.deepEqual(comparableBlocks.get('TopicSuggestionSection'),[
+    'id String @id @default(cuid())','activityId String','name String @db.VarChar(100)','description String @db.VarChar(500)',
+    'enabled Boolean @default(true)','rewardPoints Int @default(0)','badgeId String?','version Int @default(1)','sortOrder Int @default(0)',
+    'createdAt DateTime @default(now())','updatedAt DateTime @updatedAt',
+    'Program TopicSuggestionProgram @relation(fields: [activityId], references: [activityId], onDelete: Restrict)',
+    'Submissions TopicSuggestionSubmission[]','@@index([activityId, enabled, sortOrder])',
+  ])
+  assert.ok(comparableBlocks.delete('TopicSuggestionSection'))
+  assert.deepEqual(comparableBlocks.get('TopicSuggestionSubmission'),[
+    'id String @id @default(cuid())','activityId String','sectionId String','userId String','requestKey String @db.VarChar(64)',
+    'payloadHash String @db.Char(64)','body String @db.Text','sectionName String @db.VarChar(100)','ruleVersion Int','rewardPoints Int','badgeId String?',
+    'status TopicActivitySubmissionStatus @default(PENDING)','submittedAt DateTime @default(now())','reviewedAt DateTime?',
+    'reviewedById String?','rejectReason String? @db.VarChar(500)','rewardedAt DateTime?','badgeRecordId String?',
+    'Program TopicSuggestionProgram @relation(fields: [activityId], references: [activityId], onDelete: Restrict)',
+    'Section TopicSuggestionSection @relation(fields: [sectionId], references: [id], onDelete: Restrict)',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)','Images TopicSuggestionImage[]',
+    '@@unique([userId, activityId, requestKey], map: "TopicSuggestionSubmission_owner_retry_key")','@@index([activityId, status, submittedAt])','@@index([sectionId])',
+  ])
+  assert.ok(comparableBlocks.delete('TopicSuggestionSubmission'))
+  assert.deepEqual(comparableBlocks.get('TopicSuggestionImage'),[
+    'id String @id @default(cuid())','activityId String','uploadedByUserId String','submissionId String?',
+    'storageKey String @unique @db.VarChar(191)','mimeType String @db.VarChar(64)','size Int','createdAt DateTime @default(now())',
+    'Program TopicSuggestionProgram @relation(fields: [activityId], references: [activityId], onDelete: Restrict)',
+    'Uploader User @relation(fields: [uploadedByUserId], references: [id], onDelete: Cascade)',
+    'Submission TopicSuggestionSubmission? @relation(fields: [submissionId], references: [id], onDelete: Cascade)',
+    '@@index([uploadedByUserId, activityId, submissionId], map: "TopicSuggestionImage_owner_scope_idx")','@@index([submissionId])',
+  ])
+  assert.ok(comparableBlocks.delete('TopicSuggestionImage'))
+  assert.equal(execFileSync('git',['hash-object','prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql'],gitOptions).trim(),'572fd8372c14b981c6de166aa30dbb73254f4f2e','exact reviewed suggestion additive migration')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

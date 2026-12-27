@@ -76,4 +76,5 @@ jobs:
           # The reader above still proves the exact prior/Stage A boundary. The current reward writer requires the later additive badge table.
           pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261216031000_add_badge_serial_editions/migration.sql
           pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql
+          pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql
           pnpm exec tsx --test tests/topic-activity-fixed-xp-mysql.test.ts

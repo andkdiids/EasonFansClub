@@ -117,10 +117,11 @@ export async function syncActivityPostInTransaction(tx: Prisma.TransactionClient
     select: {
       id: true, title: true, description: true, type: true, status: true, startsAt: true, endsAt: true,
       participationRule: true, rewardGrantMode: true, rewardGrantAt: true, rewardPoints: true,
-      rewardBadgeIds: true, pinToPlaza: true, activityPostId: true, createdById: true,
+      rewardBadgeIds: true, pinToPlaza: true, activityPostId: true, createdById: true, TopicSuggestionProgram: { select: { activityId: true } },
     },
   })
   if (!activity) throw new Error('TOPIC_ACTIVITY_NOT_FOUND')
+  if (activity.TopicSuggestionProgram) return null
   const shouldHavePost = activity.type === 'TOPIC_ACTIVITY' || activity.pinToPlaza || Boolean(activity.activityPostId)
   const shouldPublishPost = activity.status === 'PUBLISHED'
   const pinned = shouldPublishPost && activity.pinToPlaza && (!activity.endsAt || activity.endsAt >= now)

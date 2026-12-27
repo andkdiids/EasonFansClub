@@ -72,8 +72,9 @@ export async function withTopicV2Transaction<T>(operation: (tx: Prisma.Transacti
 }
 export async function lockTopicV2Activity(tx: Prisma.TransactionClient, activityId: string) {
   await tx.$queryRawUnsafe('SELECT id FROM Activity WHERE id = ? FOR UPDATE', activityId)
-  const activity = await tx.activity.findUnique({ where: { id: activityId } })
+  const activity = await tx.activity.findUnique({ where: { id: activityId }, include: { TopicSuggestionProgram: { select: { activityId: true } } } })
   if (!activity || activity.type !== 'TOPIC_ACTIVITY') fail('TOPIC_V2_ACTIVITY_NOT_FOUND', '话题活动不存在', 404)
+  if (activity.TopicSuggestionProgram) fail('TOPIC_SUGGESTION_ONLY','请使用建议征集专用入口',409)
   return activity
 }
 async function lockTopicV2RewardGrant(tx: Prisma.TransactionClient, rewardId: string) {
