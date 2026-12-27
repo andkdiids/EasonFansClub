@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createServer,type Server } from 'node:http'
+import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -25,7 +25,6 @@ const row=(id:string,status:SuggestionSubmission['status']='PENDING'):Suggestion
 type Capture={path:string;method:string;body?:unknown}
 type RequestBody={requestKey:string;sectionId:string;version:number;body:string;assetIds:string[];confirmed:boolean}
 async function serve(css:string,js:string,png:Buffer,theme:string){
-  let server:Server|undefined
   const captures:Capture[]=[],uploads:Buffer[]=[],requests:RequestBody[]=[]
   const rows=Array.from({length:35},(_,i)=>row('old-'+i,i<7?'APPROVED':'PENDING'))
   const accepted=new Map<string,{id:string;status:'PENDING'}>()
@@ -33,7 +32,7 @@ async function serve(css:string,js:string,png:Buffer,theme:string){
   const programs=[{activityId:'fixture',enabled:true,Activity:{title:'建议征集',description:'合成长期征集'}}]
   const sectionMap=new Map<string,SuggestionSection[]>([['fixture',initialSections.map(x=>({...x}))]])
   const counts=()=>({total:rows.length,approved:rows.filter(x=>x.status==='APPROVED').length,sections:Object.fromEntries(initialSections.map(section=>{const own=rows.filter(x=>x.sectionId===section.id);return[section.id,{total:own.length,approved:own.filter(x=>x.status==='APPROVED').length}]}))})
-  server=createServer(async(req,res)=>{
+  const server=createServer(async(req,res)=>{
     const url=new URL(req.url||'/','http://127.0.0.1'),path=url.pathname,method=req.method||'GET'
     const send=(status:number,body:unknown,mime='application/json')=>{const payload=Buffer.isBuffer(body)?body:Buffer.from(mime==='application/json'?JSON.stringify(body):String(body));res.writeHead(status,{'Content-Type':mime,'Cache-Control':'private, no-store','Content-Length':payload.length});res.end(payload)}
     const readBody=async()=>{const parts:Buffer[]=[];for await(const value of req)parts.push(Buffer.from(value));return Buffer.concat(parts)}
@@ -95,7 +94,7 @@ async function serve(css:string,js:string,png:Buffer,theme:string){
   server.listen(0,'127.0.0.1');await once(server,'listening')
   const address=server.address();assert.ok(address&&typeof address!=='string')
   return {url:'http://127.0.0.1:'+address.port,captures,uploads,requests,accepted,
-    close:async()=>{server!.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()))}}
+    close:async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))}}
 }
 test('real suggestion public and admin UI: private multipart, immutable retry, repeat submissions, sections and human review',{skip:!enabled,timeout:180_000},async()=>{
   if(evidence)await mkdir(evidence,{recursive:true})
