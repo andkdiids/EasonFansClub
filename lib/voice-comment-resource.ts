@@ -19,15 +19,17 @@ const uploadSlots={active:0,owners:new Set<string>()}
 export function acquireVoiceUploadSlot(owner:string){
  if(uploadSlots.active>=2||uploadSlots.owners.has(owner))throw new VoiceResourceError('VOICE_UPLOAD_BUSY',429)
  uploadSlots.active++;uploadSlots.owners.add(owner)
- return ()=>{uploadSlots.active--;uploadSlots.owners.delete(owner)}
+ let released=false
+ return ()=>{if(released)return;released=true;uploadSlots.active--;uploadSlots.owners.delete(owner)}
 }
 export async function readVoiceBody(request:Request,limit:number):Promise<Buffer>{
  const len=request.headers.get('content-length')
  if(len!==null&&(!/^\d+$/.test(len)||Number(len)>limit))throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)
  const reader=request.body?.getReader();if(!reader)throw new VoiceResourceError('VOICE_AUDIO_EMPTY')
- const chunks:Buffer[]=[];let size=0
- try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>limit){await reader.cancel().catch(()=>{});throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)}chunks.push(Buffer.from(part.value))}}
- finally{reader.releaseLock()}
+ const chunks:Buffer[]=[];let size=0,timer:ReturnType<typeof setTimeout>|undefined,cancel=false
+ const timeout=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{cancel=true;reject(new VoiceResourceError('VOICE_AUDIO_UPLOAD_TIMEOUT',408))},20_000)})
+ try{for(;;){const part=await Promise.race([reader.read(),timeout]);if(part.done)break;size+=part.value.byteLength;if(size>limit){cancel=true;throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)}chunks.push(Buffer.from(part.value))}}
+ finally{if(timer)clearTimeout(timer);if(cancel)void reader.cancel().catch(()=>{});try{reader.releaseLock()}catch{}}
  if(!size)throw new VoiceResourceError('VOICE_AUDIO_EMPTY')
  return Buffer.concat(chunks,size)
 }
@@ -50,7 +52,7 @@ export async function voiceUploadPermission(ownerId:string){
 /** Processing and COS operations never hold a database lock. Each attempt owns
  * an immutable private key; an expired attempt can never publish over a newer one. */
 type VoiceObjectStorage={put:(key:string,bytes:Buffer,contentType:string)=>Promise<unknown>;get:(key:string)=>Promise<Buffer>}
-const privateVoiceObjectStorage:VoiceObjectStorage={put:(key,bytes,contentType)=>uploadPrivateSiteImage({key,body:bytes,contentType,timeoutMs:12_000}),get:key=>getCosObject(key,12_000)}
+const privateVoiceObjectStorage:VoiceObjectStorage={put:(key,bytes,contentType)=>uploadPrivateSiteImage({key,body:bytes,contentType,timeoutMs:12_000,hardTimeout:true}),get:key=>getCosObject(key,12_000)}
 export async function uploadVoiceComment(input:{ownerId:string;postId:string;requestKey:string;mime:string;source:Buffer},storage:VoiceObjectStorage=privateVoiceObjectStorage):Promise<VoiceMetadata>{
  const {ownerId,postId,requestKey,source}=input,mime=input.mime.toLowerCase().split(';')[0].trim(),sourceSha256=digest(source)
  if(!isVoiceIdentifier(postId)||!isVoiceIdentifier(requestKey)||!mime||mime.length>100)throw new VoiceResourceError('VOICE_UPLOAD_REQUEST_INVALID')
@@ -142,25 +144,25 @@ export async function attachPreparedVoice(tx:Db,prepared:{resourceId:string;payl
 
 /** Player scope is independent of sending entitlement and voice penalties.
  * Both post visibility and the complete comment ancestry must still allow play. */
-async function voiceAncestorsVisible(db:Db,postId:string,startId:string){
+export async function voiceAncestorsVisible(db:Db,postId:string,startId:string){
  let current:string|null=startId
  const seen=new Set<string>()
  for(let level=0;current&&level<20;level++){
   if(seen.has(current))return false
   seen.add(current)
-  const row:{parentId:string|null;TopicActivitySubmission:{status:string;rewardEntryId:string|null}|null}|null=await db.reply.findFirst({where:{id:current,postId,isDeleted:false,moderationStatus:'NORMAL',User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}},select:{parentId:true,TopicActivitySubmission:{select:{status:true,rewardEntryId:true}}}})
+  const row:{parentId:string|null;TopicActivitySubmission:{status:string;rewardEntryId:string|null}|null}|null=await db.reply.findFirst({where:{id:current,postId,isDeleted:false,...(level===0?{moderationStatus:'NORMAL' as const}:{}),User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}},select:{parentId:true,TopicActivitySubmission:{select:{status:true,rewardEntryId:true}}}})
   if(!row||row.TopicActivitySubmission&&(row.TopicActivitySubmission.status!=='APPROVED'||row.TopicActivitySubmission.rewardEntryId!==null))return false
   current=row.parentId
  }
  return current===null
 }
-export async function resolveVoicePlayback(resourceId:string,viewer:{id:string;role:string}){
+export async function resolveVoicePlayback(resourceId:string,viewer:{id:string;role:string},db:Db=prisma){
  if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||!isVoiceIdentifier(resourceId))throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
- const resource=await prisma.voiceCommentResource.findFirst({where:{id:resourceId,state:'ATTACHED',publicRevokedAt:null,replyId:{not:null},Reply:{is:{isDeleted:false,moderationStatus:'NORMAL',User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}}}},select:{id:true,replyId:true,originalReplyId:true,postId:true,storageKey:true,sha256:true,fileSize:true,mimeType:true,currentAttemptId:true}})
+ const resource=await db.voiceCommentResource.findFirst({where:{id:resourceId,state:'ATTACHED',publicRevokedAt:null,replyId:{not:null},Reply:{is:{isDeleted:false,moderationStatus:'NORMAL',User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}}}},select:{id:true,replyId:true,originalReplyId:true,postId:true,storageKey:true,sha256:true,fileSize:true,mimeType:true,currentAttemptId:true}})
  if(!resource||!resource.replyId||resource.replyId!==resource.originalReplyId||!resource.currentAttemptId||!resource.storageKey||!resource.sha256||!resource.fileSize||resource.mimeType!=='audio/mp4')throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
- const post=await prisma.post.findFirst({where:{id:resource.postId,OR:[buildPublicPostWhere(),{authorId:viewer.id,visibility:'PRIVATE',isDeleted:false,concertShowId:null,status:'PUBLISHED',publicationStatus:'PUBLISHED',publishedAt:{not:null},moderationStatus:'APPROVED'},{...(viewer.role==='ADMIN'||viewer.role==='SUPER_ADMIN'?{visibility:'PRIVATE',isDeleted:false,concertShowId:null,status:'PUBLISHED',publicationStatus:'PUBLISHED',publishedAt:{not:null},moderationStatus:'APPROVED'}:{id:'__denied__'})}]},select:{id:true}})
- if(!post||!await voiceAncestorsVisible(prisma,resource.postId,resource.replyId))throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
- const attempt=await prisma.voiceUploadAttempt.findUnique({where:{id:resource.currentAttemptId}})
+ const post=await db.post.findFirst({where:{id:resource.postId,OR:[buildPublicPostWhere(),{authorId:viewer.id,visibility:'PRIVATE',isDeleted:false,concertShowId:null,status:'PUBLISHED',publicationStatus:'PUBLISHED',publishedAt:{not:null},moderationStatus:'APPROVED'},{...(viewer.role==='ADMIN'||viewer.role==='SUPER_ADMIN'?{visibility:'PRIVATE',isDeleted:false,concertShowId:null,status:'PUBLISHED',publicationStatus:'PUBLISHED',publishedAt:{not:null},moderationStatus:'APPROVED'}:{id:'__denied__'})}]},select:{id:true}})
+ if(!post||!await voiceAncestorsVisible(db,resource.postId,resource.replyId))throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
+ const attempt=await db.voiceUploadAttempt.findUnique({where:{id:resource.currentAttemptId}})
  if(!attempt||attempt.resourceId!==resource.id||attempt.state!=='STORED'||attempt.storageDeletedAt||attempt.storageKey!==resource.storageKey||attempt.verifiedSha256!==resource.sha256||attempt.verifiedBytes!==resource.fileSize||resource.storageKey!=='voice-comment/v1/'+resource.id+'/'+attempt.leaseToken+'.m4a')throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
  return resource as typeof resource&{storageKey:string;sha256:string;fileSize:number}
 }
@@ -190,18 +192,18 @@ export async function voiceMetadataForVisibleReplies(db:Db,postId:string,replyId
  const ids=[...new Set(replyIds)].slice(0,500)
  const resources=await db.voiceCommentResource.findMany({where:{postId,replyId:{in:ids},state:'ATTACHED',publicRevokedAt:null},select:{id:true,replyId:true,originalReplyId:true,durationMs:true,waveform:true,hasAudibleSignal:true}})
  if(!resources.length)return result
- const nodes=new Map<string,{parentId:string|null;ok:boolean}>()
+ const nodes=new Map<string,{parentId:string|null;ok:boolean;normal:boolean}>()
  let frontier=resources.flatMap(row=>row.replyId?[row.replyId]:[])
  for(let depth=0;depth<20&&frontier.length;depth++){
   const wanted=[...new Set(frontier)].filter(id=>!nodes.has(id))
-  const found=await db.reply.findMany({where:{id:{in:wanted},postId,isDeleted:false,moderationStatus:'NORMAL',User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}},select:{id:true,parentId:true,TopicActivitySubmission:{select:{status:true,rewardEntryId:true}}}})
-  for(const row of found)nodes.set(row.id,{parentId:row.parentId,ok:!row.TopicActivitySubmission||row.TopicActivitySubmission.status==='APPROVED'&&row.TopicActivitySubmission.rewardEntryId===null})
+  const found=await db.reply.findMany({where:{id:{in:wanted},postId,isDeleted:false,User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}},select:{id:true,parentId:true,moderationStatus:true,TopicActivitySubmission:{select:{status:true,rewardEntryId:true}}}})
+  for(const row of found)nodes.set(row.id,{parentId:row.parentId,normal:row.moderationStatus==='NORMAL',ok:!row.TopicActivitySubmission||row.TopicActivitySubmission.status==='APPROVED'&&row.TopicActivitySubmission.rewardEntryId===null})
   frontier=found.flatMap(row=>row.parentId&&!nodes.has(row.parentId)?[row.parentId]:[])
  }
  for(const resource of resources){
   if(!resource.replyId||resource.replyId!==resource.originalReplyId)continue
   let cur:string|null=resource.replyId;const seen=new Set<string>();let valid=true
-  for(let depth=0;cur&&depth<20;depth++){const node=nodes.get(cur);if(!node?.ok||seen.has(cur)){valid=false;break}seen.add(cur);cur=node.parentId}
+  for(let depth=0;cur&&depth<20;depth++){const node=nodes.get(cur);if(!node?.ok||depth===0&&!node.normal||seen.has(cur)){valid=false;break}seen.add(cur);cur=node.parentId}
   if(valid&&cur===null){try{result.set(resource.replyId,metadata(resource))}catch{/* Invalid metadata stays hidden; operator can audit the resource. */}}
  }
  return result

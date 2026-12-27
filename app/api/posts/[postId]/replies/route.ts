@@ -420,8 +420,10 @@ export async function POST(request: Request, { params }: Params) {
     if(voiceResourceId&&!parentId&&lockedTopicActivity)throw new VoiceResourceError('VOICE_TOPIC_SUBMISSION_UNSUPPORTED',403)
     const prepared=voiceResourceId?await prepareVoiceAttachment(tx,{ownerId:user.id,postId,resourceId:voiceResourceId,parentId:parentId||null,text:textContent,mentions:requestedMentions},now):null
     if(prepared&&'replayedReplyId' in prepared){const replay=await tx.reply.findUniqueOrThrow({where:{id:prepared.replayedReplyId},select:replySelect});return {voiceReplay:serializeReply(replay,new Set()),voice:prepared.voice}}
-    const duplicateReply = voiceResourceId?null:await tx.reply.findFirst({ where: { postId, authorId: user.id, parentId: parentId || null, content, stickerId: stickerId || null, isDeleted: false, ...(process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'?{VoiceCommentResource:null}:{}), createdAt: { gte: new Date(Date.now() - 8_000) } }, select: { id: true } })
-    if (duplicateReply) return { duplicateReplyId: duplicateReply.id }
+    if(!voiceResourceId){
+      const duplicateReply = await tx.reply.findFirst({ where: { postId, authorId: user.id, parentId: parentId || null, content, stickerId: stickerId || null, isDeleted: false, ...(process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'?{VoiceCommentResource:null}:{}), createdAt: { gte: new Date(Date.now() - 8_000) } }, select: { id: true } })
+      if (duplicateReply) return { duplicateReplyId: duplicateReply.id }
+    }
     await assertStickerUsableInWrite(tx, user.id, stickerId)
     const floorNumber = parentId ? null : await allocatePostCommentFloor(tx, postId)
     const createdReply = await tx.reply.create({

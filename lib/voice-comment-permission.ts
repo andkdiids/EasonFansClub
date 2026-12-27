@@ -40,8 +40,8 @@ async function originalCheckinKeys(tx:Db,userId:string,createdBefore?:Date){
  if(records.length>MAX_CHECKIN_ROWS)throw new VoicePermissionError('VOICE_CHECKIN_SOURCE_LIMIT',503)
  return records.map(row=>row.checkinDateKey)
 }
-async function notify(tx:Db,userId:string,key:string,eventType:string,payload:Prisma.InputJsonValue){
- await tx.voiceNoticeOutbox.upsert({where:{dedupeKey:key},create:{dedupeKey:key,recipientId:userId,eventType,payload},update:{}})
+async function notify(tx:Db,userId:string,key:string,eventType:string,payload:Prisma.InputJsonValue,deliver:boolean,now:Date){
+ await tx.voiceNoticeOutbox.upsert({where:{dedupeKey:key},create:{dedupeKey:key,recipientId:userId,eventType,payload,...(deliver?{}:{processedAt:now})},update:{}})
 }
 function previousActivity(row:{finalizedEverEarned:boolean;finalizedActive:boolean;finalizedUnrepairedDays:number;finalizedRecoveryProgress:number;lastProcessedDay:string|null}|null):VoiceActivity|null{
  return row?.lastProcessedDay?{everEarned:row.finalizedEverEarned,active:row.finalizedActive,unrepairedDays:row.finalizedUnrepairedDays,recoveryProgress:row.finalizedRecoveryProgress,lastProcessedDay:row.lastProcessedDay}:null
@@ -117,11 +117,11 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  const prior=previous as unknown as Record<string,unknown>|null
  const changed=!prior||Object.entries(data).some(([key,value])=>{const old=prior[key];return value instanceof Date&&old instanceof Date?value.getTime()!==old.getTime():value!==old})
  if(changed){const version=(previous?.version??0)+1;await tx.voicePermissionState.upsert({where:{userId},create:{userId,...data,version},update:{...data,version}})}
- if(config.policy.noticeEnabled){
-  if(!expired&&!(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active)&&result.actual>(previous?.highestUnlockedSeconds??0))await notify(tx,userId,'voice:unlock:'+userId+':'+result.actual,'VOICE_PERMISSION_UNLOCKED',{seconds:result.actual})
-  if(previous?.finalizedActive&&!closed.active&&!syncing)await notify(tx,userId,'voice:loss:'+userId+':'+closed.lastProcessedDay,'VOICE_PERMISSION_DOWNGRADED',{seconds:result.actual,missing:activity.unrepairedDays})
-  if(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active&&!syncing)await notify(tx,userId,'voice:restore:'+userId+':'+activity.lastProcessedDay,'VOICE_PERMISSION_RESTORED',{seconds:result.actual})
-  if(expired&&priorPenalty?.endsAt)await notify(tx,userId,'voice:expired:'+userId+':'+priorPenalty.endsAt.toISOString(),'VOICE_PENALTY_EXPIRED',{seconds:result.actual})
+ {
+  if(!expired&&!(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active)&&result.actual>(previous?.highestUnlockedSeconds??0))await notify(tx,userId,'voice:unlock:'+userId+':'+result.actual,'VOICE_PERMISSION_UNLOCKED',{seconds:result.actual},config.policy.noticeEnabled,now)
+  if(previous?.finalizedActive&&!closed.active&&!syncing)await notify(tx,userId,'voice:loss:'+userId+':'+closed.lastProcessedDay,'VOICE_PERMISSION_DOWNGRADED',{seconds:result.actual,missing:activity.unrepairedDays},config.policy.noticeEnabled,now)
+  if(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active&&!syncing)await notify(tx,userId,'voice:restore:'+userId+':'+activity.lastProcessedDay,'VOICE_PERMISSION_RESTORED',{seconds:result.actual},config.policy.noticeEnabled,now)
+  if(expired&&priorPenalty?.endsAt)await notify(tx,userId,'voice:expired:'+userId+':'+priorPenalty.endsAt.toISOString(),'VOICE_PENALTY_EXPIRED',{seconds:result.actual},config.policy.noticeEnabled,now)
  }
  return {enabled:true,registeredDays:growth.registrationDays,historicalLongestCheckin:longest,longQualificationSeconds:growth.highest,longQualificationStage:growth.stage,historicalMaxSeconds:result.historicalMax,seconds:result.actual,candidateSeconds:result.candidate,
   dailyTaskStreak:streak,taskStreakExact:exact,advancedEverEarned:activity.everEarned,advancedActive:activity.active&&!syncing,unrepairedDays:activity.unrepairedDays,recoveryRequired:result.required,recoveryProgress:activity.recoveryProgress,recoveryRemaining:result.remaining,syncing,historyEvidence:data.historyEvidence,
