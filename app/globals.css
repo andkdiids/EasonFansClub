@@ -12013,6 +12013,7 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:11px;line-height:14px;}
 .notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;}
 .notification-center .notification-icon-action svg {display:block;width:15px;height:15px;}
+.notification-center .notification-clear-action svg {position:relative;top:-.5px;}
 .notification-center .notification-card-heart svg {display:block;width:13px;height:13px;flex:none;}
 @media(max-width:360px) {
   .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:10px;}

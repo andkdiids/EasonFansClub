@@ -47,6 +47,8 @@ for (const scenario of ['missing', 'stale', 'fresh'] as const) {
         await page.goto('http://post-qa.test/')
         await page.addScriptTag({ content: js })
         await page.getByText('刚到的新通知', { exact: true }).waitFor({ timeout: 3500 })
+        assert.equal(await page.locator('#notification-new-system .notification-source-label').textContent(),'医务部')
+        assert.equal(await page.getByRole('button',{name:'医务部 1',exact:true}).count(),1)
         if (scenario !== 'fresh') await read
         if (scenario === 'fresh') await page.waitForTimeout(200)
         assert.equal(reads, scenario === 'fresh' ? 0 : 1, '有效快照不请求，异常快照只请求一次')
@@ -214,7 +216,7 @@ test('feedback notification consumes one notice and preserves its siblings on de
       const noticeCard = page.locator('#notification-feedback-notice')
       await noticeCard.waitFor({timeout:10_000})
       const heading = noticeCard.locator('h2')
-      assert.equal(await heading.textContent(), title)
+      assert.equal(await heading.locator('.notification-title-text').textContent(), title)
       assert.equal(await heading.getByRole('img', { name: '未读' }).count(), 1)
       await heading.click({timeout:10_000})
       console.info('FEEDBACK_NOTICE_ACTIVATED', engine.name())

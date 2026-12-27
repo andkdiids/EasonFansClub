@@ -139,7 +139,7 @@ const categoryLabels: Record<NotificationCategory, string> = {
   like: '点赞',
   application: '申请',
   feedback: '反馈',
-  system: '系统',
+  system: '医务部',
   review: '审核',
 }
 
@@ -1355,7 +1355,8 @@ export function NotificationsClient({
     const smartEntry = getSmartEntry(item)
     const titleClass = isNotificationRead(item) ? 'font-semibold' : 'font-extrabold'
     // 生日通知分类文字显示为「今日」（仅前端展示，不动数据库枚举）
-    const displayLabel = (isBirthday ? '今日' : item.typeLabel)?.trim() || null
+    const originalLabel = (isBirthday ? '今日' : item.typeLabel)?.trim() || null
+    const displayLabel = originalLabel === '系统' ? '医务部' : originalLabel
     const hasDisplayLabel = Boolean(displayLabel?.trim())
     const unreadLabel = isNotificationRead(item) ? null : '未读'
     const displayActorName = item.actorName?.trim() || null
@@ -1449,7 +1450,7 @@ export function NotificationsClient({
             <div className="notification-message">
             <h2 className={`notification-title mt-0.5 break-words ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>
               {unreadLabel ? <span className="notification-unread-dot" role="img" aria-label={unreadLabel} /> : null}
-              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel ? <span className="notification-source-label">{displayLabel}</span> : null}{titleContent}
+              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel ? <span className="notification-source-label">{displayLabel}</span> : null}<span className="notification-title-text">{titleContent}</span>
             </h2>
             {isReplyNotification && displayReplyPreview && !isReplyTitleOptimization ? (
               <p className="notification-reply-preview mt-0.5 break-words text-xs font-bold leading-4 text-slate-600">
@@ -1686,7 +1687,7 @@ export function NotificationsClient({
         ) : (
           <div className="rounded-[24px] border border-sky-100 bg-white/82 p-10 text-center">
             <p className="text-lg font-black text-brand-950">暂无通知</p>
-            <p className="mt-2 text-sm font-bold text-slate-500">新的回复、点赞、申请、反馈和系统消息会出现在这里。</p>
+            <p className="mt-2 text-sm font-bold text-slate-500">新的回复、点赞、申请、反馈和医务部消息会出现在这里。</p>
           </div>
         )}
       </div>
