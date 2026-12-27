@@ -49,7 +49,12 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
   const cookie=(value:string)=>({Cookie:value})
   const ah=bearer(ownerSession.accessToken),bh=bearer(peerSession.accessToken)
   const call=(path:string,method='GET',headers:Record<string,string>={},data?:unknown)=>fetch(origin+path,{method,headers:{'Content-Type':'application/json',...headers},...(data!==undefined?{body:JSON.stringify(data)}:{})})
-  const json=async(path:string,headers:Record<string,string>)=>{const r=await call(path,'GET',headers);assert.equal(r.status,200,await r.clone().text());assert.match(r.headers.get('cache-control')||'',/private.*no-store/);return r.json()}
+  const assertPrivate=(response:Response)=>{
+    assert.match(response.headers.get('cache-control')||'',/private.*no-store/)
+    assert.match(response.headers.get('vary')||'',/Cookie/i)
+    assert.match(response.headers.get('vary')||'',/Authorization/i)
+  }
+  const json=async(path:string,headers:Record<string,string>)=>{const r=await call(path,'GET',headers);assert.equal(r.status,200,await r.clone().text());assertPrivate(r);return r.json()}
   const clear=(headers:Record<string,string>,body:unknown)=>call(base,'DELETE',headers,body)
   try{
     assert.equal((await call(summaryPath)).status,401)
@@ -109,7 +114,7 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     }
     const foreign=await clear(bh,{ids:[ownNotice.id,aggregate.id,legacy.id,broadcast.id]});assert.equal(foreign.status,200);assert.equal((await foreign.json()).deleted,0)
     const protectedClear=await clear(ah,{ids:[aggregate.id,legacy.id,broadcast.id]});assert.equal(protectedClear.status,200);assert.equal((await protectedClear.json()).deleted,0)
-    const selected=await clear(ah,{ids:[ownNotice.id,peerOlder.id]});assert.equal(selected.status,200);const selectedBody=await selected.json();assert.equal(selectedBody.deleted,1)
+    const selected=await clear(ah,{ids:[ownNotice.id,peerOlder.id]});assert.equal(selected.status,200);assertPrivate(selected);const selectedBody=await selected.json();assert.equal(selectedBody.deleted,1)
     assert.equal(selectedBody.preservedPostReviewAggregate,true)
     assert.equal(await db.notification.count({where:{id:peerOlder.id,recipientId:peer.id}}),1)
     assert.equal(selectedBody.unreadCount,original.total-1)
@@ -132,9 +137,10 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     assert.equal((await db.notification.findUniqueOrThrow({where:{id:aggregate.id}})).readAt,null)
     const marked=await call(readPath,'POST',ah,{source:'personal',createdAt:updated.createdAt.toISOString()})
     assert.equal(marked.status,200)
+    assertPrivate(marked)
     assert.ok((await marked.json()).readAt)
     const readAfter=await json(summaryPath,ah);assert.equal(readAfter.review,1);assert.equal(readAfter.pendingPostCount,1)
-    const all=await clear(ah,{all:true});assert.equal(all.status,200);const allBody=await all.json()
+    const all=await clear(ah,{all:true});assert.equal(all.status,200);assertPrivate(all);const allBody=await all.json()
     assert.equal(allBody.clearedAll,true);assert.equal(allBody.preservedPostReviewAggregate,true)
     assert.equal(allBody.unreadCount,(await json(summaryPath,ah)).total)
     assert.equal(await db.notification.count({where:{id:aggregate.id,recipientId:owner.id}}),1)

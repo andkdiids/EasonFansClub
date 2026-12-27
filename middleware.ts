@@ -589,7 +589,7 @@ function adminNoAccessRedirect(request: NextRequest) {
   return withNoStoreHeaders(NextResponse.redirect(buildPublicAbsoluteUrl(target, request)))
 }
 
-export async function middleware(request: NextRequest) {
+async function authorizeRequest(request: NextRequest) {
   const { pathname } = request.nextUrl
   const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase()
   const hostHeader = request.headers.get('host')?.split(',')[0]?.trim().toLowerCase()
@@ -718,6 +718,34 @@ export async function middleware(request: NextRequest) {
   // 后台细粒度权限由服务端 requireAdmin / requireAdminPage 查询权限表；
   // 中间件只负责确认登录，避免把拥有权限但 role 尚未同步为 ADMIN 的用户提前拦截。
   return withNoStoreHeaders(NextResponse.next())
+}
+
+// Preserve existing auth, CSRF and account-admission behavior.
+// Private suggestion data must not lose its private cache directive
+// when the default middleware no-store response headers are merged.
+export async function middleware(request: NextRequest) {
+  const response = await authorizeRequest(request)
+  if (/^\/api\/(?:admin\/)?topic-suggestions(?:\/|$)/.test(request.nextUrl.pathname)) {
+    response.headers.set('Cache-Control', 'private, ' + noStoreValue)
+  }
+  const pathname = request.nextUrl.pathname
+  // These owner-specific notification handlers already declare private/no-store.
+  // Restore that directive after middleware header merging, without expanding
+  // the Bearer allowlist, routing or session/CSRF admission.
+  const privateNotification =
+    (request.method === 'GET' && (pathname === '/api/notifications/unread-summary' ||
+      pathname === '/api/notifications/unread-count' || pathname === '/api/notifications')) ||
+    (request.method === 'DELETE' && pathname === '/api/notifications') ||
+    (request.method === 'POST' && /^\/api\/notifications\/[^/]+\/read$/.test(pathname))
+  if (privateNotification) {
+    response.headers.set('Cache-Control', 'private, ' + noStoreValue)
+    const vary = (response.headers.get('Vary') || '').split(',').map(value => value.trim()).filter(Boolean)
+    for (const value of ['Cookie', 'Authorization']) {
+      if (!vary.some(existing => existing.toLowerCase() === value.toLowerCase()) && !vary.includes('*')) vary.push(value)
+    }
+    response.headers.set('Vary', vary.join(', '))
+  }
+  return response
 }
 
 export const config = {
