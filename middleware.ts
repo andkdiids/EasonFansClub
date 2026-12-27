@@ -256,6 +256,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || /^\/api\/replies\/[^/]+\/like$/.test(pathname)
       || pathname === '/api/notifications'
       || pathname === '/api/notifications/unread-count'
+      || pathname === '/api/notifications/unread-summary'
       || pathname === '/api/feedback'
       || pathname === '/api/material-redemptions'
       || pathname === '/api/material-redemptions/me'
@@ -393,7 +394,8 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || /^\/api\/music\/live\/attendance\/[^/]+\/photos\/[^/]+$/.test(pathname)
   }
   if (request.method === 'DELETE') {
-    return pathname === '/api/posts/draft'
+    return pathname === '/api/notifications'
+      || pathname === '/api/posts/draft'
       || /^\/api\/posts\/[^/]+\/schedule$/.test(pathname)
       || pathname === '/api/users/me/badge/equip'
       || /^\/api\/stickers\/store\/[^/]+\/add$/.test(pathname)

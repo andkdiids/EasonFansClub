@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { PrismaClient } from '@prisma/client'
+
+test('real isolated Next HTTP: native notification summary and clear preserve accounts, review aggregate, version and system broadcasts',{
+  skip:process.env.NATIVE_NOTIFICATION_HTTP_QA!=='1',timeout:180000,
+},async()=>{
+  const database=process.env.DATABASE_URL!
+  const url=new URL(database)
+  assert.equal(url.protocol,'mysql:');assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'33393');assert.equal(url.pathname,'/ecfc_native_notification_qa')
+  assert.equal(process.env.POST_REVIEW_AGGREGATE_RECORD_EVENTS,'true');assert.equal(process.env.POST_REVIEW_AGGREGATE_ENABLED,'true')
+  const db=new PrismaClient({datasourceUrl:database})
+  const {authCookieName,createSessionToken,getCurrentUserById}=await import('../lib/auth')
+  const {getMobileUserById,issueMobileSession,createMobileAccessToken,verifyMobileAccessToken,revokeMobileSession}=await import('../lib/mobile-auth')
+  const {prisma}=await import('../lib/prisma')
+  const q=await import('../lib/post-review-aggregate')
+  const {getUnreadSummary}=await import('../lib/notifications')
+  const origin='http://127.0.0.1:32222'
+  const base='/api/notifications',summaryPath=base+'/unread-summary'
+  const tag=randomUUID().replaceAll('-','')
+  const mk=async(label:string,role:'ADMIN'|'USER')=>db.user.create({data:{username:tag+label,usernameNormalized:tag+label,nickname:label,passwordHash:'fixture-only',role,Profile:{create:{displayName:label}}}})
+  const [owner,peer]=await Promise.all([mk('reviewer','ADMIN'),mk('normal','USER')])
+  await db.adminPermission.create({data:{userId:owner.id,permissionKey:'post_manage',enabled:true}})
+  const board=await db.board.create({data:{name:tag,slug:tag}})
+  const post=await prisma.$transaction(async tx=>{
+    const row=await tx.post.create({data:{title:'fixture',content:'fixture',authorId:peer.id,boardId:board.id,moderationStatus:'PENDING'}})
+    await q.recordPostReviewTransition(tx,row.id,false)
+    return row
+  })
+  const legacy=await db.notification.create({data:{recipientId:owner.id,type:'REVIEW',title:'legacy',key:'post-review:'+post.id,link:'/admin/review?type=post&targetId='+post.id}})
+  const [ownNotice,otherReview,peerOlder,peerNewer]=await Promise.all([
+    db.notification.create({data:{recipientId:owner.id,type:'SYSTEM',title:'owned ordinary'}}),
+    db.notification.create({data:{recipientId:owner.id,type:'REVIEW',title:'other review',key:'concert-review:fixture',link:'/admin/review?type=concert'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'SYSTEM',title:'older unread',createdAt:new Date(Date.now()-60000)}}),
+    db.notification.create({data:{recipientId:peer.id,type:'SYSTEM',title:'newer read',createdAt:new Date(Date.now()-30000),isRead:true,readAt:new Date()}}),
+  ])
+  const [broadcast,update]=await Promise.all([
+    db.systemNotification.create({data:{createdById:owner.id,title:'fixture broadcast',content:'fixture',type:'SYSTEM'}}),
+    db.systemNotification.create({data:{createdById:owner.id,title:'fixture version',content:'fixture',type:'UPDATE'}}),
+  ])
+  const drain=async()=>{for(let i=0;i<8;i++){const r=await q.reconcilePostReviewAggregate();if(r.processed<32)return}throw Error('fixture projection did not drain')}
+  await drain()
+  const aggregate=await db.notification.findUniqueOrThrow({where:{recipientId_key:{recipientId:owner.id,key:q.POST_REVIEW_AGGREGATE_KEY}}})
+  const authCookie=async(userId:string)=>{const user=await getCurrentUserById(userId);assert.ok(user);return authCookieName+'='+await createSessionToken(user)}
+  const mobile=async(userId:string)=>{const user=await getMobileUserById(userId);assert.ok(user);return issueMobileSession(user)}
+  const [ownerCookie,peerCookie,ownerSession,peerSession]=await Promise.all([authCookie(owner.id),authCookie(peer.id),mobile(owner.id),mobile(peer.id)])
+  const bearer=(token:string)=>({Authorization:'Bearer '+token})
+  const cookie=(value:string)=>({Cookie:value})
+  const ah=bearer(ownerSession.accessToken),bh=bearer(peerSession.accessToken)
+  const call=(path:string,method='GET',headers:Record<string,string>={},data?:unknown)=>fetch(origin+path,{method,headers:{'Content-Type':'application/json',...headers},...(data!==undefined?{body:JSON.stringify(data)}:{})})
+  const json=async(path:string,headers:Record<string,string>)=>{const r=await call(path,'GET',headers);assert.equal(r.status,200,await r.clone().text());assert.match(r.headers.get('cache-control')||'',/private.*no-store/);return r.json()}
+  const clear=(headers:Record<string,string>,body:unknown)=>call(base,'DELETE',headers,body)
+  try{
+    assert.equal((await call(summaryPath)).status,401)
+    assert.equal((await clear({}, {all:true})).status,401)
+    const original=await json(summaryPath,ah),originalCookie=await json(summaryPath,cookie(ownerCookie)),other=await json(summaryPath,bh)
+    assert.deepEqual(original,originalCookie)
+    assert.deepEqual(original,await getUnreadSummary(owner.id,true))
+    assert.deepEqual(other,await getUnreadSummary(peer.id,false))
+    assert.equal(original.pendingPostCount,1);assert.equal(original.review,2)
+    assert.equal(other.pendingPostCount,undefined);assert.equal(other.review,0)
+    for(const value of [original,other]){
+      assert.equal(value.notifications,value.total)
+      assert.equal(value.total,value.system+value.replies+value.likes+value.friendRequests+value.feedback+value.review)
+      assert.equal(value.directMessages,0)
+    }
+    const summaryResponse=await call(summaryPath,'GET',ah)
+    assert.match(summaryResponse.headers.get('vary')||'',/Authorization/i)
+    assert.deepEqual(await json(summaryPath,{...bh,...cookie(ownerCookie)}),other,'Bearer never borrows a Cookie principal')
+    assert.deepEqual(await json(summaryPath,cookie(peerCookie)),other)
+    assert.equal((await json(base+'/unread-count',ah)).count,original.total)
+    assert.equal((await json(base+'/unread-count',bh)).count,other.total)
+    const reviewPage=await json(base+'?category=review&order=time&pageSize=20',ah)
+    assert.equal(reviewPage.total,2);assert.equal(reviewPage.totalPages,1)
+    const row=reviewPage.items.find((n:{postReviewAggregate?:boolean})=>n.postReviewAggregate)
+    assert.ok(row);assert.equal(row.id,aggregate.id);assert.equal(row.pendingPostCount,1);assert.equal(row.targetUrl,'/admin/review?type=post')
+    assert.equal(await db.notification.count({where:{id:legacy.id,completedAt:null}}),1)
+    assert.equal((await call(base+'?category=review&order=time','GET',bh)).status,403)
+    const timePage=await json(base+'?category=system&order=time&pageSize=20',bh)
+    const newerIndex=timePage.items.findIndex((x:{id:string})=>x.id===peerNewer.id),olderIndex=timePage.items.findIndex((x:{id:string})=>x.id===peerOlder.id)
+    assert.ok(newerIndex>=0&&olderIndex>=0&&newerIndex<olderIndex)
+    assert.ok(timePage.items.some((x:{id:string})=>x.id===peerOlder.id))
+    assert.equal(timePage.items.some((x:{id:string})=>x.id===ownNotice.id),false)
+    assert.equal(timePage.total,timePage.items.length)
+    const invalid=[bearer('invalid-token'),bearer('invalid-token'),bearer(await createMobileAccessToken(owner.id,randomUUID()))]
+    invalid[1]={...invalid[1],...cookie(ownerCookie)}
+    const ownerClaims=await verifyMobileAccessToken(ownerSession.accessToken);assert.ok(ownerClaims)
+    const forged=await createMobileAccessToken(peer.id,ownerClaims.sessionId)
+    const expired=await createMobileAccessToken(owner.id,ownerClaims.sessionId,new Date(Date.now()-3600000))
+    const revokedSession=await mobile(owner.id),revokedClaims=await verifyMobileAccessToken(revokedSession.accessToken);assert.ok(revokedClaims)
+    await revokeMobileSession({sessionId:revokedClaims.sessionId})
+    invalid.push(bearer(forged),bearer(expired),bearer(revokedSession.accessToken))
+    for(const headers of invalid){
+      assert.equal((await call(summaryPath,'GET',headers)).status,401)
+      assert.equal((await clear(headers,{all:true})).status,401)
+    }
+    for(const [path,method] of [[summaryPath,'DELETE'],[summaryPath,'POST'],[summaryPath,'PATCH'],[summaryPath+'/wrong','GET'],[base+'/wrong','DELETE'],[base,'POST']]){
+      assert.equal((await call(path,method,bh)).status,401)
+    }
+    for(const headers of [ah,cookie(ownerCookie)]){
+      const hostile=await clear({...headers,Origin:'https://evil.invalid','Sec-Fetch-Site':'cross-site'},{all:true})
+      assert.equal(hostile.status,403)
+    }
+    assert.equal(await db.notification.count({where:{id:ownNotice.id,recipientId:owner.id}}),1)
+    // Cross-account and protected IDs are ignored; invalid clear intent never deletes.
+    for(const body of [{},{all:true,ids:[ownNotice.id]},{ids:[' ']},{ids:[]}]){
+      const r=await clear(ah,body);assert.equal(r.status,400);assert.equal((await r.json()).code,'EXPLICIT_CLEAR_INTENT_REQUIRED')
+    }
+    const foreign=await clear(bh,{ids:[ownNotice.id,aggregate.id,legacy.id,broadcast.id]});assert.equal(foreign.status,200);assert.equal((await foreign.json()).deleted,0)
+    const protectedClear=await clear(ah,{ids:[aggregate.id,legacy.id,broadcast.id]});assert.equal(protectedClear.status,200);assert.equal((await protectedClear.json()).deleted,0)
+    const selected=await clear(ah,{ids:[ownNotice.id,peerOlder.id]});assert.equal(selected.status,200);const selectedBody=await selected.json();assert.equal(selectedBody.deleted,1)
+    assert.equal(selectedBody.preservedPostReviewAggregate,true)
+    assert.equal(await db.notification.count({where:{id:peerOlder.id,recipientId:peer.id}}),1)
+    assert.equal(selectedBody.unreadCount,original.total-1)
+    assert.equal((await json(summaryPath,ah)).total,selectedBody.unreadCount)
+    // A same-count queue replacement creates a new version; the old read must fail.
+    await new Promise(r=>setTimeout(r,30))
+    await prisma.$transaction(async tx=>{
+      const before=await q.lockPostReviewMembership(tx,post.id)
+      await tx.post.update({where:{id:post.id},data:{moderationStatus:'APPROVED'}})
+      await q.recordPostReviewTransition(tx,post.id,before)
+      const replacement=await tx.post.create({data:{title:'replacement',content:'fixture',authorId:peer.id,boardId:board.id,moderationStatus:'PENDING'}})
+      await q.recordPostReviewTransition(tx,replacement.id,false)
+    })
+    await drain()
+    const updated=await db.notification.findUniqueOrThrow({where:{id:aggregate.id}})
+    assert.equal(updated.aggregateCount,1);assert.ok(updated.createdAt>aggregate.createdAt);assert.equal(updated.readAt,null)
+    const readPath=base+'/'+aggregate.id+'/read'
+    const stale=await call(readPath,'POST',ah,{source:'personal',createdAt:aggregate.createdAt.toISOString()})
+    assert.equal(stale.status,404)
+    assert.equal((await db.notification.findUniqueOrThrow({where:{id:aggregate.id}})).readAt,null)
+    const marked=await call(readPath,'POST',ah,{source:'personal',createdAt:updated.createdAt.toISOString()})
+    assert.equal(marked.status,200)
+    assert.ok((await marked.json()).readAt)
+    const readAfter=await json(summaryPath,ah);assert.equal(readAfter.review,1);assert.equal(readAfter.pendingPostCount,1)
+    const all=await clear(ah,{all:true});assert.equal(all.status,200);const allBody=await all.json()
+    assert.equal(allBody.clearedAll,true);assert.equal(allBody.preservedPostReviewAggregate,true)
+    assert.equal(allBody.unreadCount,(await json(summaryPath,ah)).total)
+    assert.equal(await db.notification.count({where:{id:aggregate.id,recipientId:owner.id}}),1)
+    assert.equal(await db.notification.count({where:{id:legacy.id,recipientId:owner.id}}),1)
+    assert.equal(await db.notification.count({where:{id:otherReview.id}}),0)
+    assert.equal(await db.systemNotification.count({where:{id:{in:[broadcast.id,update.id]}}}),2)
+    assert.equal(await db.systemNotificationRead.count({where:{notificationId:broadcast.id,userId:owner.id}}),1)
+    assert.equal(await db.systemNotificationRead.count({where:{notificationId:update.id,userId:owner.id}}),0)
+    assert.equal(await db.systemNotificationRead.count({where:{notificationId:{in:[broadcast.id,update.id]},userId:peer.id}}),0)
+    assert.deepEqual(await json(summaryPath,bh),other)
+    console.log('NATIVE_NOTIFICATION_REAL_HTTP_MYSQL_PASS')
+  }finally{await Promise.all([db.$disconnect(),prisma.$disconnect()])}
+})

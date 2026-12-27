@@ -554,3 +554,17 @@ test('only known bundled public fonts receive short revalidating cache headers',
     assert.match(response.headers.get('cache-control') ?? '', /no-store/, path)
   }
 })
+
+test('Native notification summary GET and explicit clear DELETE admit exact paths only; origin protections stay active', async () => {
+  for (const [path,method] of [['/api/notifications/unread-summary','GET'],['/api/notifications','DELETE']]) {
+    const bearer=await middleware(makeMutationRequest(path,method,{bearer:'route-must-verify-invalid-token'}))
+    assert.equal(bearer.headers.get('x-middleware-next'),'1')
+    assert.equal((await middleware(makeMutationRequest(path,method))).status,401)
+  }
+  for (const [path,method] of [['/api/notifications/unread-summary','DELETE'],['/api/notifications/unread-summary','POST'],['/api/notifications/unread-summary','PATCH'],['/api/notifications/unread-summary/more','GET'],['/api/notifications/unknown','DELETE'],['/api/notifications','POST']])
+    assert.equal((await middleware(makeMutationRequest(path,method,{bearer:'invalid-token'}))).status,401)
+  const crossSite=new NextRequest('https://ecfc.fans/api/notifications',{method:'DELETE',headers:{authorization:'Bearer invalid-token',origin:'https://other.invalid','sec-fetch-site':'cross-site'}})
+  const blocked=await middleware(crossSite)
+  assert.equal(blocked.status,403)
+  assert.equal((await blocked.json()).code,'CSRF_BLOCKED')
+})

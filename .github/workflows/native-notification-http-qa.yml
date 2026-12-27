@@ -1,0 +1,67 @@
+name: Native notification summary and clear HTTP QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/api/notifications/**'
+      - 'middleware.ts'
+      - 'lib/notifications.ts'
+      - 'lib/post-review-aggregate*.ts'
+      - 'lib/security.ts'
+      - 'lib/mobile-auth.ts'
+      - 'tests/native-notification-http.mysql.test.ts'
+      - '.github/workflows/native-notification-http-qa.yml'
+permissions:
+  contents: read
+jobs:
+  mysql-http:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: native-notification-fixture
+          MYSQL_DATABASE: ecfc_native_notification_qa
+        ports: ['127.0.0.1:33393:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pnative-notification-fixture"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:native-notification-fixture@127.0.0.1:33393/ecfc_native_notification_qa
+      NATIVE_NOTIFICATION_HTTP_QA: '1'
+      JWT_SECRET: isolated-native-notification-cookie-fixture-only
+      MOBILE_ACCESS_TOKEN_SECRET: isolated-native-notification-access-fixture-only
+      POST_REVIEW_AGGREGATE_RECORD_EVENTS: 'true'
+      POST_REVIEW_AGGREGATE_ENABLED: 'true'
+      POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Isolated schema
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'mysql://root:native-notification-fixture@127.0.0.1:33393/ecfc_native_notification_qa'
+          pnpm exec prisma generate
+          pnpm exec prisma db push --skip-generate
+      - name: Real middleware, signed Cookie and two mobile Bearer sessions against MySQL
+        run: |
+          set -euo pipefail
+          node --max-old-space-size=4096 node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 32222 > "$RUNNER_TEMP/native-notification-api.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          node -e 'void(async()=>{for(let i=0;i<90;i++){try{if((await fetch("http://127.0.0.1:32222/api/notifications/unread-summary",{signal:AbortSignal.timeout(5000)})).status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error("ISOLATED_HTTP_NOT_READY")})().catch(e=>{console.error(e.message);process.exitCode=1})'
+          pnpm exec tsx --test tests/native-notification-http.mysql.test.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: isolated-native-notification-api-log
+          path: ${{ runner.temp }}/native-notification-api.log
+          if-no-files-found: ignore
