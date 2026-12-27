@@ -1506,7 +1506,7 @@ export function NotificationsClient({
                 }}
                 className="notification-inline-action notification-smart-entry"
               >
-                {smartEntry.label} →
+                {smartEntry.label}
               </button>
             ) : smartEntry?.href ? (
               <Link
@@ -1517,7 +1517,7 @@ export function NotificationsClient({
                 }}
                 className="notification-inline-action notification-smart-entry"
               >
-                {smartEntry.label} →
+                {smartEntry.label}
               </Link>
             ) : null}
               {canDirectReply ? (
