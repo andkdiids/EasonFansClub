@@ -11,6 +11,7 @@ on:
       - 'lib/topic-suggestion*.ts'
       - 'tests/topic-suggestion-ui-browser.test.ts'
       - 'tests/fixtures/post-detail-harness.ts'
+      - 'docs/topic-suggestion-v1.md'
       - '.github/workflows/topic-suggestion-ui.yml'
 permissions:
   contents: read
