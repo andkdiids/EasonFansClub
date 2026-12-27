@@ -153,7 +153,7 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     assert.equal(await cell.nth(0).locator('.home-status-icon').isVisible(), true, 'desktop adopts the mobile-style status icons')
     const desktopCorners = await page.locator('.community-content :is(.home-mobile-status-overview,.community-panel,.community-announcement)').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).borderTopLeftRadius))
     assert.deepEqual([...new Set(desktopCorners)], ['0px'])
-    assert.match(await cell.nth(3).textContent() || '', /已领取.*查看处方/s)
+    assert.match(await cell.nth(3).textContent() || '', /已领取[\s\S]*查看处方/)
     assert.match(await cell.nth(3).textContent() || '', /\+74\s*挂号费/)
     assert.match(await cell.nth(3).locator('strong').innerText(), /^\+74\s*$/)
     assert.equal(await cell.nth(3).getAttribute('href'), '/games/daily-prescription')
