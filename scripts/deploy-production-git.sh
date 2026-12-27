@@ -1253,6 +1253,40 @@ NODE
   test -f ecosystem.config.js
   test -r .env
   test -s .env
+  # Validate the complete paired configuration before touching either PM2 app.
+  if ! node <<'RANKING_NODE'
+const config = require('./ecosystem.config.js');
+const rankingKeys = [
+  'ANGEL_GIFT_RANKING_CAPTURE_ENABLED', 'ANGEL_GIFT_RANKING_WORKER_ENABLED',
+  'ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED', 'ANGEL_GIFT_RANKING_READ_ENABLED',
+  'ANGEL_GIFT_RANKING_BACKFILL_ENABLED', 'ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED',
+  'ANGEL_GIFT_RANKING_REPAIR_ENABLED',
+];
+try {
+  const rankingConfigFor = name => {
+    const selected = config.apps.filter(value => value.name === name);
+    if (selected.length !== 1) throw Error();
+    const flags = Object.fromEntries(rankingKeys.map(key => [key,selected[0].env?.[key] ?? "0"]));
+    if (Object.values(flags).some(value => !["0","1"].includes(value))) throw Error();
+    return flags;
+  };
+  const rankingWeb = rankingConfigFor("easonfansclub"), rankingWorker = rankingConfigFor("instagram-sync-worker");
+  if (rankingWeb.ANGEL_GIFT_RANKING_CAPTURE_ENABLED !== rankingWorker.ANGEL_GIFT_RANKING_CAPTURE_ENABLED ||
+      rankingWorker.ANGEL_GIFT_RANKING_CAPTURE_ENABLED !== rankingWorker.ANGEL_GIFT_RANKING_WORKER_ENABLED ||
+      (rankingWeb.ANGEL_GIFT_RANKING_READ_ENABLED === "1" && rankingWeb.ANGEL_GIFT_RANKING_CAPTURE_ENABLED !== "1") ||
+      (rankingWorker.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED === "1" && rankingWorker.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "1")) throw Error();
+  for (const flags of [rankingWeb, rankingWorker]) {
+    if (flags.ANGEL_GIFT_RANKING_REPAIR_ENABLED !== "0" || flags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" || flags.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED !== "0") throw Error();
+  }
+  if (rankingWeb.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "0" || rankingWeb.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED !== "0" || rankingWorker.ANGEL_GIFT_RANKING_READ_ENABLED !== "0") throw Error();
+} catch {
+  process.exitCode = 1;
+}
+RANKING_NODE
+  then
+    echo "Angel Gift ranking paired configuration is missing or unsafe." >&2
+    return 78
+  fi
   if pm2_app_exists "${app_name}"; then
     if [ "${app_name}" = "instagram-sync-worker" ]; then
       echo "Gracefully restarting only PM2 app ${app_name} from the selected release configuration."
@@ -1314,15 +1348,16 @@ try {
   const rankingFlags = Object.fromEntries([
     'ANGEL_GIFT_RANKING_CAPTURE_ENABLED', 'ANGEL_GIFT_RANKING_WORKER_ENABLED',
     'ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED', 'ANGEL_GIFT_RANKING_READ_ENABLED',
-    'ANGEL_GIFT_RANKING_BACKFILL_ENABLED',
+    'ANGEL_GIFT_RANKING_BACKFILL_ENABLED', 'ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED', 'ANGEL_GIFT_RANKING_REPAIR_ENABLED',
   ].map(key => {
     const value = app.env?.[key] ?? "0";
     if (!["0", "1"].includes(value)) throw Error();
     return [key, value];
   }));
-  if (rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" ||
+  if (rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_REPAIR_ENABLED !== "0" ||
       (appName === "easonfansclub" && (rankingFlags.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED !== "0")) ||
       (appName !== "easonfansclub" && rankingFlags.ANGEL_GIFT_RANKING_READ_ENABLED !== "0")) throw Error();
+
   // PM2 merges old process environments. Override a stale connection URL
   // explicitly from the selected release's existing shared configuration.
   const databaseUrl = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
