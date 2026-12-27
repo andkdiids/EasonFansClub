@@ -11988,6 +11988,7 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 
 /* Notification center V5: type beside title; all row actions share the metadata baseline. */
 .notification-center .notification-list-item {grid-template-columns:40px minmax(0,1fr);padding:6px 10px;min-height:60px;column-gap:10px;}
+.notification-center .notification-avatar {top:-1.5px;}
 .notification-center .notification-title {text-wrap:wrap;}
 .notification-center .notification-title > .notification-source-label {display:inline-block;vertical-align:middle;position:relative;top:-1.5px;margin-inline-end:4px;padding:0 3px;border:1px solid var(--foreground-muted);border-radius:2px;font-size:9px;line-height:10px;font-weight:500;white-space:nowrap;}
 .notification-center .notification-meta {flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 4px;margin-top:1px;}
@@ -12011,10 +12012,18 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 
 /* Shared visual centre for the time, action text and icons; target sizes are unchanged. */
 .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:11px;line-height:14px;}
-.notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;}
+.notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;position:relative;top:.5px;}
 .notification-center .notification-icon-action svg {display:block;width:15px;height:15px;}
 .notification-center .notification-clear-action svg {position:relative;top:-.5px;}
 .notification-center .notification-card-heart svg {display:block;width:13px;height:13px;flex:none;}
 @media(max-width:360px) {
   .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:10px;}
+}
+
+/* Keep the 44px touch targets, balance visible ink rather than their invisible padding. */
+@media(max-width:767px) {
+  .notification-center .notification-list-item {padding-block:8px 0;}
+  .notification-center .notification-avatar {top:-5.5px;}
+  .notification-center .notification-right-actions :is(.notification-inline-action,.notification-quick-reply,.notification-icon-action) {padding-block-start:15px;}
+  .notification-center .notification-meta .notification-time {top:8px;}
 }
