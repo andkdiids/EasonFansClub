@@ -4232,6 +4232,7 @@ model PharmacyCampaign {
   PharmacyPrize              PharmacyPrize[]
   PharmacyDraw               PharmacyDraw[]
   PharmacyRankingDrawBatch   PharmacyRankingDrawBatch[]
+  PharmacyRankingPeriod      PharmacyRankingPeriod?
   PharmacyDuplicateInventory PharmacyDuplicateInventory[]
   PharmacyRecycleLog         PharmacyRecycleLog[]
   PharmacyUserCampaignState  PharmacyUserCampaignState[]
@@ -4323,6 +4324,49 @@ model PharmacyRankingDrawBatch {
   @@unique([userId, campaignId, firstOrdinal], map: "PharmacyRankingDrawBatch_order_key")
   @@index([processedAt, createdAt], map: "PharmacyRankingDrawBatch_pending_idx")
   @@index([campaignId])
+}
+
+model PharmacyRankingPeriod {
+  campaignId       String           @id
+  title            String           @db.VarChar(191)
+  coverUrl         String?          @db.Text
+  startsAt         DateTime?
+  endsAt           DateTime?
+  targetEvidence   String           @db.VarChar(32)
+  targets          Json
+  ruleVersion      Int
+  pointBands       Json
+  backfillComplete Boolean          @default(false)
+  sealedAt         DateTime?
+  createdAt        DateTime         @default(now())
+  Campaign         PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  Participants     PharmacyRankingUserPeriod[]
+
+  @@index([sealedAt, endsAt])
+}
+
+model PharmacyRankingUserPeriod {
+  campaignId        String
+  userId            String
+  state             Json
+  evidence          String                @db.VarChar(32)
+  actualDraws       Int
+  cost              BigInt
+  collected         Int
+  completionOrdinal Int?
+  completedAt       DateTime?
+  firstDrawAt       DateTime?
+  lastDrawAt        DateTime?
+  fortuneScore      Int?
+  blackScore        Int?
+  updatedAt         DateTime              @updatedAt
+  Period            PharmacyRankingPeriod @relation(fields: [campaignId], references: [campaignId], onDelete: Restrict)
+  User              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, userId])
+  @@index([campaignId, fortuneScore, completedAt, userId], map: "PharmacyRankUser_fortune_idx")
+  @@index([campaignId, blackScore, userId], map: "PharmacyRankUser_black_idx")
+  @@index([userId, campaignId], map: "PharmacyRankUser_owner_idx")
 }
 
 model PharmacyUserCampaignState {
@@ -5753,6 +5797,7 @@ model User {
   GrowthWeeklyMilestoneClaim                             GrowthWeeklyMilestoneClaim[]
   PharmacyDraws                                          PharmacyDraw[]
   PharmacyRankingDrawBatches                              PharmacyRankingDrawBatch[]
+  PharmacyRankingUserPeriods                              PharmacyRankingUserPeriod[]
   PharmacyUserCampaignState                              PharmacyUserCampaignState[]
   PharmacyDuplicateInventories                           PharmacyDuplicateInventory[]
   PharmacyRecycleLogs                                    PharmacyRecycleLog[]

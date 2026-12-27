@@ -1,4 +1,5 @@
 import { ANGEL_GIFT_PROBABILITY_TOTAL, parseAngelGiftProbability } from '@/lib/angel-gift-probability'
+import { captureNewPharmacyRankingPeriod } from '@/lib/pharmacy-ranking-projection'
 import { randomInt, randomUUID } from 'node:crypto'
 import { Prisma, type PharmacyCampaignStatus, type PharmacyDrawResultType, type PharmacyPrizeType } from '@prisma/client'
 import { createAdminActionAudit, adminAuditOperations } from '@/lib/admin-audit'
@@ -614,6 +615,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     // The ordered capture is dark until its additive schema and history pipeline are ready.
     // Existing user/campaign locks serialize count and result insertion, including across devices.
     const rankingCapture = process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1'
+    if (rankingCapture) await captureNewPharmacyRankingPeriod(tx, campaign, pool.prizes)
     const [todayCount, totalCount] = await Promise.all([
       campaign.dailyDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id, drawAt: { gte: start, lt: end } } }),
       campaign.totalDrawLimit === null && !rankingCapture ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),

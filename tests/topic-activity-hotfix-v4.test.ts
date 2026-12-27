@@ -1256,6 +1256,47 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   ])
   assert.ok(comparableBlocks.delete('TopicSuggestionImage'))
   assert.equal(execFileSync('git',['hash-object','prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql'],gitOptions).trim(),'572fd8372c14b981c6de166aa30dbb73254f4f2e','exact reviewed suggestion additive migration')
+  // Angel Gift ranking: exact additive order capture and isolated projection tables.
+  const rankingAdditions = new Map<string, string[]>([
+    ['User', ['PharmacyRankingDrawBatches PharmacyRankingDrawBatch[]','PharmacyRankingUserPeriods PharmacyRankingUserPeriod[]']],
+    ['PharmacyCampaign', ['PharmacyRankingDrawBatch PharmacyRankingDrawBatch[]','PharmacyRankingPeriod PharmacyRankingPeriod?']],
+    ['PharmacyDraw', ['rankingOrdinal Int?','@@unique([userId, campaignId, rankingOrdinal])']],
+  ])
+  for (const [model,fields] of rankingAdditions) {
+    const actual=comparableBlocks.get(model)!
+    for (const field of fields) assert.equal(actual.filter(value=>value===field).length,1)
+    comparableBlocks.set(model,actual.filter(field=>!fields.includes(field)))
+  }
+  assert.deepEqual(comparableBlocks.get('PharmacyRankingDrawBatch'), [
+    'id String @id @default(cuid())','campaignId String','userId String','firstOrdinal Int','drawCount Int','drawIds Json',
+    'createdAt DateTime @default(now())','processedAt DateTime?',
+    'Campaign PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    '@@unique([userId, campaignId, firstOrdinal], map: "PharmacyRankingDrawBatch_order_key")',
+    '@@index([processedAt, createdAt], map: "PharmacyRankingDrawBatch_pending_idx")','@@index([campaignId])',
+  ])
+  assert.ok(comparableBlocks.delete('PharmacyRankingDrawBatch'))
+  assert.deepEqual(comparableBlocks.get('PharmacyRankingPeriod'), [
+    'campaignId String @id','title String @db.VarChar(191)','coverUrl String? @db.Text','startsAt DateTime?','endsAt DateTime?',
+    'targetEvidence String @db.VarChar(32)','targets Json','ruleVersion Int','pointBands Json','backfillComplete Boolean @default(false)',
+    'sealedAt DateTime?','createdAt DateTime @default(now())',
+    'Campaign PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)',
+    'Participants PharmacyRankingUserPeriod[]','@@index([sealedAt, endsAt])',
+  ])
+  assert.ok(comparableBlocks.delete('PharmacyRankingPeriod'))
+  assert.deepEqual(comparableBlocks.get('PharmacyRankingUserPeriod'), [
+    'campaignId String','userId String','state Json','evidence String @db.VarChar(32)','actualDraws Int','cost BigInt','collected Int',
+    'completionOrdinal Int?','completedAt DateTime?','firstDrawAt DateTime?','lastDrawAt DateTime?','fortuneScore Int?','blackScore Int?','updatedAt DateTime @updatedAt',
+    'Period PharmacyRankingPeriod @relation(fields: [campaignId], references: [campaignId], onDelete: Restrict)',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    '@@id([campaignId, userId])','@@index([campaignId, fortuneScore, completedAt, userId], map: "PharmacyRankUser_fortune_idx")',
+    '@@index([campaignId, blackScore, userId], map: "PharmacyRankUser_black_idx")','@@index([userId, campaignId], map: "PharmacyRankUser_owner_idx")',
+  ])
+  assert.ok(comparableBlocks.delete('PharmacyRankingUserPeriod'))
+  for(const [path,hash] of [
+    ['prisma/migrations/20261228010000_pharmacy_ranking_draw_order/migration.sql','895125c6d5cbcc024cda7e6c545b7853d2f9bfb5ba103bbbb7ac76c0b50a8a7b'],
+    ['prisma/migrations/20261228013000_pharmacy_ranking_projection/migration.sql','b9237bf9a54e875b9a01fce2f0944eae5474514078df4d6d1fb419c29a4e3d7b'],
+  ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g,'\n')).digest('hex'),hash,'exact reviewed ranking DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
