@@ -5,6 +5,8 @@ import { usePopupBlocker } from '@/components/PopupPriority'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { ContentImageUploader, type ContentImageUploadState, type ContentImageUploaderHandle } from '@/components/ContentImageUploader'
+import { DesktopImageDropHint,useDesktopImageDrop } from '@/components/DesktopImageDrop'
+import { MAX_DESKTOP_PHOTO_DROP_FILES } from '@/lib/desktop-image-drop'
 import { FriendMentionInput, reconcileMentions, type MentionDraft } from '@/components/FriendMentionInput'
 import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
 import { ReplyLengthCounter } from '@/components/ReplyLengthCounter'
@@ -60,6 +62,13 @@ export function ReplyForm({
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const imageDrop=useDesktopImageDrop({
+    enabled:allowImageAttachments,
+    disabled:()=>submittingRef.current,
+    maxFiles:MAX_DESKTOP_PHOTO_DROP_FILES,
+    onFiles:files=>void imageUploaderRef.current?.addDroppedFiles(files),
+    onError:message=>imageUploaderRef.current?.rejectDrop(message),
+  })
   const content = draftContent ?? localContent
   usePopupBlocker(isSubmitting || pickerOpen || Boolean(content.trim()) || imageUrls.length>0 || imageUploadState.pendingCount>0)
   const contentLength = getReplyLengthMetrics(content)
@@ -188,7 +197,7 @@ export function ReplyForm({
   }
 
   return (
-    <form onSubmit={submitReply} className={`post-reply-form min-w-0 max-w-full rounded-xl border p-3 sm:p-5 shadow-sm ${className}`}>
+    <form onSubmit={submitReply} {...imageDrop.props} className={`post-reply-form min-w-0 max-w-full rounded-xl border p-3 sm:p-5 shadow-sm ${className} ${imageDrop.className}`}>
       {replyTo ? (
         <div className="post-reply-form-target mb-3 flex items-center justify-between rounded-xl px-4 py-2 text-sm font-black text-brand-700">
           <span>正在回复 {replyTo.name}</span>
@@ -217,7 +226,7 @@ export function ReplyForm({
           canSubmitShortcut={!isSubmitting && !isOverLimit && !imageUploadState.blocked && (content.trim().length >= 2 || imageUrls.length > 0 || Boolean(pendingSticker))}
         />
       </label>
-      {allowImageAttachments ? <div className="mt-3"><ContentImageUploader gifUploadEndpoint={'/api/posts/'+encodeURIComponent(postId)+'/replies'} ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
+      {allowImageAttachments ? <div className="mt-3"><DesktopImageDropHint active={imageDrop.active}/><ContentImageUploader gifUploadEndpoint={'/api/posts/'+encodeURIComponent(postId)+'/replies'} ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
       {imageUploadState.blocked ? <p role="status" className="mt-2 text-sm font-bold text-amber-700">{imageUploadState.failedCount > 0 ? '图片上传失败，请重试或删除失败图片后再发布。' : '图片尚未上传完成。'}</p> : null}
       <div className="relative mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">

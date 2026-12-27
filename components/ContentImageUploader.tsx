@@ -35,6 +35,7 @@ import {
 import { LIVE_PHOTO_MISSING_VIDEO_NOTICE } from '@/lib/live-photo-probe'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
 import { createUUID } from '@/lib/utils/uuid'
+import { MAX_DESKTOP_PHOTO_DROP_FILES, normalizeDroppedImageTypes } from '@/lib/desktop-image-drop'
 
 type PointerDragState = {
   pointerId: number
@@ -45,7 +46,7 @@ type PointerDragState = {
 
 type PendingUploadPhase = ContentImageUploadPhase | 'failed' | 'source-choice'
 
-export type UploadEntry = 'picker' | 'clipboard' | 'editor'
+export type UploadEntry = 'picker' | 'clipboard' | 'editor' | 'drop'
 
 /**
  * Non-sensitive facts about one upload attempt. Enough to tell "the browser
@@ -286,6 +287,8 @@ export type WorkflowPhoto = Readonly<{key: string; url: string; localUrl: string
 
 export type ContentImageUploaderHandle = {
   addFiles: (files: File[]) => void
+  addDroppedFiles: (files: File[]) => Promise<void>
+  rejectDrop: (message: string) => void
   openPicker: () => void
   removeUploadedMedia: (url: string) => void
   moveUploadedMedia: (url: string, delta: -1 | 1) => void
@@ -376,9 +379,11 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   /** Finished uploads, keyed by the value URL they produced. */
   const completedUploadsRef = useRef(new Map<string, PendingUpload>())
   const disposedRef = useRef(false)
+  const dropIntakeRef = useRef(false)
+  const [dropIntakeBusy, setDropIntakeBusy] = useState(false)
 
   function getUploadState(): ContentImageUploadState {
-    const pendingCount = pendingUploadsRef.current.filter((item) => isBusyPhase(item.phase)).length
+    const pendingCount = pendingUploadsRef.current.filter((item) => isBusyPhase(item.phase)).length + (dropIntakeRef.current ? 1 : 0)
     const failedCount = pendingUploadsRef.current.filter((item) => item.phase === 'failed').length
     const waitingForLiveSource=pendingUploadsRef.current.some(item=>item.phase==='source-choice')
     const blocked = pendingCount > 0 || failedCount > 0 || waitingForLiveSource || Boolean(editingImageRef.current) || Boolean(replacingUrlRef.current)
@@ -399,9 +404,9 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     pendingUploadsRef.current = pendingUploads
     editingImageRef.current = editingImage
     replacingUrlRef.current = replacingUrl
-    onBusyChangeRef.current?.(pendingUploads.some((item) => isBusyPhase(item.phase)) || Boolean(editingImage) || Boolean(replacingUrl))
+    onBusyChangeRef.current?.(dropIntakeRef.current || pendingUploads.some((item) => isBusyPhase(item.phase)) || Boolean(editingImage) || Boolean(replacingUrl))
     onUploadStateChangeRef.current?.(getUploadState())
-  }, [editingImage, pendingUploads, replacingUrl])
+  }, [editingImage, pendingUploads, replacingUrl, dropIntakeBusy])
 
   // Replace the local tile with its canonical attachment before the browser paints.
   useLayoutEffect(() => {
@@ -868,6 +873,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
   }
 
   async function addFiles(files: readonly File[], entry: UploadEntry = 'picker', expectLive=false) {
+    if (entry !== 'drop' && dropIntakeRef.current) { setError('正在读取拖入的图片，请稍后再添加。'); return }
     const nextFiles = Array.from(files)
     if (!nextFiles.length) return
 
@@ -896,7 +902,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     const accepted = detected.items
       .map((item, index) => ({ item, index }))
       .filter((entry) => entry.item.kind === 'image' || entry.item.kind === 'live-photo')
-    const forwardVideo = (postMediaPicker || entry === 'picker') && !expectLive ? onStandaloneVideos : undefined
+    const forwardVideo = entry !== 'drop' && (postMediaPicker || entry === 'picker') && !expectLive ? onStandaloneVideos : undefined
     const paired = new Set(detected.items.flatMap(item => item.pairedVideoIndex === undefined ? [] : [item.pairedVideoIndex]))
     const standalone = forwardVideo ? detected.items.flatMap((item, index) => {
       if (paired.has(index) || item.kind !== 'video') return []
@@ -996,8 +1002,34 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     })()
   }
 
+  async function addDroppedFiles(files:File[]) {
+    if(disposedRef.current || dropIntakeRef.current)return
+    if(editingImageRef.current || replacingUrlRef.current){setError('请先完成当前图片编辑。');return}
+    if(!files.length || files.length>MAX_DESKTOP_PHOTO_DROP_FILES){setError('拖入的文件过多，请分批选择图片。');return}
+    dropIntakeRef.current=true
+    setError('')
+    setDropIntakeBusy(true)
+    onBusyChangeRef.current?.(true)
+    onUploadStateChangeRef.current?.(getUploadState())
+    try{
+      const normalized=await withLivePhotoDeadline(()=>normalizeDroppedImageTypes(files),undefined,5000)
+      if(!disposedRef.current)await addFiles(normalized,'drop')
+    }catch{
+      if(!disposedRef.current)setError('无法读取拖入的图片，请重新选择。')
+    }finally{
+      dropIntakeRef.current=false
+      if(!disposedRef.current){
+        setDropIntakeBusy(false)
+        onBusyChangeRef.current?.(pendingUploadsRef.current.some(item=>isBusyPhase(item.phase))||Boolean(editingImageRef.current)||Boolean(replacingUrlRef.current))
+        onUploadStateChangeRef.current?.(getUploadState())
+      }
+    }
+  }
+
   useImperativeHandle(ref, () => ({
     addFiles,
+    addDroppedFiles,
+    rejectDrop: setError,
     removeUploadedMedia: removeUploadedUrl,
     moveUploadedMedia(url, delta) {
       const next = [...valueRef.current]
@@ -1180,7 +1212,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
     setDragging(null)
   }
 
-  const busy = pendingUploads.some((item) => isBusyPhase(item.phase)) || Boolean(editingImage) || Boolean(replacingUrl)
+  const busy = dropIntakeBusy || pendingUploads.some((item) => isBusyPhase(item.phase)) || Boolean(editingImage) || Boolean(replacingUrl)
   // Every pending card owns a media slot, including a failed one: otherwise a
   // run of failures lets the user add far more than the limit, and the counter
   // (which used to exclude them) disagrees with what is on screen.
@@ -1201,7 +1233,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
             aria-label={onStandaloneVideos ? '选择图片或视频' : '选择图片'}
             accept={onStandaloneVideos ? (postMediaPicker ? 'image/*,video/*' : CONTENT_IMAGE_ACCEPT + ',.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm') : CONTENT_IMAGE_ACCEPT}
             multiple
-            disabled={!onStandaloneVideos && (busy || (composerGallery && !canAddMore))}
+            disabled={dropIntakeBusy || (!onStandaloneVideos && (busy || (composerGallery && !canAddMore)))}
             onChange={selectFiles}
             className="sr-only"
           />
@@ -1209,7 +1241,7 @@ export const ContentImageUploader = forwardRef<ContentImageUploaderHandle, Conte
         {composerGallery && !postMediaPicker ? <label className="flex cursor-pointer items-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-brand-700">添加实况照片<input type="file" accept={CONTENT_IMAGE_ACCEPT} multiple disabled={!canAddMore||busy} onChange={event=>selectFiles(event,true)} className="sr-only" /></label>:null}
         <button
           type="button"
-          disabled={!canAddMore || clipboardReading}
+          disabled={!canAddMore || clipboardReading || dropIntakeBusy}
           onClick={() => void pasteFromClipboard()}
           className="min-w-0 max-w-full flex-1 basis-52 rounded-lg border border-sky-100 bg-white px-4 py-2 text-sm font-black text-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
