@@ -283,24 +283,42 @@ for(let i=0,n=665-centeredRows.filter(row=>!row.readAt).length;i<n;i++){
 async function measureCentered(page:Page){
  return page.evaluate(()=>{
   const get=(el:Element|null)=>{if(!el)throw new Error('missing layout node');const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height,centerY:r.y+r.height/2}}
+  const visibleGlyphBounds=(el:Element)=>{
+    const rects:{top:number;bottom:number;center:number}[]=[]
+    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if(!node.textContent?.trim()||node.parentElement?.closest('svg'))continue
+      const range=document.createRange();range.selectNodeContents(node);const r=range.getBoundingClientRect()
+      if(r.width>0&&r.height>0)rects.push({top:r.top,bottom:r.bottom,center:(r.top+r.bottom)/2})
+    }
+    for(const svg of el.querySelectorAll('svg')){
+      const bounds=svg.getBBox(),matrix=svg.getScreenCTM()
+      if(matrix){const top=new DOMPoint(bounds.x,bounds.y).matrixTransform(matrix).y,bottom=new DOMPoint(bounds.x,bounds.y+bounds.height).matrixTransform(matrix).y;rects.push({top,bottom,center:(top+bottom)/2})}
+    }
+    return rects
+  }
+  const visibleGlyphCenters=(el:Element)=>visibleGlyphBounds(el).map(r=>r.center)
   const rows=Array.from(document.querySelectorAll<HTMLElement>('.notification-list-item')).filter(row=>['notification-aggregate','notification-centered-like','notification-centered-like-read','notification-centered-reply','notification-centered-system'].includes(row.parentElement?.id||'')).map(row=>{
     const message=row.querySelector('.notification-message')!,meta=row.querySelector('.notification-meta')!,title=row.querySelector('.notification-title')!,pair=row.querySelector('.notification-action-pair')!,avatar=row.querySelector('.notification-avatar')!
     const bounds=get(row),m=get(message),t=get(meta),a=get(avatar),p=get(pair),h=get(title)
     const lineCounts=new Map<number,number>()
+    let firstTextCenter:number|null=null,firstTextTop:number|null=null
     const walker=document.createTreeWalker(title,NodeFilter.SHOW_TEXT)
     for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if (node.parentElement?.closest('.notification-source-label')) continue
       const value=node.textContent||''
       for(let i=0;i<value.length;i++){
        if(/\s/.test(value[i]))continue
        const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+1)
        const rect=range.getBoundingClientRect()
        if(rect.width>0&&rect.top<h.bottom-.5&&rect.bottom>h.y+.5){
+        if(firstTextCenter===null){firstTextCenter=(rect.top+rect.bottom)/2;firstTextTop=rect.top}
         const key=Math.round(rect.top)
         lineCounts.set(key,(lineCounts.get(key)||0)+1)
        }
       }
     }
-    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-meta-actions > :is(a,button)')).map(get),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
+    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-right-actions :is(a,button)')).map(get),typeLabel:get(row.querySelector('.notification-title > .notification-source-label')),firstTextCenter,firstTextTop,visibleBottom:Math.max(...visibleGlyphBounds(row.querySelector('.notification-time')!).map(r=>r.bottom),...visibleGlyphBounds(row.querySelector('.notification-right-actions')!).map(r=>r.bottom)),time:get(row.querySelector('.notification-time')),timeGlyphs:visibleGlyphCenters(row.querySelector('.notification-time')!),actionGlyphs:visibleGlyphCenters(row.querySelector('.notification-right-actions')!),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
   })
   const tabs=get(document.querySelector('.notification-category-tabs'))
   const dock=get(document.querySelector('.notification-dock-shortcut'))
@@ -350,14 +368,23 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      console.info('CENTERED',key,JSON.stringify({overflow:m.overflow,header:m.header.height,dock:m.dock.width,rows:m.rows.map(row=>({id:row.id,height:row.box.height,paddingTop:row.paddingTop,paddingBottom:row.paddingBottom,avatarCenterDelta:row.avatar.centerY-row.box.centerY,lines:row.lines}))}))
      assert.equal(m.overflow,false,key+' no overflow')
      for(const row of m.rows){
-      assert.ok(Math.abs(row.paddingTop-row.paddingBottom)<=2,key+' centered vertical padding '+row.id+' '+JSON.stringify(row))
+      if(width<768){
+        const topGap=row.firstTextTop! - row.box.y,bottomGap=row.box.bottom-row.visibleBottom
+        assert.ok(Math.abs(topGap-bottomGap)<=2,key+' balanced visible edges '+JSON.stringify({topGap,bottomGap,id:row.id}))
+      }else assert.ok(Math.abs(row.paddingTop-row.paddingBottom)<=2,key+' centered vertical padding '+row.id+' '+JSON.stringify(row))
       assert.ok(Math.abs(row.avatar.centerY-row.box.centerY)<=1.5,key+' avatar center '+row.id)
-      assert.ok(Math.abs(row.body.centerY-row.box.centerY)<=1.5,key+' body center '+row.id)
-      assert.ok(Math.abs(row.right.centerY-row.box.centerY)<=1.5,key+' right group center '+row.id)
-      assert.ok(Math.abs(row.right.x-m.rows[0].right.x)<=1,key+' fixed action column '+row.id)
-      assert.ok(row.body.right<=row.right.x,key+' content and controls do not overlap')
-      assert.ok(row.primary.width>=64,key+' primary action must occupy real column, not implicit zero track')
-      assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1),key+' actual primary controls stay in right column')
+      assert.ok(Math.abs(row.body.centerY-row.box.centerY-(width<768?4:0))<=1.5,key+' body optical balance '+row.id)
+      assert.ok(row.right.x>=row.body.x&&row.right.right<=row.body.right+1,key+' actions within content')
+      assert.ok(Math.abs(row.right.right-m.rows[0].right.right)<=1,key+' consistent right edge '+row.id)
+      assert.ok(row.right.y>=row.message.bottom-1,key+' actions below title and summary')
+      assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1&&Math.abs(button.centerY-row.right.centerY)<=1),key+' like, reply, read and clear share one baseline')
+      assert.ok(row.typeLabel.x>=row.title.x&&row.typeLabel.y<row.title.bottom&&row.typeLabel.height<=row.title.height,key+' type badge inline with title')
+      assert.ok(row.typeLabel.height<=12.5,key+' compact type badge does not enlarge title line')
+      assert.ok(row.firstTextCenter!==null&&Math.abs(row.typeLabel.centerY-row.firstTextCenter)<=1.5,key+' type badge optical center '+JSON.stringify({type:row.typeLabel.centerY,title:row.firstTextCenter}))
+      const opticalCenter=row.right.centerY+(width<768?6.5:0)
+      assert.ok(Math.abs(row.time.centerY-opticalCenter)<=1,key+' time and actions share one baseline')
+      assert.ok(row.actionGlyphs.every(center=>Math.abs(center-opticalCenter)<=1.5),key+' action visible glyphs share optical centre '+JSON.stringify({center:opticalCenter,glyphs:row.actionGlyphs}))
+      if(Math.abs(row.time.centerY-opticalCenter)<=1)assert.ok(row.timeGlyphs.every(center=>Math.abs(center-opticalCenter)<=1.5),key+' time visible glyph shares optical centre '+JSON.stringify({center:opticalCenter,glyphs:row.timeGlyphs}))
      }
      const long=m.rows.find(row=>row.id==='notification-centered-like')!
      if(width<768){
@@ -384,10 +411,19 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      assert.equal(await review.getByRole('button',{name:'清除这条通知'}).count(),0)
      assert.equal(await review.getByText('当前有 27 条帖子待审核').count(),1)
      const reply=page.locator('#notification-centered-reply')
-     await reply.getByRole('button',{name:'点赞',exact:true}).click()
+     assert.equal(await reply.getByRole('button',{name:'点赞',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)',key+' no opaque like-button background')
+     const unliked=reply.getByRole('button',{name:'点赞',exact:true})
+     assert.equal(await unliked.textContent(),'',key+' like count not shown')
+     if(width<768){const touch=(await unliked.boundingBox())!;assert.ok(touch.height>=44&&touch.width>=(width<=360?40:44),key+' enlarged like touch target')}
+     assert.ok((await unliked.locator('svg').boundingBox())!.width>=18,key+' larger icon')
+     assert.equal(await unliked.locator('svg').getAttribute('fill'),'none',key+' outlined unliked heart')
+     await unliked.click()
      await reply.getByRole('button',{name:'取消点赞',exact:true}).waitFor()
+     assert.equal(await reply.getByRole('button',{name:'取消点赞',exact:true}).locator('svg').getAttribute('fill'),'currentColor',key+' filled liked heart')
+     assert.equal(await reply.getByRole('button',{name:'取消点赞',exact:true}).textContent(),'',key+' liked count not shown')
      await reply.getByRole('button',{name:'取消点赞',exact:true}).click()
      await reply.getByRole('button',{name:'点赞',exact:true}).waitFor()
+     assert.equal(await reply.getByRole('button',{name:'点赞',exact:true}).locator('svg').getAttribute('fill'),'none',key+' unlike restores outline')
      assert.deepEqual(writes,['like:centered-reply','unlike:centered-reply'])
      const oldArticle=await reply.locator('article').boundingBox()
      await reply.getByRole('button',{name:'直接回复'}).click()

@@ -11985,3 +11985,56 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .notification-center .notification-action-pair {grid-template-columns:repeat(2,44px);}
   .notification-center .notification-icon-action {width:44px;}
 }
+
+/* Notification center V5: type beside title; all row actions share the metadata baseline. */
+.notification-center .notification-list-item {grid-template-columns:40px minmax(0,1fr);padding:6px 10px;min-height:60px;column-gap:10px;}
+.notification-center .notification-avatar {top:-1.5px;}
+.notification-center .notification-title {text-wrap:wrap;}
+.notification-center .notification-title > .notification-source-label {display:inline-block;vertical-align:middle;position:relative;top:-1.5px;margin-inline-end:4px;padding:0 3px;border:1px solid var(--foreground-muted);border-radius:2px;font-size:9px;line-height:10px;font-weight:500;white-space:nowrap;}
+.notification-center .notification-meta {flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 4px;margin-top:1px;}
+.notification-center .notification-meta-info {flex:0 0 auto;flex-direction:row;align-items:center;gap:0 4px;}
+.notification-center .notification-meta-actions {display:flex;flex-direction:row;align-items:center;justify-content:flex-end;width:auto;min-height:0;gap:0;}
+.notification-center .notification-meta-actions:empty {display:none;}
+.notification-center .notification-right-actions {display:flex;flex:0 1 auto;align-items:center;justify-content:flex-end;min-width:0;margin-inline-start:auto;gap:0;}
+.notification-center .notification-card-heart .notification-inline-action {min-height:34px;min-width:30px;}
+.notification-center .notification-action-pair {display:grid;grid-template-columns:repeat(2,34px);align-items:center;gap:0;}
+@media(max-width:767px) {
+  .notification-center .notification-list-item {grid-template-columns:40px minmax(0,1fr);gap:5px;padding:4px 5px;min-height:64px;}
+  .notification-center .notification-meta-info {flex-direction:row;align-items:center;gap:0 4px;}
+  .notification-center .notification-right-actions {gap:0;}
+  .notification-center .notification-card-heart .notification-inline-action {min-width:30px;min-height:44px;padding:0 2px;}
+  .notification-center .notification-meta-actions > :is(a,button) {min-height:44px;padding:0 2px;}
+  .notification-center .notification-action-pair {grid-template-columns:repeat(2,44px);}
+}
+@media(max-width:360px) {
+  .notification-center .notification-list-item {grid-template-columns:36px minmax(0,1fr);gap:4px;}
+}
+
+/* Shared visual centre for the time, action text and icons; target sizes are unchanged. */
+.notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:13px;line-height:17px;font-weight:600;}
+.notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;position:relative;top:.5px;}
+.notification-center .notification-icon-action svg {display:block;width:20px;height:20px;position:relative;top:.8px;}
+.notification-center .notification-icon-action:not(.notification-clear-action) svg {width:24px;height:24px;top:1px;}
+.notification-center .notification-clear-action svg {position:relative;top:-.4px;}
+.notification-center .notification-card-heart svg {display:block;width:18px;height:18px;flex:none;position:relative;top:-.55px;}
+@media(max-width:360px) {
+  .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:11.5px;line-height:15px;}
+}
+
+/* Keep the 44px touch targets, balance visible ink rather than their invisible padding. */
+@media(max-width:767px) {
+  .notification-center .notification-list-item {padding-block:8px 0;}
+  .notification-center .notification-avatar {top:-5.5px;}
+  .notification-center .notification-right-actions :is(.notification-inline-action,.notification-quick-reply,.notification-icon-action) {padding-block-start:13px;}
+  .notification-center .notification-meta .notification-time {top:6.75px;}
+  .notification-center .notification-meta-actions > :is(a,button) {padding-block-start:13.5px;}
+  .notification-center .notification-card-heart .notification-inline-action {min-width:44px;}
+  .notification-center .notification-meta-actions > :is(a,button) {min-width:44px;}
+}
+
+@media(max-width:360px) {
+  .notification-center .notification-card-heart .notification-inline-action {min-width:40px;}
+  .notification-center .notification-meta {column-gap:1px;padding-inline-start:0;}
+  .notification-center .notification-meta .notification-time {font-family:Arial,sans-serif;font-variant-numeric:normal;letter-spacing:-.15px;}
+  .notification-center .notification-meta-actions > :is(a,button) {padding-inline:1px;}
+}

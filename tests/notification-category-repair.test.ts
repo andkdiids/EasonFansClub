@@ -112,7 +112,7 @@ test('通知中心只渲染普通分类与管理员审核分类，Tabs 始终横
   const css = read('app/globals.css')
   const menu = read('components/UserNotificationMenu.tsx')
 
-  for (const label of ["all: '全部'", "reply: '回复'", "like: '点赞'", "application: '申请'", "feedback: '反馈'", "system: '系统'", "review: '审核'"]) {
+  for (const label of ["all: '全部'", "reply: '回复'", "like: '点赞'", "application: '申请'", "feedback: '反馈'", "system: '医务部'", "review: '审核'"]) {
     assert.match(client, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   }
   assert.doesNotMatch(client, /messages: '私信'/)
