@@ -127,3 +127,29 @@ export async function backfillPharmacyRankingPeriod(campaignId:string,limit=MAX_
   },{maxWait:3000,timeout:12000})
   return {processed,complete}
 }
+
+
+/** A pre-publication recovery rollback removes only derived LEGACY prefix rows.
+ * A sealed or consumed event is never rewritten by this tool. Keep the immutable
+ * period snapshot; reopening history cannot alter the actual draws or their grants.
+ * The release operator must hold the exclusive deployment/repair lock and verify
+ * Web reads and settlement are disabled before invoking this separately gated CLI. */
+export async function rollbackHistoricalPharmacyRankingPrefix(campaignId:string,limit=MAX_USERS){
+  assertScope(campaignId)
+  if(process.env.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED!=='1'||process.env.ANGEL_GIFT_RANKING_READ_ENABLED==='1'||process.env.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED==='1')throw new Error('RANKING_BACKFILL_ROLLBACK_DISABLED')
+  if(!Number.isSafeInteger(limit)||limit<1||limit>MAX_USERS)throw new Error('RANKING_BACKFILL_INVALID_LIMIT')
+  return prisma.$transaction(async tx=>{
+    await lockCampaign(tx,campaignId)
+    const period=await tx.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId},select:{backfillComplete:true,sealedAt:true}})
+    if(period.sealedAt||await tx.pharmacyRankingSettlement.count({where:{campaignId}})||await tx.pharmacyRankingDrawBatch.count({where:{campaignId,processedAt:{not:null}}}))throw new Error('RANKING_BACKFILL_ROLLBACK_PUBLISHED_OR_CONSUMED')
+    const candidates=await tx.pharmacyRankingUserPeriod.findMany({where:{campaignId},select:{userId:true,actualDraws:true,cost:true},orderBy:{userId:'asc'},take:limit})
+    for(const row of candidates){
+      const source=await tx.pharmacyDraw.aggregate({where:{campaignId,userId:row.userId,rankingOrdinal:null},_count:{_all:true},_sum:{drawCost:true}})
+      if(source._count._all<1||source._count._all!==row.actualDraws||BigInt(source._sum.drawCost??0)!==row.cost)throw new Error('RANKING_BACKFILL_ROLLBACK_NOT_LEGACY_PREFIX')
+    }
+    if(period.backfillComplete)await tx.pharmacyRankingPeriod.update({where:{campaignId},data:{backfillComplete:false}})
+    const deleted=candidates.length?await tx.pharmacyRankingUserPeriod.deleteMany({where:{campaignId,userId:{in:candidates.map(row=>row.userId)}}}):{count:0}
+    if(deleted.count!==candidates.length)throw new Error('RANKING_BACKFILL_ROLLBACK_CHECKPOINT_CHANGED')
+    return {processed:deleted.count,complete:deleted.count===0}
+  },{maxWait:3000,timeout:12000})
+}

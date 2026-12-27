@@ -227,17 +227,28 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal(await projectPharmacyRankingBatch(laterEvent.id),'WAITING_PERIOD')
   const historicalBalances=await prisma.user.findMany({where:{id:{in:[a.id,b.id]}},select:{id:true,points:true},orderBy:{id:'asc'}})
   const historicalLogCount=await prisma.pointLog.count({where:{pharmacyDrawId:{in:[...historicalA.body.data.draws,...historicalB.body.data.draws,...capturedLater.body.data.draws].map((x:{id:string})=>x.id)}}})
-  const {initializeHistoricalPharmacyRankingPeriod,backfillPharmacyRankingPeriod}=await import('../lib/pharmacy-ranking-backfill')
+  const {initializeHistoricalPharmacyRankingPeriod,backfillPharmacyRankingPeriod,rollbackHistoricalPharmacyRankingPrefix}=await import('../lib/pharmacy-ranking-backfill')
   await assert.rejects(initializeHistoricalPharmacyRankingPeriod(historicalRound.id),/DISABLED_OR_SCOPE/)
   process.env.ANGEL_GIFT_RANKING_BACKFILL_ENABLED='1'
   const initialized=await initializeHistoricalPharmacyRankingPeriod(historicalRound.id)
   assert.equal(initialized.evidence,'VERIFIED')
   assert.equal((await initializeHistoricalPharmacyRankingPeriod(historicalRound.id)).status,'EXISTS')
   assert.deepEqual(await backfillPharmacyRankingPeriod(historicalRound.id,1),{processed:1,complete:false})
+  await assert.rejects(rollbackHistoricalPharmacyRankingPrefix(historicalRound.id,1),/ROLLBACK_DISABLED/)
+  process.env.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED='1'
+  assert.deepEqual(await rollbackHistoricalPharmacyRankingPrefix(historicalRound.id,1),{processed:1,complete:false})
+  assert.deepEqual(await rollbackHistoricalPharmacyRankingPrefix(historicalRound.id,1),{processed:0,complete:true})
+  assert.equal(await prisma.pharmacyRankingDrawBatch.count({where:{campaignId:historicalRound.id}}),1)
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:historicalRound.id}}),7)
+  assert.deepEqual(await prisma.user.findMany({where:{id:{in:[a.id,b.id]}},select:{id:true,points:true},orderBy:{id:'asc'}}),historicalBalances)
+  assert.equal(await prisma.pointLog.count({where:{pharmacyDrawId:{in:[...historicalA.body.data.draws,...historicalB.body.data.draws,...capturedLater.body.data.draws].map((x:{id:string})=>x.id)}}}),historicalLogCount)
+  assert.deepEqual(await backfillPharmacyRankingPeriod(historicalRound.id,1),{processed:1,complete:false})
   assert.deepEqual(await backfillPharmacyRankingPeriod(historicalRound.id,1),{processed:1,complete:false})
   assert.deepEqual(await backfillPharmacyRankingPeriod(historicalRound.id,1),{processed:0,complete:true})
   assert.deepEqual(await backfillPharmacyRankingPeriod(historicalRound.id,1),{processed:0,complete:true})
   assert.equal(await projectPharmacyRankingBatch(laterEvent.id),'APPLIED')
+  await assert.rejects(rollbackHistoricalPharmacyRankingPrefix(historicalRound.id,1),/PUBLISHED_OR_CONSUMED/)
+  process.env.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED='0'
   const historicalStats=await prisma.pharmacyRankingUserPeriod.findMany({where:{campaignId:historicalRound.id},orderBy:{actualDraws:'desc'}})
   assert.deepEqual(historicalStats.map(row=>[row.actualDraws,row.blackScore]),[[5,5],[2,2]])
   assert.deepEqual(await prisma.user.findMany({where:{id:{in:[a.id,b.id]}},select:{id:true,points:true},orderBy:{id:'asc'}}),historicalBalances)
@@ -369,6 +380,34 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal(secretAdmin.status,200)
   const secretStats=(await secretAdmin.json()).data
   assert.ok(secretStats.badgeStats.some((x:{badgeId:string;awards:number;owners:number})=>x.badgeId===secretBadge.id&&x.awards===1&&x.owners===1))
+  // Matched isolated HTTP load, not a production benchmark. The same 16 synthetic accounts,
+  // point-only pool, committed single draws, and request transport are used in both arms.
+  const perfUsers=await Promise.all(Array.from({length:16},()=>seed()))
+  const buildPerfPeriod=(title:string)=>prisma.pharmacyCampaign.create({data:{title,status:'ACTIVE',drawCost:7,...window,
+    PharmacyPrize:{create:{type:'POINTS',name:'QA comparison',weight:100,rewardAmount:13}}}})
+  const oldPerf=await buildPerfPeriod('HTTP capture disabled performance fixture'),newPerf=await buildPerfPeriod('HTTP capture enabled performance fixture')
+  async function measure(campaignId:string){
+    // Warm connection and schema before measuring matching concurrent batches.
+    assert.equal((await post(perfUsers[0].token,{campaignId,drawCount:1,idempotencyKey:randomUUID()})).status,200)
+    const samples:number[]=[]
+    for(let i=0;i<2;i++){
+      const results=await Promise.all(perfUsers.map(async user=>{const start=performance.now();const response=await post(user.token,{campaignId,drawCount:1,idempotencyKey:randomUUID()});samples.push(performance.now()-start);return response}))
+      assert.ok(results.every(r=>r.status===200))
+    }
+    samples.sort((a,b)=>a-b)
+    return {n:samples.length,p50:Math.round(samples[Math.ceil(samples.length*.5)-1]),p95:Math.round(samples[Math.ceil(samples.length*.95)-1])}
+  }
+  process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED='0'
+  const baselinePerf=await measure(oldPerf.id)
+  process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED='1'
+  const capturePerf=await measure(newPerf.id)
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:oldPerf.id}}),33)
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:newPerf.id}}),33)
+  assert.equal(await prisma.pharmacyRankingDrawBatch.count({where:{campaignId:oldPerf.id}}),0)
+  assert.equal(await prisma.pharmacyRankingDrawBatch.count({where:{campaignId:newPerf.id}}),33)
+  console.log('Isolated matched capture HTTP latency ms',JSON.stringify({baselinePerf,capturePerf}))
+  // Fail only a material regression, not noise on a shared GitHub runner; examine measured p95 in release review.
+  assert.ok(capturePerf.p95<=Math.max(baselinePerf.p95*3,baselinePerf.p95+1000),'capture adds material isolated latency')
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
   assert.equal((await post('invalid-token', body)).status, 401)
