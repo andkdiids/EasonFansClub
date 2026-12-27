@@ -9,7 +9,8 @@ export function ForumDiscoveryDetailController({ children, hasReplyTarget = fals
   postId?: string
 }>) {
   useEffect(() => {
-    if (hasReplyTarget || window.location.hash || getPostProfileReturn()) return
+    if (hasReplyTarget || window.location.hash) return
+    if (getPostProfileReturn()) return
     window.scrollTo({ left: 0, top: 0, behavior: 'auto' })
   }, [hasReplyTarget, postId])
 
