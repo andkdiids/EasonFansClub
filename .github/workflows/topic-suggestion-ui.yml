@@ -1,7 +1,7 @@
 name: Topic suggestion UI browser QA
 on:
   pull_request:
-    branches: [main, feat/topic-suggestion-v1-backend-dark]
+    branches: [main]
     paths:
       - 'components/activities/SuggestionTopic*.tsx'
       - 'app/activities/**'
