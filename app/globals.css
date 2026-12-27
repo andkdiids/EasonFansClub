@@ -11819,6 +11819,55 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 .home-market-product-link strong { font-size:12px; }
 .home-market-product-link small { font-size:10px; color:var(--foreground-muted); }
 .home-market-product-link:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+
+/* Desktop home density: compact one-line status, independent activity/music
+   stack, and stable media viewport regardless of the salon image dimensions. */
+@media(min-width:768px) {
+  .home-first-row > .home-first-column > .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview {
+    grid-template-columns:repeat(4,minmax(0,1fr)) !important;
+    grid-template-rows:1fr; min-height:84px; height:84px;
+  }
+  .community-home .home-first-row .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview > :is(div,a) {
+    min-height:0; height:100%; padding:6px 2px; border:0;
+  }
+  .community-home .home-first-row .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview > :not(:last-child) { border-inline-end:1px solid var(--border); }
+  .community-home .home-first-row .home-mobile-status-overview .home-status-desktop-only { display:none; }
+  .community-home .home-first-row .home-mobile-status-overview .home-status-mobile-only { display:inline; }
+  .community-home .home-first-row .home-mobile-status-overview :is(.stat-checkin,.stat-total) strong,
+  .community-home .home-first-row .home-mobile-status-overview > :is(div,a) > strong {
+    font-size:clamp(12px,1vw,17px); line-height:1.15; margin-top:4px; white-space:nowrap;
+    font-variant-numeric:tabular-nums;
+  }
+  .home-first-row .home-mobile-status-overview > :is(div,a) > span:not(.home-status-icon),
+  .home-first-row .home-mobile-status-overview .stat-registration :is(.stat-checkin,.stat-total) > span {
+    font-size:10px; white-space:nowrap; line-height:1.25;
+  }
+  .home-activity-stack { display:flex; flex-direction:column; gap:16px; align-self:start; min-width:0; width:100%; }
+  .home-activity-stack > .community-panel {
+    display:flex; flex-direction:column; min-width:0; height:auto; min-height:0; margin:0; padding-inline:14px;
+    border:1px solid var(--border); background:var(--surface); box-shadow:none; border-radius:0;
+  }
+  .home-activity-stack > .community-panel > header { height:44px; flex:0 0 44px; padding:0; }
+  .home-activity-stack .home-daily-music { grid-template-columns:56px minmax(0,1fr) auto; gap:8px; min-width:0; }
+  .home-activity-stack .home-daily-music-cover { width:56px; }
+  .home-activity-stack .home-daily-music-copy { min-width:0; overflow:hidden; }
+  .home-activity-stack .home-daily-music-copy :is(h3,p,.home-daily-music-lyrics) { max-width:100%; }
+  .home-activity-stack .home-daily-music-button { white-space:nowrap; width:fit-content; align-self:flex-start; }
+  .community-home .home-first-row .home-salon-panel .home-salon-thumb {
+    position:relative; width:100%; height:clamp(144px,12vw,208px); min-height:0; aspect-ratio:auto;
+    flex:none; border-radius:0; overflow:hidden;
+  }
+  .community-home .home-first-row .home-salon-panel .home-salon-thumb > img {
+    display:block; position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
+  }
+  .community-home .home-first-row .home-salon-panel .home-salon-copy { height:34px; min-height:34px; overflow:hidden; }
+  .community-home .home-first-row .home-salon-panel .home-salon-copy strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+  .community-home .home-secondary-columns { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .community-home .home-secondary-columns > .home-market-recommendations { grid-column:auto; }
+}
+@media(min-width:1200px) {
+  .community-home .home-market-recommendations .home-market-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
 @media(max-width:1199px) and (min-width:340px) { .home-market-recommendations .home-market-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 @media(max-width:767px) { .home-market-recommendations .home-market-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 

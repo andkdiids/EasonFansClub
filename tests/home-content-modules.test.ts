@@ -213,7 +213,7 @@ test('new homepage modules keep compact responsive and theme-token based styles'
   assert.match(css, /\.home-checkin-stats \.stat-prescription[\s\S]*align-items: flex-start/)
 })
 
-test('homepage activity moves up on desktop while entertainment, daily music and the market share a natural-height secondary row', () => {
+test('desktop homepage activity and daily music share one independent column; secondary panels stay natural height', () => {
   const surface = read('components/HomeLayoutSurface.tsx')
   const css = read('app/globals.css')
   const entertainmentIndex = surface.indexOf('{renderEntertainmentPanel()}')
@@ -221,10 +221,13 @@ test('homepage activity moves up on desktop while entertainment, daily music and
   const activityIndex = surface.indexOf('{renderActivityCenterPanel()}')
 
   assert.ok(entertainmentIndex >= 0)
-  assert.ok(musicIndex > entertainmentIndex)
-  assert.ok(activityIndex < entertainmentIndex)
-  assert.match(surface, /device === 'desktop' \? renderActivityCenterPanel\(\) : null/)
+  assert.ok(activityIndex < musicIndex && musicIndex < entertainmentIndex)
+  assert.match(surface, /device === 'desktop' \? <div className="home-activity-stack">[\s\S]*renderActivityCenterPanel\(\)[\s\S]*renderDailyMusicPanel\(\)/)
+  assert.match(surface, /device === 'mobile' \? renderDailyMusicPanel\(\) : null/)
   assert.match(surface, /device === 'mobile' \? renderActivityCenterPanel\(\) : null/)
+  assert.match(css, /\.home-mobile-status-overview \{\s*grid-template-columns:repeat\(4,minmax\(0,1fr\)\) !important;/)
+  assert.match(css, /\.home-salon-panel \.home-salon-thumb > img \{[\s\S]*object-fit:contain;/)
+  assert.match(css, /\.community-home \.home-secondary-columns \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\); \}/)
   assert.match(surface, /<HomeMarketRecommendations viewerScope=\{viewerScope\} \/>/)
   assert.match(css, /\.home-first-column \{ display:flex; flex-direction:column; gap:16px; min-width:0; \}/)
   assert.match(css, /\.home-first-row \{ grid-template-rows:none; grid-auto-rows:auto; align-items:start; \}/)
