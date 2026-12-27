@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFile,execFileSync,spawn,type ChildProcess} from 'node:child_process'
-import {mkdtempSync,readdirSync,realpathSync,rmSync} from 'node:fs'
+import {existsSync,mkdtempSync,readdirSync,realpathSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
 import {promisify} from 'node:util'
@@ -79,18 +79,38 @@ async function stopApp(child:ChildProcess){
   }
 }
 
-test('actual Next multipart private image HTTP, real MySQL owner/admin/other activity isolation and signed TLS bytes',{skip:process.env.TOPIC_SUGGESTION_PRIVATE_HTTP_QA!=='1',timeout:240000},async()=>{
+test('actual Next multipart private image HTTP, real MySQL owner/admin/other activity isolation and signed TLS bytes',{skip:process.env.TOPIC_SUGGESTION_PRIVATE_HTTP_QA!=='1',timeout:2100000},async()=>{
   assert.equal(process.env.DATABASE_URL,dbUrl,'isolated fixture database required')
   // A checkout containing real .env files must never start the QA Next server.
   assert.deepEqual(readdirSync(process.cwd()).filter(n=>/^\.env(?:$|\.)/.test(n)&&!n.endsWith('.example')),[],'QA checkout must not contain dotenv configuration')
+  assert(['true','1'].includes(process.env.CI??''),'production build requires a fresh isolated CI checkout')
+  assert(!existsSync('.next'),'production output must be created by this isolated run, never reuse .next')
   process.env.JWT_SECRET=jwt
   const origin='http://127.0.0.1:32222',dir=temporary(),store=await startSuggestionPrivateStore(dir)
   const db=new PrismaClient({datasourceUrl:dbUrl})
-  store.setPhase('startup')
-  const app=spawn(process.execPath,['--max-old-space-size=3072','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32222'],{env:{...sandbox(store),DATABASE_URL:dbUrl,NODE_ENV:'development'},detached:process.platform!=='win32',windowsHide:true,stdio:['ignore','pipe','pipe']})
-  // Do not print server logs or SDK errors, even though this is a synthetic environment.
-  app.stdout?.resume();app.stderr?.resume()
+  const environment={...sandbox(store),DATABASE_URL:dbUrl,NODE_ENV:'production',CI:'1',NEXT_TELEMETRY_DISABLED:'1'}
+  const launch=(args:string[])=>{
+    const child=spawn(process.execPath,['--max-old-space-size=4096','node_modules/next/dist/bin/next',...args],{env:environment,detached:process.platform!=='win32',windowsHide:true,stdio:['ignore','pipe','pipe']})
+    // Retain no raw SDK/build logs or credentials. Only stage and exit status.
+    child.stdout?.resume();child.stderr?.resume()
+    return child
+  }
+  let app:ChildProcess|undefined
   try{
+    store.setPhase('build')
+    const build=launch(['build'])
+    let timer:ReturnType<typeof setTimeout>|undefined
+    try{
+      const status=await Promise.race([new Promise<number|null>((resolve,reject)=>{build.once('error',()=>reject(Error('isolated Next build spawn failed')));build.once('close',code=>resolve(code))}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('isolated Next production build timed out')),1800000)})])
+      assert.equal(status,0,'isolated Next production build failed')
+      assert(existsSync('.next/BUILD_ID'),'this run must produce the real Next production build')
+      assert.equal(store.metrics.blockedProxy,0,JSON.stringify(store.blockedTargets))
+      console.log('TOPIC_SUGGESTION_PRIVATE_PRODUCTION_BUILD_PASS')
+    }finally{if(timer)clearTimeout(timer);await stopApp(build)}
+    store.setPhase('startup')
+    app=launch(['start','--hostname','127.0.0.1','--port','32222'])
+    app.once('error',()=>undefined)
+
     const [{db:database}]=await db.$queryRaw<Array<{db:string}>>`SELECT DATABASE() AS db`;assert.equal(database,'ecfc_topic_suggestion_qa')
     function privateResponse(response:Response, status:number, message?:string){
       assert.equal(response.status,status,message)
@@ -182,5 +202,5 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
     assert.equal((await db.user.findUniqueOrThrow({where:{id:owner.id}})).points,100)
     assert.equal(store.metrics.gets,6);assert.equal(store.metrics.rejected,0);assert.equal(store.metrics.blockedProxy,0,JSON.stringify(store.blockedTargets))
     console.log('TOPIC_SUGGESTION_PRIVATE_REAL_HTTP_SDK_PASS',{uploaded:2,authorizedReads:6,rawDenied:2,gatewayDenied:2,productionTouched:false})
-  }finally{await stopApp(app);await db.$disconnect();await store.close();clean(dir)}
+  }finally{if(app)await stopApp(app);await db.$disconnect();await store.close();clean(dir)}
 })

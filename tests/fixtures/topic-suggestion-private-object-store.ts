@@ -106,7 +106,7 @@ export async function startSuggestionPrivateStore(directory:string){
   gateway.on('connection',track);await new Promise<void>(resolve=>gateway.listen(0,'127.0.0.1',resolve))
   const gatewayAddr=gateway.address();assert.ok(gatewayAddr&&typeof gatewayAddr!=='string')
   return {cert,proxyUrl:'http://127.0.0.1:'+proxyAddr.port,metrics,blockedTargets,
-    setPhase(value:'startup'|'fixture-program'|'upload'|'read-before-submit'|'submission'|'read-after-submit'|'final') {phase=value},
+    setPhase(value:'build'|'startup'|'fixture-program'|'upload'|'read-before-submit'|'submission'|'read-after-submit'|'final') {phase=value},
     allowActivity(id:string){assert.match(id,/^[A-Za-z0-9_-]{1,100}$/);allowed.add(id)},
     hasObject(key:string){return objects.has('/'+key)},
     unsignedObjectStatus(key:string){
