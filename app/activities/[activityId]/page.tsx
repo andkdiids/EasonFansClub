@@ -3,6 +3,8 @@ import type { Metadata } from 'next'
 import type { Prisma } from '@prisma/client'
 import { ActivityDetailView } from '@/components/activities/ActivityDetailView'
 import { TopicActivityV2Panel } from '@/components/activities/TopicActivityV2Panel'
+import { SuggestionTopicPublic } from '@/components/activities/SuggestionTopicPublic'
+import { topicSuggestionEnabled,visibleSuggestionActivities } from '@/lib/topic-suggestion-visibility'
 import { AnnualMemoirEntry } from '@/components/activities/AnnualMemoirEntry'
 import { readMemoirEntry, visibleMemoirActivities } from '@/lib/annual-memoir-entry'
 import { ActivityViewCounter } from '@/components/activities/ActivityViewCounter'
@@ -46,7 +48,7 @@ export async function generateMetadata({ params }: Readonly<{ params: Promise<{ 
   const { activityId } = await params
   try {
     const activity = await prisma.activity.findFirst({
-      where: { id: activityId, status: { in: ['PUBLISHED', 'CANCELLED'] }, ...visibleMemoirActivities(new Date()) },
+      where: { id: activityId, status: { in: ['PUBLISHED', 'CANCELLED'] }, AND:[visibleMemoirActivities(new Date()),visibleSuggestionActivities()] },
       select: activityMetadataSelect,
     })
     if (!activity) return buildActivityMetadata({ activityId, isPublic: false })
@@ -77,15 +79,21 @@ export default async function ActivityDetailPage({ params }: Readonly<{ params: 
   const [publishedActivity, viewer] = await Promise.all([
     prisma.activity.findFirst({
       where: { id: activityId, status: 'PUBLISHED' },
-      select: { ...activitySelect, topicProgram: true },
+      select: { ...activitySelect, topicProgram: true,TopicSuggestionProgram:{select:{activityId:true}} },
     }),
     getCurrentUser(),
   ])
   const activity = publishedActivity || await prisma.activity.findFirst({
     where: { id: activityId, status: 'CANCELLED' },
-    select: { ...activitySelect, topicProgram: true },
+    select: { ...activitySelect, topicProgram: true,TopicSuggestionProgram:{select:{activityId:true}} },
   })
   if (!activity) notFound()
+  if(activity.TopicSuggestionProgram){
+    if(!topicSuggestionEnabled()||!publishedActivity)notFound()
+    return <main className="site-page-main flat-page mx-auto w-full max-w-4xl space-y-5 px-4 py-6 sm:px-5 sm:py-8">
+      <SuggestionTopicPublic key={viewer?.id??'guest'} activityId={activityId} viewerId={viewer?.id??null} title={activity.title} description={activity.description}/>
+    </main>
+  }
   const memoir = await readMemoirEntry(activityId, viewer?.id)
   if (memoir && !memoir.state.visible) notFound()
   if (memoir) return <main className="site-page-main min-w-0 space-y-6 py-5 sm:py-8" style={{ maxWidth: '64rem' }} data-memoir-detail>

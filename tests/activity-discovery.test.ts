@@ -9,12 +9,23 @@ const now = new Date('2026-12-15T04:00:00Z')
 test('public discovery excludes draft, cancelled and invisible memoirs before pagination',()=>{
   const where=publicActivityDiscoveryWhere({query:'%_'},now)
   assert.equal(where.status,'PUBLISHED')
-  const [visibility,search]=where.AND as import('@prisma/client').Prisma.ActivityWhereInput[]
+  const [visibility,suggestionVisibility,search]=where.AND as import('@prisma/client').Prisma.ActivityWhereInput[]
+  assert.deepEqual(suggestionVisibility,process.env.TOPIC_SUGGESTION_ENABLED==='1'?{}:{TopicSuggestionProgram:{is:null}})
   assert.deepEqual(visibility.OR?.[0],{annualMemoirConfig:{is:null}})
   assert.deepEqual(visibility.OR?.[1]?.annualMemoirConfig,{is:{enabled:true,publishedYear:{not:null},previewAt:{lte:now},reservationPoints:{gte:0},annualBadgeId:{not:null},showInActivityCenter:true}})
   assert.deepEqual(search.OR?.[2],{description:{contains:'\\%\\_'}})
   assert.deepEqual(activityDiscoveryGroups('DRAFT',now),[])
   assert.deepEqual(activityDiscoveryGroups('CANCELLED',now),[])
+})
+
+test('suggestion visibility defaults dark and only explicit runtime flag allows the dedicated subtype',()=>{
+  const saved=process.env.TOPIC_SUGGESTION_ENABLED
+  try{
+    delete process.env.TOPIC_SUGGESTION_ENABLED
+    assert.deepEqual((publicActivityDiscoveryWhere({},now).AND as import('@prisma/client').Prisma.ActivityWhereInput[])[1],{TopicSuggestionProgram:{is:null}})
+    process.env.TOPIC_SUGGESTION_ENABLED='1'
+    assert.deepEqual((publicActivityDiscoveryWhere({},now).AND as import('@prisma/client').Prisma.ActivityWhereInput[])[1],{})
+  }finally{if(saved===undefined)delete process.env.TOPIC_SUGGESTION_ENABLED;else process.env.TOPIC_SUGGESTION_ENABLED=saved}
 })
 
 test('discovery unions upcoming into default view without changing true lifecycle',()=>{

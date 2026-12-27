@@ -20,7 +20,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
   const { activityId } = await params
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
   const activity = await prisma.activity.findFirst({
-    where: { id: activityId, status: { in: ['PUBLISHED', 'CANCELLED'] } },
+    where: { id: activityId, status: { in: ['PUBLISHED', 'CANCELLED'] },TopicSuggestionProgram:{is:null} },
     select: { ...activitySelect, annualMemoirConfig: { select: { activityId: true } } },
   })
   if (!activity) return NextResponse.json({ message: '活动不存在' }, { status: 404 })

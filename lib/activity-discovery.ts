@@ -4,6 +4,7 @@ import { activityTypeValues, type ActivityTypeValue, type ActivityView } from '@
 import { visibleMemoirActivities } from '@/lib/annual-memoir-entry'
 import { getActivityRegistrationState } from '@/lib/activity-registration-shared'
 import { prisma } from '@/lib/prisma'
+import { visibleSuggestionActivities } from '@/lib/topic-suggestion-visibility'
 
 export type ActivityDiscoveryStatus = 'ALL' | 'ONGOING' | 'UPCOMING' | 'ENDED' | 'DRAFT' | 'CANCELLED'
 export type ActivityDiscoveryPage = { activities: ActivityView[]; page: number; pageSize: number; total: number; pageCount: number }
@@ -54,11 +55,15 @@ export function publicActivityDiscoveryWhere(input: { type?: string; query?: str
     status:'PUBLISHED',
     AND: [
       visibleMemoirActivities(now,true),
+      visibleSuggestionActivities(),
       ...(type && activityTypeValues.includes(type) ? [{type}] : []),
       ...(query ? [{OR:[{title:{contains:query}},{subtitle:{contains:query}},{description:{contains:query}},{locationName:{contains:query}},{organizer:{contains:query}}]}] : []),
     ],
   }
 }
+
+const suggestionDiscoverySelect={...activitySelect,TopicSuggestionProgram:{select:{enabled:true}}} as const satisfies Prisma.ActivitySelect
+type DiscoveryRow=Prisma.ActivityGetPayload<{select:typeof suggestionDiscoverySelect}>
 
 export async function readActivityDiscovery(input: { status: ActivityDiscoveryStatus; type?: string; query?: string; page?: number; pageSize?: number }, now = new Date(), db = prisma): Promise<ActivityDiscoveryPage> {
   const page = Math.min(1_000_000, Math.max(1, Math.trunc(Number(input.page)||1)))
@@ -70,7 +75,7 @@ export async function readActivityDiscovery(input: { status: ActivityDiscoverySt
     const predicates = groups.map(group => ({AND:[base,group.where]} as Prisma.ActivityWhereInput))
     const sizes = await Promise.all(predicates.map(where => tx.activity.count({where})))
     const windows = discoveryWindow(sizes,(page-1)*pageSize,pageSize)
-    const rows = await Promise.all(groups.map(async (group,index): Promise<ActivityRow[]> => {
+    const rows = await Promise.all(groups.map(async (group,index): Promise<DiscoveryRow[]> => {
       const where = predicates[index]
       const {skip,take} = windows[index]
       if (!take) return []
@@ -78,16 +83,16 @@ export async function readActivityDiscovery(input: { status: ActivityDiscoverySt
         // Only small scalar metadata for live events; never load full records for pre-page ranking.
         const rank = await tx.activity.findMany({where,select:liveSelect})
         const ids=orderLiveActivities(rank,now).slice(skip,skip+take).map(row=>row.id)
-        const items = await tx.activity.findMany({where:{id:{in:ids}}, select:activitySelect})
+        const items = await tx.activity.findMany({where:{id:{in:ids}}, select:suggestionDiscoverySelect})
         const byId = new Map(items.map(item=>[item.id,item]))
         return ids.flatMap(id=>byId.has(id)?[byId.get(id)!]:[])
       }
       return tx.activity.findMany({
-        where,skip,take,select:activitySelect,
+        where,skip,take,select:suggestionDiscoverySelect,
         orderBy:[{isPinned:'desc'},{isFeatured:'desc'},group.state==='UPCOMING'?{startsAt:'asc'}:{endsAt:'desc'},{sortOrder:'asc'},{createdAt:'desc'},{id:'asc'}],
       })
     }))
     const total=sizes.reduce((sum,value)=>sum+value,0)
-    return { activities:rows.flat().map(row=>serializeActivityRow(row,now)), page, pageSize, total, pageCount:Math.max(1,Math.ceil(total/pageSize)) }
+    return { activities:rows.flat().map(row=>({...serializeActivityRow(row,now),...(row.TopicSuggestionProgram?{suggestionMode:true,suggestionAccepting:row.TopicSuggestionProgram.enabled}:{})})), page, pageSize, total, pageCount:Math.max(1,Math.ceil(total/pageSize)) }
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead})
 }

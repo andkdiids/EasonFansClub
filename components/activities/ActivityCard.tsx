@@ -41,13 +41,14 @@ export function ActivityCard({ activity, href = `/activities/${activity.id}`, pa
         </> : <div className="absolute inset-0 flex items-center justify-center text-3xl font-black text-[var(--foreground-muted)]">E</div>}
       </div>
       <div className="flex min-w-0 flex-1 flex-col py-0.5 pr-1 sm:py-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5"><ActivityStatusBadge activity={activity} /><span className="truncate text-[11px] font-black text-[var(--foreground-muted)]">{activityTypeLabels[activity.type]}</span>{activity.isFeatured ? <span className="text-[11px] font-black text-[var(--warning)]">精选</span> : null}{activity.pinToPlaza && activity.displayStatus !== 'ENDED' && activity.displayStatus !== 'CANCELLED' ? <span className="text-[11px] font-black text-[var(--primary)]">广场置顶</span> : null}</div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5"><ActivityStatusBadge activity={activity} /><span className="truncate text-[11px] font-black text-[var(--foreground-muted)]">{activity.suggestionMode?'建议话题':activityTypeLabels[activity.type]}</span>{activity.isFeatured ? <span className="text-[11px] font-black text-[var(--warning)]">精选</span> : null}{activity.pinToPlaza && activity.displayStatus !== 'ENDED' && activity.displayStatus !== 'CANCELLED' ? <span className="text-[11px] font-black text-[var(--primary)]">广场置顶</span> : null}</div>
         <h2 className="mt-1.5 break-words text-[15px] font-extrabold leading-tight text-[var(--foreground)] sm:text-lg">{activity.title}</h2>
         {activity.subtitle ? <p className="mt-1 line-clamp-1 text-xs text-[var(--foreground-muted)]">{activity.subtitle}</p> : null}
         <div className="mt-1.5 space-y-0.5 text-xs leading-[1.4] text-[var(--foreground-muted)]">
           {activity.startsAt ? <p className='break-words'>{activityDateRangeLabel(activity.startsAt, activity.endsAt)}</p> : null}
           {activity.locationName ? <p className="break-words">地点：{activity.locationName}</p> : null}
           {isTopicActivity ? <>
+            {activity.suggestionMode?<p>{activity.suggestionAccepting?'长期征集 · 可重复投稿':'长期征集 · 暂停投稿'}</p>:null}
             {participationLabel ? <p>{participationLabel}{rewardLabel ? ` · ${rewardLabel}` : ''}</p> : null}
           </> : <p>{activity.signupLimit !== null && activity.signupLimit > 0 ? `报名：${activity.signupCount}/${activity.signupLimit}` : `报名：${activity.signupCount}人`}</p>}
         </div>
