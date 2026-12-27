@@ -14,7 +14,7 @@ test('showcase editor has its own viewport-limited scroll surface and reply open
   assert.match(css,/\.badge-showcase-list\s*\{[^}]*min-height:0;[^}]*overflow-y:auto/)
   const notifications=readFileSync('app/notifications/NotificationsClient.tsx','utf8')
   assert.doesNotMatch(notifications,/if \(replyingKey !== itemKey\) void markRead\(item\)/)
-  assert.match(notifications,/if \(accountRetiredRef\.current\) return\s*if \(!response\.ok\) throw new Error\(data\.message[^\n]*\)\s*retainedReplyKeyRef\.current = key\s*await markRead\(item\)/)
+  assert.match(notifications,/if \(accountRetiredRef\.current\) return\s*if \(!response\.ok\) throw new Error\(data\.message[^\n]*\)\s*setReplyDrafts[^\n]*\s*replyingKeyRef\.current = null\s*setReplyingKey\(null\)[\s\S]*?await markRead\(item\)/)
 })
 
 test('40 earned badges: portaled editor scrolls to last card and saves on PC and mobile', {skip:!QA, timeout:90000},async()=>{
@@ -120,7 +120,7 @@ test('direct reply opening, cancel and failure stay unread; successful exact rep
       await target.locator('.is-unread').waitFor()
       assert.deepEqual(writes,['reply'])
       await target.getByRole('button',{name:'发送',exact:true}).click()
-      await target.getByText('回复成功').waitFor()
+      await page.getByRole('status').filter({hasText:'回复成功'}).waitFor()
       await target.locator('.is-read').waitFor()
       await other.locator('.is-unread').waitFor()
       assert.deepEqual(writes,['reply','reply','read'])
