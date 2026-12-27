@@ -330,7 +330,16 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      const {page,writes}=await fixture(context,style.css,style.js,theme,centeredRows)
      await page.getByText('未读通知 665 条',{exact:true}).first().waitFor()
      await page.locator('#notification-centered-like [data-avatar-frame-layer="fixture-frame"]').waitFor()
-     await page.locator('#notification-centered-like .avatar-frame-layer img').evaluate(async image=>{await (image as HTMLImageElement).decode()})
+     await page.waitForFunction(async()=>{
+       const frameSelector='#notification-centered-like [data-avatar-frame-layer="fixture-frame"] > img'
+       const avatarSelector='#notification-centered-like .notification-avatar img[alt="听见月光就想起那年演唱会的陈小满"]'
+       const frame=document.querySelector<HTMLImageElement>(frameSelector),avatar=document.querySelector<HTMLImageElement>(avatarSelector)
+       const loaded=(image:HTMLImageElement|null,path:string,alt:string)=>Boolean(image&&image.isConnected&&image.complete&&image.naturalWidth===128&&image.naturalHeight===128&&image.alt===alt&&image.currentSrc&&new URL(image.currentSrc,document.baseURI).pathname===path)
+       if(!frame||!avatar||!loaded(frame,'/qa-frame.svg','')||!loaded(avatar,'/qa-avatar.svg','听见月光就想起那年演唱会的陈小满'))return false
+       const frameSrc=frame.currentSrc,avatarSrc=avatar.currentSrc
+       try{await Promise.all([frame.decode(),avatar.decode()])}catch{return false}
+       return document.querySelector(frameSelector)===frame&&document.querySelector(avatarSelector)===avatar&&frame.currentSrc===frameSrc&&avatar.currentSrc===avatarSrc&&loaded(frame,'/qa-frame.svg','')&&loaded(avatar,'/qa-avatar.svg','听见月光就想起那年演唱会的陈小满')
+     },undefined,{timeout:10_000})
      await page.screenshot({path:join(out,key+'.png')})
      if(style.version==='before')continue
      const m=await measureCentered(page)
