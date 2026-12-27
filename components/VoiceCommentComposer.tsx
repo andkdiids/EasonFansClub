@@ -7,7 +7,9 @@ export type VoiceDraftState={ready:boolean;busy:boolean;open:boolean}
 export type VoiceCommentComposerHandle={prepareForSend:()=>Promise<string|undefined>;clear:()=>void}
 type Props={postId:string;enabled?:boolean;accountKey?:string;disabled?:boolean;blocked?:boolean;nested?:boolean;hasText?:boolean;onStateChange:(state:VoiceDraftState)=>void}
 type Lease=ReturnType<typeof beginVoiceMedia>
-const formats=['audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/webm']
+// Prefer explicitly negotiated Opus on Chromium; Safari falls back to explicit AAC.
+// A generic MP4 support claim alone does not guarantee the browser encodes AAC.
+const formats=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm']
 let cached:{scope:string;at:number;promise:Promise<Permission|null>}|null=null
 function scopeKey(accountKey?:string){const d=document.documentElement.dataset;return [accountKey||'',d.ecfcAccountScope||'',d.ecfcLegacyOwner||'',d.ecfcLegacyVersion||''].join('|')}
 async function loadPermission(scope:string,force=false){
