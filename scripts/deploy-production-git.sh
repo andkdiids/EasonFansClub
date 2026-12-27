@@ -891,6 +891,20 @@ elif [ "$post_review_previous" = 100 ] && [ "$post_review_candidate" = 110 ]; th
   post_review_first_aggregate=true
 fi
 
+# Material reminder does not need a database phase after its additive schema
+# is live. An accidental full-deploy push may not open this feature.
+material_previous_flag="$(deploy_material_reminder_flag "$previous_target" "$PM2_APP_NAME")" || die "Previous material reminder flag is indeterminate."
+material_candidate_flag="$(deploy_material_reminder_flag "$release_dir" "$PM2_APP_NAME")" || die "Candidate material reminder flag is indeterminate."
+deploy_material_reminder_flag "$previous_target" instagram-sync-worker >/dev/null &&
+  deploy_material_reminder_flag "$release_dir" instagram-sync-worker >/dev/null ||
+  die "Material reminder must remain disabled on the Worker."
+if [ "$material_previous_flag" = 0 ] && [ "$material_candidate_flag" = 1 ]; then
+  [[ "$db_mode" == skip-db && "$previous_sha" =~ ^[0-9a-f]{40}$ && "$previous_sha" == "$EXPECTED_PRODUCTION_SHA" ]] ||
+    die "First material reminder activation requires the exact protected skip-db release."
+  deploy_material_reminder_dark_live_matches || die "Prior material reminder process or reboot snapshot is not dark."
+  echo "MATERIAL_REMINDER_DARK_PREFLIGHT=PASS"
+fi
+
 log_step "4/8" "Install exact dependencies from the shared pnpm store and generate Prisma"
 pnpm_store_dir="${shared_dir}/pnpm-store"
 test -w "${shared_dir}" || die "Shared directory is not writable for the pnpm store."
@@ -1269,6 +1283,9 @@ try {
   const matches = Array.isArray(config.apps) ? config.apps.filter(app => app.name === appName) : [];
   if (matches.length !== 1) throw new Error();
   const app = matches[0];
+  const materialConfigured = app.env?.MATERIAL_REDEMPTION_POPUP_ENABLED;
+  const materialReminder = materialConfigured === undefined ? '0' : materialConfigured;
+  if (!['0', '1'].includes(materialReminder) || (appName !== 'easonfansclub' && materialReminder !== '0')) throw Error();
   const postReviewFlags = Object.fromEntries([
     'POST_REVIEW_AGGREGATE_RECORD_EVENTS', 'POST_REVIEW_AGGREGATE_ENABLED', 'POST_REVIEW_AGGREGATE_ARCHIVE_ENABLED',
   ].map(key => {
@@ -1286,6 +1303,7 @@ try {
       ...app.env,
       // Always override inherited values, including rollback to a dark artifact.
       ...postReviewFlags,
+      MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
       NODE_ENV: 'production',
       ...(appName === 'easonfansclub' ? {
         PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
@@ -1337,6 +1355,10 @@ NODE
       post_review_target="$(deploy_post_review_flags "$(deploy_current_target "$current_link")")" || return 1
       if ! deploy_post_review_proc_matches "$pm2_pid" "$post_review_target"; then sleep 1; continue; fi
       echo "POST_REVIEW_PROCESS_FLAGS app=${app_name} flags=${post_review_target}"
+      local material_target_flag
+      material_target_flag="$(deploy_material_reminder_flag "$(deploy_current_target "$current_link")" "$app_name")" || return 1
+      if ! deploy_material_reminder_proc_matches "$pm2_pid" "$material_target_flag"; then sleep 1; continue; fi
+      echo "MATERIAL_REMINDER_PROCESS_FLAG app=${app_name} flag=${material_target_flag}"
       echo "PM2_RELEASE_SHA_MATCH app=${app_name} sha=${release_sha}"
       # systemd starts PM2 with `pm2 resurrect`, which only restores the dump
       # written by `pm2 save`. Persist here, at the single choke point every
@@ -1347,6 +1369,8 @@ NODE
       # deploy (root cause of the 2026-11-28 SHUN_ITEMS_ENABLED incident).
       if pm2 save >/dev/null 2>&1; then
         echo "PM2_PROCESS_LIST_SAVED app=${app_name}"
+        deploy_material_reminder_dump_matches "$app_name" "$material_target_flag" || return 1
+        echo "MATERIAL_REMINDER_DUMP_FLAG app=${app_name} flag=${material_target_flag}"
         if [ "$post_review_target" != 000 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then
           deploy_post_review_dump_matches "$app_name" "$post_review_target" || return 1
           echo "POST_REVIEW_DUMP_FLAGS app=${app_name} flags=${post_review_target}"
@@ -1357,8 +1381,11 @@ NODE
         fi
       else
         echo "WARN_PM2_SAVE_FAILED resurrect snapshot may be stale" >&2
+
         if [ "$post_review_target" != 000 ] || [ "${post_review_previous:-000}" != "${post_review_candidate:-000}" ]; then return 1; fi
         if [ "$app_name" = "$PM2_APP_NAME" ] && [[ "${salary_candidate_flag:-0}" != "${salary_previous_flag:-0}" || "${title_writes_candidate:-0}" != "${title_writes_previous:-0}" ]]; then return 1; fi
+        # Material reminder OFF must also survive reboot; never leave an old ON dump.
+        return 1
       fi
       return 0
     fi

@@ -57,7 +57,8 @@ test('production floor runs before activation, cannot be skipped on restore, and
   const rollback = readFileSync('scripts/rollback-production-git.sh', 'utf8')
   const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8')
   assert.match(deploy, /deploy_prescription_title_floor_allows "\$shared_dir" "\$release_dir"/)
-  assert.match(deploy, /rollback_release\(\) \{\s+deploy_prescription_title_floor_allows "\$shared_dir" "\$previous_target"/)
+  // Packet supervision now precedes the same reader floor; neither may be bypassed.
+  assert.match(deploy, /rollback_release\(\) \{\s+if \[ "\$\{packet_http_managed\}" = true \]; then\s+packet_http_stop \|\| return 1\s+fi\s+deploy_prescription_title_floor_allows "\$shared_dir" "\$previous_target"/)
   assert.equal(deploy.indexOf('SPECIAL_PRESCRIPTION_TITLE_READER_FLOOR=LYRIC_TITLE_READER_V1') < deploy.indexOf('atomic_switch "${release_dir}"'), true)
   assert.match(rollback, /deploy_prescription_title_floor_allows "\$\{APP_DIR\}\/shared" "\$rollback_target"/)
   assert.match(rollback, /deploy_prescription_title_writes_proc_matches "\$pid" "\$title_writes_restore"/)
