@@ -4231,6 +4231,7 @@ model PharmacyCampaign {
   CollectionRewardBadge      Badge?                       @relation("PharmacyCampaignCollectionReward", fields: [collectionRewardBadgeId], references: [id], onDelete: SetNull)
   PharmacyPrize              PharmacyPrize[]
   PharmacyDraw               PharmacyDraw[]
+  PharmacyRankingDrawBatch   PharmacyRankingDrawBatch[]
   PharmacyDuplicateInventory PharmacyDuplicateInventory[]
   PharmacyRecycleLog         PharmacyRecycleLog[]
   PharmacyUserCampaignState  PharmacyUserCampaignState[]
@@ -4270,6 +4271,7 @@ model PharmacyDraw {
   campaignId            String
   prizeId               String?
   idempotencyKey        String
+  rankingOrdinal        Int?
   drawAt                DateTime               @default(now())
   campaignTitle         String                 @db.VarChar(191)
   drawCost              Int
@@ -4300,9 +4302,27 @@ model PharmacyDraw {
   PointLogs             PointLog[]             @relation("PharmacyDrawPointLogs")
 
   @@unique([userId, idempotencyKey])
+  @@unique([userId, campaignId, rankingOrdinal])
   @@index([campaignId, drawAt])
   @@index([userId, campaignId, drawAt])
   @@index([prizeId, drawAt])
+}
+
+model PharmacyRankingDrawBatch {
+  id           String           @id @default(cuid())
+  campaignId   String
+  userId       String
+  firstOrdinal Int
+  drawCount    Int
+  drawIds      Json
+  createdAt    DateTime         @default(now())
+  processedAt  DateTime?
+  Campaign     PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  User         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, campaignId, firstOrdinal], map: "PharmacyRankingDrawBatch_order_key")
+  @@index([processedAt, createdAt], map: "PharmacyRankingDrawBatch_pending_idx")
+  @@index([campaignId])
 }
 
 model PharmacyUserCampaignState {
@@ -5732,6 +5752,7 @@ model User {
   GrowthTaskCompletion                                   GrowthTaskCompletion[]
   GrowthWeeklyMilestoneClaim                             GrowthWeeklyMilestoneClaim[]
   PharmacyDraws                                          PharmacyDraw[]
+  PharmacyRankingDrawBatches                              PharmacyRankingDrawBatch[]
   PharmacyUserCampaignState                              PharmacyUserCampaignState[]
   PharmacyDuplicateInventories                           PharmacyDuplicateInventory[]
   PharmacyRecycleLogs                                    PharmacyRecycleLog[]

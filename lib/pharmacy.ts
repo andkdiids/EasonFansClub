@@ -611,9 +611,12 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     const cdVisual = readCdVisual(campaign.cdVisual)
     const dateKey = getBeijingDateKey(now)
     const { start, end } = getShanghaiDayRange(now)
+    // The ordered capture is dark until its additive schema and history pipeline are ready.
+    // Existing user/campaign locks serialize count and result insertion, including across devices.
+    const rankingCapture = process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1'
     const [todayCount, totalCount] = await Promise.all([
       campaign.dailyDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id, drawAt: { gte: start, lt: end } } }),
-      campaign.totalDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),
+      campaign.totalDrawLimit === null && !rankingCapture ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),
     ])
     if (campaign.dailyDrawLimit !== null && todayCount + drawCount > campaign.dailyDrawLimit) throw new PharmacyError('DAILY_LIMIT_REACHED', '今日剩余执药次数不足，无法完成本次执药。', 409, { current: todayCount, requested: drawCount, limit: campaign.dailyDrawLimit, dateKey })
     if (campaign.totalDrawLimit !== null && totalCount + drawCount > campaign.totalDrawLimit) throw new PharmacyError('TOTAL_LIMIT_REACHED', '本期剩余执药次数不足，无法完成本次执药。', 409, { current: totalCount, requested: drawCount, limit: campaign.totalDrawLimit })
@@ -651,6 +654,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
           campaignId: campaign.id,
           prizeId: selected.id,
           idempotencyKey: keys[index],
+          ...(rankingCapture ? { rankingOrdinal: totalCount + index + 1 } : {}),
           drawAt: now,
           campaignTitle: campaign.title,
           drawCost: campaign.drawCost,
@@ -714,6 +718,12 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     if (campaign.pityEnabled || state) {
       await tx.pharmacyUserCampaignState.upsert({ where: { userId_campaignId: { userId: input.userId, campaignId: campaign.id } }, update: { pityCount }, create: { userId: input.userId, campaignId: campaign.id, pityCount } })
     }
+    // Insert only after every original result/ledger/grant has succeeded. Rollbacks and retries
+    // cannot publish an event. The async projector must claim this event idempotently.
+    if (rankingCapture) await tx.pharmacyRankingDrawBatch.create({ data: {
+      userId: input.userId, campaignId: campaign.id, firstOrdinal: totalCount + 1,
+      drawCount, drawIds: rows.map(row => row.id),
+    } })
     return { rows, duplicateRequest: false, balance: currentBalance, duplicateRequired: campaign.duplicateRecycleRequired, campaignId: campaign.id }
   }, { maxWait: 12000, timeout: 30000 })
 
