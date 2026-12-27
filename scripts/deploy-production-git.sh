@@ -1334,9 +1334,9 @@ try {
       // Always override inherited values, including rollback to a dark artifact.
       TOPIC_SUGGESTION_ENABLED: topicSuggestion,
       ...postReviewFlags,
-      ...rankingFlags,
       MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
       NODE_ENV: 'production',
+      ...rankingFlags,
       ...(appName === 'easonfansclub' ? {
         PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
       } : {}),
