@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client'
 import { FRAME_MARKET_CARD, FRAME_MARKET_PREVIEW, FrameMarketPreview } from '@/components/market/FrameMarketPreview'
 import { prisma } from '@/lib/prisma'
 import { toPublicInfo } from '@/lib/avatar-frame-service'
+import { visibleSeriesOffers } from '@/lib/avatar-frame-series'
 import { readOfficialFrameProgress } from '@/lib/official-frame-evidence'
 import { frameOfferIsClaimable, officialFrameOfferSchema, type OfficialFrameCondition } from '@/lib/official-frame-offer'
 import { ClaimOfficialFrameButton } from './ClaimOfficialFrameButton'
@@ -16,17 +17,19 @@ const descriptions: Record<OfficialFrameCondition['kind'], string> = {
 export async function OfficialFrameOffers({ userId, avatar, nickname, search }: { userId: string; avatar: string | null; nickname: string; search: string }) {
   const now = new Date()
   const frames = await prisma.avatarFrame.findMany({
+    include: { Series: { select: { id: true, name: true, version: true } } },
     where: { status: 'ACTIVE', MarketProduct: null, AND: [
       { officialOffer: { not: Prisma.DbNull } },
       { officialOffer: { path: '$.visible', equals: true } },
       { officialOffer: { path: '$.enabled', equals: true } },
+      visibleSeriesOffers(userId),
     ], ...(search ? { OR: [{ name: { contains: search } }, { description: { contains: search } }] } : {}) },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
     take: 48,
   })
   const ids = frames.map(item => item.id)
   if (!ids.length) return null
-  const owned = await prisma.userAvatarFrame.findMany({ where: { userId, avatarFrameId: { in: ids }, sourceType: 'OFFICIAL' },
+  const owned = await prisma.userAvatarFrame.findMany({ where: { userId, avatarFrameId: { in: ids }, OR: [{ sourceType: 'OFFICIAL' }, { AvatarFrame: { seriesId: { not: null } } }] },
     select: { avatarFrameId: true, status: true, expiresAt: true } })
   const rights = new Map(owned.map(row => [row.avatarFrameId, row]))
   const offers = []
@@ -51,6 +54,7 @@ export async function OfficialFrameOffers({ userId, avatar, nickname, search }: 
           <FrameMarketPreview avatar={avatar} nickname={nickname} frame={toPublicInfo(frame)} />
         </div>
         <h3 className="break-words text-sm font-bold">{frame.name}</h3>
+        {frame.Series ? <p className="text-xs font-bold">{frame.Series.name} · 仅可选择一款</p> : null}
         {frame.description ? <p className="break-words text-xs">{frame.description}</p> : null}
         {offer.conditions.length > 1 ? <p className="text-xs">{offer.rotation === 'ALL' ? '需满足全部条件' : '满足任一条件即可'}</p> : null}
         {offer.conditions.map((rule, index) => <p key={index} className="break-words text-xs">
@@ -64,7 +68,7 @@ export async function OfficialFrameOffers({ userId, avatar, nickname, search }: 
             : offer.mode === 'ACTIVITY' ? <p>通过对应活动获得</p>
             : offer.mode === 'REDEMPTION_CODE' ? <p>使用对应兑换码获得</p>
             : offer.mode === 'ADMIN' ? <p>由管理员发放</p>
-            : progress?.eligible ? <ClaimOfficialFrameButton frameId={frame.id} points={offer.points} />
+            : progress?.eligible ? <ClaimOfficialFrameButton frameId={frame.id} points={offer.points} series={frame.Series ?? undefined} />
             : <p>还未达成领取条件</p>}
         </div>
       </article>)}

@@ -739,7 +739,10 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ]],
   ]
   for (const [name, fields] of avatarFrameBlocks) {
-    assert.deepEqual(newBlocks.get(name)?.filter((field) => !field.startsWith('///')), fields, `avatar frame schema block exact: ${name}`)
+    const added = name === 'AvatarFrame' ? ['seriesId String?', 'Series AvatarFrameSeries? @relation(fields: [seriesId], references: [id], onDelete: Restrict)', 'SeriesChoices AvatarFrameSeriesChoice[]', '@@index([seriesId])'] : []
+    const block = newBlocks.get(name)!
+    for(const field of added) assert.equal(block.filter(value=>value===field).length,1)
+    assert.deepEqual(block.filter((field) => !field.startsWith('///') && !added.includes(field)), fields, `avatar frame schema block exact: ${name}`)
     assert.ok(comparableBlocks.delete(name), `avatar frame schema block registered: ${name}`)
   }
   const avatarFrameUserFields = new Set([
@@ -1185,6 +1188,30 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   comparableBlocks.set('UserPrivacySetting',checkinPrivacyFields.filter(field=>field!==checkinWindowColumn))
   const checkinWindowSql = read('prisma/migrations/20261227070000_profile_checkin_message_window/migration.sql').replace(/\r\n/g,'\n').trim()
   assert.equal(checkinWindowSql, "-- Existing profiles retain their original visibility; the legacy\n-- showCheckInMessages and record preference remain authoritative gates.\nALTER TABLE `UserPrivacySetting`\n  ADD COLUMN `profileCheckInMessageWindow` ENUM('ALL','THREE_DAYS','ONLY_ME') NOT NULL DEFAULT 'ALL';")
+  // Exact additive immutable avatar-frame series ownership, no prior model drift.
+  for (const [name, added] of [
+    ['User', ['AvatarFrameSeriesChoices AvatarFrameSeriesChoice[]']],
+
+  ] as const) {
+    const fields=comparableBlocks.get(name)!
+    for (const value of added) assert.equal(fields.filter(field=>field===value).length,1)
+    comparableBlocks.set(name,fields.filter(field=>!added.some(value=>value===field)))
+  }
+  assert.deepEqual(comparableBlocks.get('AvatarFrameSeries'), [
+    'id String @id @default(cuid())','name String @db.VarChar(80)','version Int @default(1)',
+    'createdAt DateTime @default(now())','updatedAt DateTime @updatedAt',
+    'Frames AvatarFrame[]','Choices AvatarFrameSeriesChoice[]',
+  ])
+  assert.ok(comparableBlocks.delete('AvatarFrameSeries'))
+  assert.deepEqual(comparableBlocks.get('AvatarFrameSeriesChoice'), [
+    'userId String','seriesId String','avatarFrameId String','chosenAt DateTime @default(now())',
+    'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
+    'Series AvatarFrameSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)',
+    'Frame AvatarFrame @relation(fields: [avatarFrameId], references: [id], onDelete: Restrict)',
+    '@@id([userId, seriesId])','@@index([seriesId])','@@index([avatarFrameId])',
+  ])
+  assert.ok(comparableBlocks.delete('AvatarFrameSeriesChoice'))
+  assert.equal(execFileSync('git', ['hash-object','prisma/migrations/20261227090000_avatar_frame_exclusive_series/migration.sql'], gitOptions).trim(), '1254c90e5b8af0742a20547d91ab8cb76620e907', 'exact reviewed additive avatar-frame series DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

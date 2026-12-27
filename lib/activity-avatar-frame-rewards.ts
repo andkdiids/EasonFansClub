@@ -92,7 +92,7 @@ export async function grantEligibleActivityAvatarFrames(
       enabled: true,
       ...(options.activityId ? { activityId: options.activityId } : {}),
       Activity: { status: 'PUBLISHED' },
-      AvatarFrame: { status: 'ACTIVE' },
+      AvatarFrame: { status: 'ACTIVE', seriesId: null },
       OR: [{ grantAt: null }, { grantAt: { lte: now } }],
     },
     select: {

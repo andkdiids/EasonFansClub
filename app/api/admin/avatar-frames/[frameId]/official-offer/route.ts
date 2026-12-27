@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { after, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { lockSeriesFrame, SERIES_MANUAL_MODES } from '@/lib/avatar-frame-series'
 import { ENTERTAINMENT_LEADERBOARDS } from '@/lib/entertainment-leaderboard-registry'
 import { officialFrameDiagnosticsKey } from '@/lib/official-frame-job'
 import { advanceOfficialFrameBackfill, OfficialFrameBackfillError, readOfficialFrameBackfill, startOfficialFrameBackfill } from '@/lib/official-frame-backfill'
@@ -96,10 +97,15 @@ export async function PATCH(request: Request, { params }: Context) {
       return reply({ code: 'INVALID_ANNUAL_SHARE_ACTIVITY' }, 400)
   }
   // Official distribution must never be added to a creator marketplace product.
-  const result = await prisma.avatarFrame.updateMany({
-    where: { id: frameId, MarketProduct: null },
-    data: { officialOffer: data ?? Prisma.DbNull },
+  const result = await prisma.$transaction(async tx => {
+    const membership = await lockSeriesFrame(tx, frameId)
+    if (membership?.seriesId && data && !SERIES_MANUAL_MODES.includes(data.mode)) return null
+    return tx.avatarFrame.updateMany({
+      where: { id: frameId, MarketProduct: null },
+      data: { officialOffer: data ?? Prisma.DbNull },
+    })
   })
+  if (result === null) return reply({ code: 'SERIES_MANUAL_ONLY' }, 409)
   return result.count ? reply({ offer: data }) : reply({ code: 'NOT_FOUND' }, 404)
 }
 

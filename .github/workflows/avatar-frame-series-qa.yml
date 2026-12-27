@@ -1,0 +1,73 @@
+name: Avatar frame exclusive series QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20261227090000_avatar_frame_exclusive_series/**'
+      - 'lib/avatar-frame-series.ts'
+      - 'lib/avatar-frame-service.ts'
+      - 'lib/official-frame-*.ts'
+      - 'app/api/admin/avatar-frames/**'
+      - 'app/api/avatar-frames/**'
+      - 'app/admin/avatar-frames/**'
+      - 'app/market/OfficialFrameOffers.tsx'
+      - 'app/market/ClaimOfficialFrameButton.tsx'
+      - 'tests/avatar-frame-series*.test.ts'
+      - '.github/workflows/avatar-frame-series-qa.yml'
+permissions:
+  contents: read
+jobs:
+  mysql-http-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-series-fixture
+          MYSQL_DATABASE: ecfc_frame_series_qa
+        ports: ['127.0.0.1:33391:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pisolated-series-fixture"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:isolated-series-fixture@127.0.0.1:33391/ecfc_frame_series_qa
+      AVATAR_FRAME_SERIES_QA_URL: mysql://root:isolated-series-fixture@127.0.0.1:33391/ecfc_frame_series_qa
+      AVATAR_FRAME_SERIES_QA: '1'
+      JWT_SECRET: isolated-series-ci-fixture-only-not-a-production-key
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Exact reviewed additive migration on isolated baseline
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'mysql://root:isolated-series-fixture@127.0.0.1:33391/ecfc_frame_series_qa'
+          git show '8755c666162d08389a519fe38b45ea4e30e58ae7:prisma/schema.prisma' > "$RUNNER_TEMP/frame-series-base.prisma"
+          pnpm exec prisma db push --schema "$RUNNER_TEMP/frame-series-base.prisma" --skip-generate
+          pnpm exec prisma db execute --file prisma/migrations/20261227090000_avatar_frame_exclusive_series/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma generate
+      - name: Actual authenticated HTTP, concurrent choice debit and rights
+        run: |
+          set -euo pipefail
+          node --max-old-space-size=4096 node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 32219 > "$RUNNER_TEMP/frame-series-api.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          node -e 'void(async()=>{for(let i=0;i<90;i++){try{if((await fetch("http://127.0.0.1:32219/api/admin/avatar-frames/series",{signal:AbortSignal.timeout(5000)})).status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error("ISOLATED_HTTP_NOT_READY")})().catch(e=>{console.error(e.message);process.exitCode=1})'
+          pnpm exec tsx --test tests/avatar-frame-series-mysql.test.ts
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm exec tsx --test tests/avatar-frame-series-browser.test.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: isolated-series-api-log
+          path: ${{ runner.temp }}/frame-series-api.log
+          if-no-files-found: ignore
