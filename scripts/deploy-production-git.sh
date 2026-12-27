@@ -1314,15 +1314,28 @@ try {
   const rankingFlags = Object.fromEntries([
     'ANGEL_GIFT_RANKING_CAPTURE_ENABLED', 'ANGEL_GIFT_RANKING_WORKER_ENABLED',
     'ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED', 'ANGEL_GIFT_RANKING_READ_ENABLED',
-    'ANGEL_GIFT_RANKING_BACKFILL_ENABLED',
+    'ANGEL_GIFT_RANKING_BACKFILL_ENABLED', 'ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED', 'ANGEL_GIFT_RANKING_REPAIR_ENABLED',
   ].map(key => {
     const value = app.env?.[key] ?? "0";
     if (!["0", "1"].includes(value)) throw Error();
     return [key, value];
   }));
-  if (rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" ||
+  if (rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_REPAIR_ENABLED !== "0" ||
       (appName === "easonfansclub" && (rankingFlags.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED !== "0")) ||
       (appName !== "easonfansclub" && rankingFlags.ANGEL_GIFT_RANKING_READ_ENABLED !== "0")) throw Error();
+
+  const rankingConfigFor = name => {
+    const selected = config.apps.filter(value => value.name === name);
+    if (selected.length !== 1) throw Error();
+    const flags = Object.fromEntries(Object.keys(rankingFlags).map(key => [key,selected[0].env?.[key] ?? "0"]));
+    if (Object.values(flags).some(value => !["0","1"].includes(value))) throw Error();
+    return flags;
+  };
+  const rankingWeb = rankingConfigFor("easonfansclub"), rankingWorker = rankingConfigFor("instagram-sync-worker");
+  if (rankingWeb.ANGEL_GIFT_RANKING_CAPTURE_ENABLED !== rankingWorker.ANGEL_GIFT_RANKING_CAPTURE_ENABLED ||
+      rankingWorker.ANGEL_GIFT_RANKING_CAPTURE_ENABLED !== rankingWorker.ANGEL_GIFT_RANKING_WORKER_ENABLED ||
+      (rankingWeb.ANGEL_GIFT_RANKING_READ_ENABLED === "1" && rankingWeb.ANGEL_GIFT_RANKING_CAPTURE_ENABLED !== "1") ||
+      (rankingWorker.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED === "1" && rankingWorker.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "1")) throw Error();
   // PM2 merges old process environments. Override a stale connection URL
   // explicitly from the selected release's existing shared configuration.
   const databaseUrl = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;

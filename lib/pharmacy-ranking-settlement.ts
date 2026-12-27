@@ -32,7 +32,7 @@ export function pharmacyRankingSettlementCutoff(campaign: { status: string; ends
   return effectiveEnd
 }
 
-async function writeFinalBoard(tx: Prisma.TransactionClient, input: { campaignId: string; kind: PharmacyRankingKind; bands: PharmacyRankingPointBand[]; settledAt: Date; ruleVersion: number }) {
+export async function writeFinalBoard(tx: Prisma.TransactionClient, input: { campaignId: string; kind: PharmacyRankingKind; bands: PharmacyRankingPointBand[]; settledAt: Date; ruleVersion: number }) {
   const score = input.kind === 'FORTUNE' ? Prisma.sql`fortuneScore` : Prisma.sql`blackScore`
   const direction = input.kind === 'FORTUNE' ? Prisma.sql`ASC` : Prisma.sql`DESC`
   const bandCases = Prisma.join(input.bands.map(band => Prisma.sql`WHEN ranked.finalRank <= ${band.through} THEN ${band.points}`), ' ')

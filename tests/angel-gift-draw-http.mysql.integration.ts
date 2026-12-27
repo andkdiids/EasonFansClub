@@ -380,6 +380,36 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal(secretAdmin.status,200)
   const secretStats=(await secretAdmin.json()).data
   assert.ok(secretStats.badgeStats.some((x:{badgeId:string;awards:number;owners:number})=>x.badgeId===secretBadge.id&&x.awards===1&&x.owners===1))
+  // A real sealed-statistics correction is rederived, never an arbitrary rank edit.
+  const {repairSealedPharmacyRankingUser}=await import('../lib/pharmacy-ranking-repair')
+  const repairInput={operatorId:admin.id,userId:b.id,campaignId:historicalRound.id,reason:'Isolated synthetic ranking projection corruption QA'}
+  await assert.rejects(repairSealedPharmacyRankingUser(repairInput),/REPAIR_DISABLED/)
+  process.env.ANGEL_GIFT_RANKING_READ_ENABLED='0'
+  process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED='1'
+  await assert.rejects(repairSealedPharmacyRankingUser({...repairInput,operatorId:loser.id}),/REPAIR_FORBIDDEN/)
+  assert.equal((await repairSealedPharmacyRankingUser(repairInput)).status,'NO_CHANGE')
+  // Corrupt only synthetic derived stats; the committed draw and monetary source remains unchanged.
+  await prisma.pharmacyRankingUserPeriod.update({where:{campaignId_userId:{campaignId:historicalRound.id,userId:b.id}},data:{blackScore:3}})
+  await prisma.pharmacyRankingSettlement.update({where:{campaignId_kind_userId:{campaignId:historicalRound.id,kind:'BLACK',userId:b.id}},data:{score:3,rank:1,points:100}})
+  const sourceBefore=await prisma.pharmacyDraw.findMany({where:{campaignId:historicalRound.id},orderBy:{id:'asc'}})
+  const balancesBeforeRepair=await prisma.user.findMany({where:{id:{in:scope}},select:{id:true,points:true},orderBy:{id:'asc'}})
+  const ledgerBeforeRepair=await prisma.pointLog.count({where:{userId:{in:scope}}})
+  const previewRepair=await repairSealedPharmacyRankingUser(repairInput)
+  assert.equal(previewRepair.status,'PREVIEW')
+  if(previewRepair.status!=='PREVIEW')throw Error('Expected independently computed repair preview')
+  await assert.rejects(repairSealedPharmacyRankingUser({...repairInput,confirmation:'bad-preview'}),/CONFIRMATION_CHANGED/)
+  assert.equal((await prisma.pharmacyRankingUserPeriod.findUniqueOrThrow({where:{campaignId_userId:{campaignId:historicalRound.id,userId:b.id}}})).blackScore,3)
+  const appliedRepair=await repairSealedPharmacyRankingUser({...repairInput,confirmation:previewRepair.confirmation})
+  assert.equal(appliedRepair.status,'APPLIED')
+  const repairedBoard=await prisma.pharmacyRankingSettlement.findMany({where:{campaignId:historicalRound.id},orderBy:[{rank:'asc'},{userId:'asc'}]})
+  assert.deepEqual(repairedBoard.map(row=>[row.kind,row.score,row.rank,row.points,row.complete]),[['BLACK',5,1,100,false],['BLACK',2,2,90,false],['BLACK',2,2,90,false]])
+  assert.deepEqual(await prisma.pharmacyDraw.findMany({where:{campaignId:historicalRound.id},orderBy:{id:'asc'}}),sourceBefore)
+  assert.deepEqual(await prisma.user.findMany({where:{id:{in:scope}},select:{id:true,points:true},orderBy:{id:'asc'}}),balancesBeforeRepair)
+  assert.equal(await prisma.pointLog.count({where:{userId:{in:scope}}}),ledgerBeforeRepair)
+  assert.equal(await prisma.adminAction.count({where:{adminId:admin.id,targetType:'PHARMACY_RANKING_RECONSTRUCTION',targetId:historicalRound.id,targetUserId:b.id}}),1)
+  assert.equal((await repairSealedPharmacyRankingUser({...repairInput,confirmation:previewRepair.confirmation})).status,'NO_CHANGE')
+  process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED='0'
+  process.env.ANGEL_GIFT_RANKING_READ_ENABLED='1'
   // Matched isolated HTTP load, not a production benchmark. The same 16 synthetic accounts,
   // point-only pool, committed single draws, and request transport are used in both arms.
   const perfUsers=await Promise.all(Array.from({length:16},()=>seed()))
