@@ -57,6 +57,7 @@ test('real MySQL records one complete immutable family across concurrent replays
     } as unknown as Parameters<typeof observe>[0]
     const start=Date.now()
     try{
+      await assert.rejects(recordContentImageInventory(db,owner,family,first),/3572|NOWAIT|could not be acquired/i)
       assert.equal(await observe(trackedDb,owner,family,first),'unavailable')
       assert.ok(Date.now()-start<3000,'observer exceeded its bounded budget')
     }finally{unlock();await holder}
@@ -66,6 +67,7 @@ test('real MySQL records one complete immutable family across concurrent replays
     // a best-effort observer to mask a broken DB recovery path.
     assert.equal(await recordContentImageInventory(db,owner,family,first),4)
     assert.equal(await observe(db,owner,family,first),'recorded')
+    assert.deepEqual(await Promise.all(Array.from({length:8},()=>recordContentImageInventory(db,owner,family,first))),Array(8).fill(4))
     assert.deepEqual(await db.mediaObjectInventory.findMany({orderBy:{id:'asc'}}),original)
     console.info('REAL_MEDIA_INVENTORY_BUSY_BOUNDED_NO_MUTATION=PASS')
     console.info('REAL_MEDIA_INVENTORY_ATOMIC_IMMUTABLE_FAMILY=PASS')
