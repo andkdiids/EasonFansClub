@@ -389,14 +389,23 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      assert.ok(Math.abs((await reply.locator('article').boundingBox())!.height-oldArticle!.height)<=1)
      await reply.getByRole('button',{name:'直接回复'}).click()
      await reply.locator('textarea').waitFor({state:'detached'})
+     const actualReviewResponse=page.waitForResponse(response=>{
+       const url=new URL(response.url())
+       return url.pathname==='/api/notifications'&&url.searchParams.get('category')==='review'&&url.searchParams.get('page')==='1'&&url.searchParams.get('order')==='time'&&response.request().method()==='GET'&&response.ok()
+     })
      await page.getByRole('button',{name:'审核 1',exact:true}).click()
-     await page.getByRole('button',{name:'此分类已读'}).waitFor()
-     await review.getByText('当前有 27 条帖子待审核').waitFor()
-     await waitRows(page,1)
-     assert.equal(await review.getByText('当前有 27 条帖子待审核').count(),1)
-     assert.equal(await review.getByRole('button',{name:'清除这条通知'}).count(),0)
-     await page.getByRole('button',{name:'此分类已读'}).waitFor()
-     assert.equal(await page.getByRole('button',{name:'此分类已读'}).count(),1)
+     const actualReviewPayload=await (await actualReviewResponse).json()
+     assert.equal(actualReviewPayload.total,1)
+     assert.deepEqual(actualReviewPayload.notifications.map((item:{id:string})=>item.id),['aggregate'])
+     const committed=await page.waitForFunction(()=>{
+       const rows=document.querySelectorAll('.notification-feed-list .notification-list-item')
+       const selected=document.querySelector('.notification-category-tabs button[aria-current="true"]')
+       if(new URLSearchParams(location.search).get('category')!=='review'||selected?.textContent?.trim()!=='审核 1'||document.querySelector('.notification-feed-list > [role="status"]')||rows.length!==1||rows[0].parentElement?.id!=='notification-aggregate')return false
+       const row=rows[0],summary=row.querySelector('.notification-summary')?.textContent?.trim()
+       if(summary!=='当前有 27 条帖子待审核')return false
+       return {summary,rows:rows.length,clear:row.querySelectorAll('button[aria-label="清除这条通知"]').length,reviewLink:row.querySelector('a[href="/admin/review?type=post"]')?.getAttribute('href'),categoryRead:Array.from(document.querySelectorAll('.notification-header-actions button')).filter(button=>button.textContent?.trim()==='此分类已读').length}
+     })
+     assert.deepEqual(await committed.jsonValue(),{summary:'当前有 27 条帖子待审核',rows:1,clear:0,reviewLink:'/admin/review?type=post',categoryRead:1})
     }finally{await context.close()}
    }
   }finally{await browser.close()}
