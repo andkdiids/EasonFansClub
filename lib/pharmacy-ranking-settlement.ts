@@ -2,6 +2,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { DEFAULT_PHARMACY_RANK_POINTS, validatePharmacyRankingPoints, type PharmacyRankingPointBand, type PharmacyRankingKind } from '@/lib/pharmacy-ranking-core'
 
+import {effectivePeriodRows} from '@/lib/pharmacy-ranking-effective'
+
 const SETTLEMENT_GRACE_MS = 60_000
 const MAX_DB_INT = 2_147_483_647
 
@@ -33,19 +35,13 @@ export function pharmacyRankingSettlementCutoff(campaign: { status: string; ends
 }
 
 export async function writeFinalBoard(tx: Prisma.TransactionClient, input: { campaignId: string; kind: PharmacyRankingKind; bands: PharmacyRankingPointBand[]; settledAt: Date; ruleVersion: number }) {
-  const score = input.kind === 'FORTUNE' ? Prisma.sql`fortuneScore` : Prisma.sql`blackScore`
-  const direction = input.kind === 'FORTUNE' ? Prisma.sql`ASC` : Prisma.sql`DESC`
+  const rankedRows=effectivePeriodRows(input.kind,input.campaignId)
   const bandCases = Prisma.join(input.bands.map(band => Prisma.sql`WHEN ranked.finalRank <= ${band.through} THEN ${band.points}`), ' ')
   return tx.$executeRaw(Prisma.sql`
     INSERT INTO PharmacyRankingSettlement (campaignId,kind,userId,score,\`rank\`,points,collected,complete,achievedAt,settledAt,ruleVersion)
     SELECT ${input.campaignId},${input.kind},ranked.userId,ranked.score,ranked.finalRank,
-      CASE ${bandCases} ELSE 0 END,ranked.collected,ranked.complete,ranked.achievedAt,${input.settledAt},${input.ruleVersion}
-    FROM (
-      SELECT userId,${score} AS score,RANK() OVER (ORDER BY ${score} ${direction}) AS finalRank,
-        collected,completionOrdinal IS NOT NULL AS complete,COALESCE(completedAt,lastDrawAt) AS achievedAt
-      FROM PharmacyRankingUserPeriod
-      WHERE campaignId=${input.campaignId} AND evidence='VERIFIED' AND ${score} IS NOT NULL AND ${score}>0
-    ) ranked
+      CASE ${bandCases} ELSE 0 END,ranked.collected,COALESCE(ranked.complete,FALSE),ranked.achievedAt,${input.settledAt},${input.ruleVersion}
+    FROM (${rankedRows}) ranked
   `)
 }
 
