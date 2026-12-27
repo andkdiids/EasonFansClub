@@ -102,7 +102,80 @@ model AnnualMemoirSnapshot {
   @@index([activityId, settledAt, id])
 }
 
+model TopicSuggestionProgram {
+  activityId String @id
+  enabled Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  Activity Activity @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  Sections TopicSuggestionSection[]
+  Submissions TopicSuggestionSubmission[]
+  Images TopicSuggestionImage[]
+}
+
+model TopicSuggestionSection {
+  id String @id @default(cuid())
+  activityId String
+  name String @db.VarChar(100)
+  description String @db.VarChar(500)
+  enabled Boolean @default(true)
+  rewardPoints Int @default(0)
+  badgeId String?
+  version Int @default(1)
+  sortOrder Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  Program TopicSuggestionProgram @relation(fields: [activityId], references: [activityId], onDelete: Restrict)
+  Submissions TopicSuggestionSubmission[]
+  @@index([activityId, enabled, sortOrder])
+}
+
+model TopicSuggestionSubmission {
+  id String @id @default(cuid())
+  activityId String
+  sectionId String
+  userId String
+  requestKey String @db.VarChar(64)
+  payloadHash String @db.Char(64)
+  body String @db.Text
+  sectionName String @db.VarChar(100)
+  ruleVersion Int
+  rewardPoints Int
+  badgeId String?
+  status TopicActivitySubmissionStatus @default(PENDING)
+  submittedAt DateTime @default(now())
+  reviewedAt DateTime?
+  reviewedById String?
+  rejectReason String? @db.VarChar(500)
+  rewardedAt DateTime?
+  badgeRecordId String?
+  Program TopicSuggestionProgram @relation(fields: [activityId], references: [activityId], onDelete: Restrict)
+  Section TopicSuggestionSection @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  Images TopicSuggestionImage[]
+  @@unique([userId, activityId, requestKey], map: "TopicSuggestionSubmission_owner_retry_key")
+  @@index([activityId, status, submittedAt])
+  @@index([sectionId])
+}
+
+model TopicSuggestionImage {
+  id String @id @default(cuid())
+  activityId String
+  uploadedByUserId String
+  submissionId String?
+  storageKey String @unique @db.VarChar(191)
+  mimeType String @db.VarChar(64)
+  size Int
+  createdAt DateTime @default(now())
+  Program TopicSuggestionProgram @relation(fields: [activityId], references: [activityId], onDelete: Restrict)
+  Uploader User @relation(fields: [uploadedByUserId], references: [id], onDelete: Cascade)
+  Submission TopicSuggestionSubmission? @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  @@index([uploadedByUserId, activityId, submissionId], map: "TopicSuggestionImage_owner_scope_idx")
+  @@index([submissionId])
+}
+
 model Activity {
+  TopicSuggestionProgram TopicSuggestionProgram?
   annualMemoirConfig AnnualMemoirConfig?
   annualMemoirReservations AnnualMemoirReservation[]
   annualMemoirSnapshots AnnualMemoirSnapshot[]
@@ -5423,6 +5496,8 @@ model Task {
 }
 
 model User {
+  TopicSuggestionSubmissions TopicSuggestionSubmission[]
+  TopicSuggestionImages TopicSuggestionImage[]
   materialReminderExposures MaterialReminderExposure[]
   DailyActionBadgeEvents DailyActionBadgeEvent[]
   webAccountSlots WebAccountSlot[]

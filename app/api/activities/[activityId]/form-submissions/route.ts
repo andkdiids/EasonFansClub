@@ -17,8 +17,9 @@ export async function POST(request: Request, context: { params: Promise<{ activi
 
   const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT \`id\` FROM \`Activity\` WHERE \`id\` = ${activityId} FOR UPDATE`
-    const activity = await tx.activity.findUnique({ where: { id: activityId }, select: { id: true, type: true, status: true, startsAt: true, endsAt: true, participationMode: true, allowImageAttachments: true, formSchema: true } })
+    const activity = await tx.activity.findUnique({ where: { id: activityId }, select: { id: true, type: true, status: true, startsAt: true, endsAt: true, participationMode: true, allowImageAttachments: true, formSchema: true, TopicSuggestionProgram:{select:{activityId:true}} } })
     if (!activity || activity.type !== 'TOPIC_ACTIVITY') return { error: 'NOT_FOUND' as const }
+    if (activity.TopicSuggestionProgram) return { error:'NOT_FOUND' as const }
     if (activity.status === 'CANCELLED') return { error: 'ACTIVITY_CANCELLED' as const }
     if (activity.endsAt && activity.endsAt < new Date()) return { error: 'ACTIVITY_ENDED' as const }
     if (activity.status !== 'PUBLISHED' || (activity.startsAt && activity.startsAt > new Date())) return { error: 'CLOSED' as const }

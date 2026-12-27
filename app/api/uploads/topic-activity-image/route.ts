@@ -60,8 +60,9 @@ export async function POST(request: Request) {
   if (!metadataValidation.ok) return jsonError(metadataValidation.code, metadataValidation.code === 'FILE_TOO_LARGE' ? TOPIC_ACTIVITY_IMAGE_TOO_LARGE_MESSAGE : metadataValidation.message, metadataValidation.code === 'FILE_TOO_LARGE' ? 413 : 400)
   if (file.size > TOPIC_ACTIVITY_IMAGE_MAX_FILE_SIZE) return jsonError('FILE_TOO_LARGE', TOPIC_ACTIVITY_IMAGE_TOO_LARGE_MESSAGE, 413)
 
-  const activity = await prisma.activity.findUnique({ where: { id: activityId }, select: { id: true, type: true, status: true, startsAt: true, endsAt: true, participationMode: true, allowImageAttachments: true, formSchema: true, topicProgram: true, annualMemoirConfig: { select: { enabled: true, year: true, reportOpensAt: true, endsAt: true } } } })
+  const activity = await prisma.activity.findUnique({ where: { id: activityId }, select: { id: true, type: true, status: true, startsAt: true, endsAt: true, participationMode: true, allowImageAttachments: true, formSchema: true, topicProgram: true, TopicSuggestionProgram:{select:{activityId:true}}, annualMemoirConfig: { select: { enabled: true, year: true, reportOpensAt: true, endsAt: true } } } })
   if (!activity || activity.type !== 'TOPIC_ACTIVITY') return jsonError('ACTIVITY_NOT_FOUND', '话题活动不存在', 404)
+  if (activity.TopicSuggestionProgram) return jsonError('ACTIVITY_NOT_FOUND','请使用建议征集专用图片入口',404)
   if (purpose === 'FORM_ANSWER') {
     const schema = normalizeTopicActivityFormSchema(activity.formSchema)
     const hasImageField = schema.valid && schema.value.fields.some((field) => field.type === 'IMAGE')

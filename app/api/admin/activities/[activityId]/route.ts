@@ -68,7 +68,7 @@ function moderationText(value: ActivityEditableValues) {
 }
 
 async function getActivity(activityId: string) {
-  return prisma.activity.findUnique({ where: { id: activityId }, select: activitySelect })
+  return prisma.activity.findUnique({ where: { id: activityId }, select: {...activitySelect,TopicSuggestionProgram:{select:{activityId:true}}} })
 }
 
 async function assertLotterySchedulesFitActivityEnd(tx: Prisma.TransactionClient, activityId: string, activityEndAt: Date | null) {
@@ -135,6 +135,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ac
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
   const current = await getActivity(activityId)
   if (!current) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
+  if(current.TopicSuggestionProgram)return NextResponse.json({code:'TOPIC_SUGGESTION_ONLY',message:'请使用建议征集专用管理入口'},{status:409})
   const body = await request.json().catch(() => null)
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
   const normalized = normalizeActivityInput(body, editableActivity(current))
@@ -337,17 +338,19 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (!guard.user) return guard.response
   const { activityId } = await params
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
+
   const activity = await prisma.activity.findUnique({
     where: { id: activityId },
     select: {
       id: true,
       title: true,
       status: true,
-      linkedMaterial: { select: { id: true, title: true } },
+      linkedMaterial: { select: { id: true, title: true } }, TopicSuggestionProgram:{select:{activityId:true}},
       _count: { select: { ActivityRegistration: true, ActivityFavorite: true, Lottery: true } },
     },
   })
   if (!activity) return NextResponse.json({ message: '活动不存在' }, { status: 404 })
+  if(activity.TopicSuggestionProgram)return NextResponse.json({code:'TOPIC_SUGGESTION_ONLY',message:'建议征集不可删除，请在专用管理入口停用'},{status:409})
   if (activity.status !== 'DRAFT' || activity._count.ActivityRegistration > 0 || activity._count.ActivityFavorite > 0 || activity._count.Lottery > 0 || activity.linkedMaterial) {
     return NextResponse.json({ message: activity.linkedMaterial ? '活动已绑定物料，请先解除绑定后再删除' : '已发布、已取消或存在关联数据的活动不能删除，请使用“取消活动”保留历史记录' }, { status: 409 })
   }
