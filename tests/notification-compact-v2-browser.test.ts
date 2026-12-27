@@ -298,7 +298,7 @@ async function measureCentered(page:Page){
        }
       }
     }
-    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
+    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-meta-actions > :is(a,button)')).map(get),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
   })
   const tabs=get(document.querySelector('.notification-category-tabs'))
   const dock=get(document.querySelector('.notification-dock-shortcut'))
@@ -354,6 +354,8 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
       assert.ok(Math.abs(row.right.centerY-row.box.centerY)<=1.5,key+' right group center '+row.id)
       assert.ok(Math.abs(row.right.x-m.rows[0].right.x)<=1,key+' fixed action column '+row.id)
       assert.ok(row.body.right<=row.right.x,key+' content and controls do not overlap')
+      assert.ok(row.primary.width>=64,key+' primary action must occupy real column, not implicit zero track')
+      assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1),key+' actual primary controls stay in right column')
      }
      const long=m.rows.find(row=>row.id==='notification-centered-like')!
      if(width<768){

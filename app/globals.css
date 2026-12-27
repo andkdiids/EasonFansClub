@@ -11909,10 +11909,10 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 .notification-center .notification-meta-info {display:flex;flex:0 1 auto;min-width:0;flex-direction:row;flex-wrap:wrap;gap:2px 7px;align-items:center;}
 .notification-center .notification-card-heart {margin:0;}
 .notification-center .notification-right-actions {grid-column:3;grid-row:1;display:grid;grid-template-columns:minmax(0,1fr) 70px;align-items:center;justify-items:stretch;gap:2px;align-self:center;min-width:0;}
-.notification-center .notification-meta-actions {display:flex;flex-direction:column;flex-wrap:nowrap;align-items:center;justify-content:center;min-width:0;width:100%;justify-self:stretch;gap:0;}
+.notification-center .notification-meta-actions {grid-column:1;grid-row:1;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:center;justify-content:center;min-width:0;width:100%;justify-self:stretch;gap:0;}
 .notification-center .notification-meta-actions:empty {display:flex;}
 .notification-center .notification-meta-actions > :is(a,button) {max-width:100%;white-space:nowrap;text-align:center;overflow-wrap:normal;}
-.notification-center .notification-action-pair {display:grid;grid-template-columns:repeat(2,34px);gap:2px;align-items:center;justify-content:center;align-self:center;}
+.notification-center .notification-action-pair {grid-column:2;grid-row:1;display:grid;grid-template-columns:repeat(2,34px);gap:2px;align-items:center;justify-content:center;align-self:center;}
 .notification-center .notification-action-pair > span[aria-hidden='true'] {display:block;min-width:0;}
 .notification-center .notification-list-item.is-unread {background-color:#e5effc;background-color:color-mix(in srgb,var(--primary) 9%,var(--surface));}
 :root[data-theme='midnight'] .notification-center .notification-list-item.is-unread {background-color:color-mix(in srgb,var(--primary) 15%,var(--surface)) !important;}
@@ -11924,7 +11924,7 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .notification-center .notification-meta-actions {min-height:32px;}
   .notification-center .notification-meta-actions:empty {min-height:0;}
   .notification-center .notification-meta-actions > :is(a,button) {min-height:32px;padding:0 2px;}
-  .notification-center .notification-action-pair {grid-template-columns:repeat(2,44px);gap:0;}
+  .notification-center .notification-action-pair {grid-column:1;grid-row:2;grid-template-columns:repeat(2,44px);gap:0;}
   .notification-center .notification-icon-action {width:44px;height:44px;min-height:44px;}
   .notification-center .notification-meta-info {flex-direction:column;align-items:flex-start;gap:1px;}
   .notification-center .notification-card-heart .notification-inline-action {min-height:32px;min-width:36px;}
