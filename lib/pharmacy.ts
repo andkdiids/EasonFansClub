@@ -615,7 +615,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     // The ordered capture is dark until its additive schema and history pipeline are ready.
     // Existing user/campaign locks serialize count and result insertion, including across devices.
     const rankingCapture = process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1'
-    if (rankingCapture) await captureNewPharmacyRankingPeriod(tx, campaign, pool.prizes)
+    if (rankingCapture && await captureNewPharmacyRankingPeriod(tx, campaign, pool.prizes) === 'SEALED') throw new PharmacyError('CAMPAIGN_ENDED', '该主题已经结束', 409)
     const [todayCount, totalCount] = await Promise.all([
       campaign.dailyDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id, drawAt: { gte: start, lt: end } } }),
       campaign.totalDrawLimit === null && !rankingCapture ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),
@@ -1494,6 +1494,10 @@ export async function updatePharmacyCampaign(input: { operatorId: string; campai
     const current = await tx.pharmacyCampaign.findUnique({ where: { id: input.campaignId } })
     if (!current) throw new PharmacyError('CAMPAIGN_NOT_FOUND', '主题不存在', 404)
     const data = normalizePharmacyCampaignInput(input.data, current)
+    if (process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1') {
+      const ranking = await tx.pharmacyRankingPeriod.findUnique({where:{campaignId:current.id},select:{sealedAt:true}})
+      if (ranking?.sealedAt && effectivePharmacyCampaignStatus(data, new Date()) !== 'ENDED') throw new PharmacyError('CAMPAIGN_ENDED', '该主题的歷史榜單已封存，不能重新开放执药', 409)
+    }
     await validateCollectionRewardBadge(tx, current.id, data.collectionRewardBadgeId)
     const updated = await tx.pharmacyCampaign.update({ where: { id: current.id }, data: { ...data, updatedById: input.operatorId } })
     if (updated.status === 'ACTIVE' || updated.status === 'SCHEDULED') await getEnabledPrizePool(tx, updated.id)

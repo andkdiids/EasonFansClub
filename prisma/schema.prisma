@@ -4341,6 +4341,7 @@ model PharmacyRankingPeriod {
   createdAt        DateTime         @default(now())
   Campaign         PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
   Participants     PharmacyRankingUserPeriod[]
+  Settlements      PharmacyRankingSettlement[]
 
   @@index([sealedAt, endsAt])
 }
@@ -4367,6 +4368,36 @@ model PharmacyRankingUserPeriod {
   @@index([campaignId, fortuneScore, completedAt, userId], map: "PharmacyRankUser_fortune_idx")
   @@index([campaignId, blackScore, userId], map: "PharmacyRankUser_black_idx")
   @@index([userId, campaignId], map: "PharmacyRankUser_owner_idx")
+}
+
+model PharmacyRankingSettlement {
+  campaignId String
+  kind String @db.VarChar(16)
+  userId String
+  score Int
+  rank Int
+  points Int
+  collected Int
+  complete Boolean
+  achievedAt DateTime
+  settledAt DateTime
+  ruleVersion Int
+  Period PharmacyRankingPeriod @relation(fields: [campaignId], references: [campaignId], onDelete: Restrict)
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, kind, userId])
+  @@index([campaignId, kind, rank, achievedAt, userId], map: "PharmacyRankSettlement_board_idx")
+  @@index([kind, userId, campaignId], map: "PharmacyRankSettlement_total_idx")
+}
+
+model PharmacyRankingPointPolicy {
+  version Int @id
+  pointBands Json
+  effectiveAt DateTime
+  createdAt DateTime @default(now())
+  createdById String
+
+  @@index([effectiveAt, version])
 }
 
 model PharmacyUserCampaignState {
@@ -5798,6 +5829,7 @@ model User {
   PharmacyDraws                                          PharmacyDraw[]
   PharmacyRankingDrawBatches                              PharmacyRankingDrawBatch[]
   PharmacyRankingUserPeriods                              PharmacyRankingUserPeriod[]
+  PharmacyRankingSettlements                              PharmacyRankingSettlement[]
   PharmacyUserCampaignState                              PharmacyUserCampaignState[]
   PharmacyDuplicateInventories                           PharmacyDuplicateInventory[]
   PharmacyRecycleLogs                                    PharmacyRecycleLog[]

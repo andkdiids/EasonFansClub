@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { applyPharmacyRankingBatch, DEFAULT_PHARMACY_RANK_POINTS, emptyPharmacyRankingState, pharmacyRankingScore,
+import { readPharmacyRankingRule } from '@/lib/pharmacy-ranking-settlement'
+import { applyPharmacyRankingBatch, emptyPharmacyRankingState, pharmacyRankingScore,
   type PharmacyRankingSnapshot, type PharmacyRankingState, type PharmacyRankingTarget, type PharmacyRankingEvidence } from '@/lib/pharmacy-ranking-core'
 
 type Db = Prisma.TransactionClient
@@ -26,15 +27,17 @@ export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: Campaign
   // MySQL repeatable-read may already have opened a snapshot on the idempotency lookup.
   // Even after the campaign row lock, ordinary reads can miss the preceding committed draw.
   // Current locking reads under the existing campaign lock serialize first-period creation.
-  const present = await tx.$queryRaw<{ campaignId: string }[]>`SELECT \`campaignId\` FROM \`PharmacyRankingPeriod\` WHERE \`campaignId\` = ${campaign.id} FOR UPDATE`
-  if (present.length) return
+  const present = await tx.$queryRaw<{ campaignId: string; sealedAt: Date|null }[]>`SELECT \`campaignId\`, \`sealedAt\` FROM \`PharmacyRankingPeriod\` WHERE \`campaignId\` = ${campaign.id} FOR UPDATE`
+  if (present.length) return present[0].sealedAt ? 'SEALED' as const : 'PRESENT' as const
   const prior = await tx.$queryRaw<{ id: string }[]>`SELECT \`id\` FROM \`PharmacyDraw\` WHERE \`campaignId\` = ${campaign.id} LIMIT 1 FOR UPDATE`
-  if (prior.length) return
+  if (prior.length) return 'LEGACY' as const
+  const rule = await readPharmacyRankingRule(tx,campaign.startsAt ?? new Date())
   await tx.pharmacyRankingPeriod.create({ data: {
     campaignId: campaign.id, title: campaign.title, coverUrl: campaign.visualUrl, startsAt: campaign.startsAt, endsAt: campaign.endsAt,
-    targetEvidence: 'VERIFIED', targets: targetsFromEnabledPool(prizes) as Prisma.InputJsonValue, ruleVersion: 1,
-    pointBands: DEFAULT_PHARMACY_RANK_POINTS.map(x => ({...x})), backfillComplete: true,
+    targetEvidence: 'VERIFIED', targets: targetsFromEnabledPool(prizes) as Prisma.InputJsonValue, ruleVersion: rule.ruleVersion,
+    pointBands: rule.pointBands, backfillComplete: true,
   } })
+  return 'CREATED' as const
 }
 
 function isEvidence(value: unknown): value is PharmacyRankingEvidence { return value === 'VERIFIED' || value === 'HISTORICAL_INCOMPLETE' }
