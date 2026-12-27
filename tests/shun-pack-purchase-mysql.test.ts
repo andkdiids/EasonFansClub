@@ -588,9 +588,16 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       assert.equal((await shunStartExclusive(quotaOther, requested, () => new Date(quotaNow.getTime()+3))).id, accepted.id)
       await shunAdvanceExclusive(accepted.id, { viewerId: quotaTarget, choice: 'SPLIT', round: 1 }, () => new Date(quotaNow.getTime()+4))
       await shunAdvanceExclusive(triggered[1].id, { viewerId: quotaTarget, choice: 'SCISSORS', round: 1 }, () => new Date(quotaNow.getTime()+5))
-      const incoming = async (userId: string) => (await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {
-        exclusive: true, reservations: false,
-      })).actual.get(userId) ?? 0
+
+      const incoming = async (userId: string) => {
+        const narrow = await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {exclusive:true,reservations:false})
+        const broad = await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {exclusive:true,reservations:false,wholeDay:true})
+        assert.deepEqual(broad,narrow,'day-wide settled counts must equal the locked scoped query')
+        const reserved = await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {exclusive:true})
+        const broadReserved = await readShunDailyReceiveQuota(prisma, quotaDay, [userId], {exclusive:true,wholeDay:true})
+        assert.deepEqual(broadReserved,reserved,'waiting seats and actual counts must remain identical')
+        return narrow.actual.get(userId) ?? 0
+      }
       assert.equal(await incoming(quotaActor), 7, 'at-cap initiator may challenge without incoming count')
       assert.equal(await incoming(quotaTarget), 6, 'target loss alone used one incoming slot')
       const loss = await shunStartExclusive(quotaOther, { ...guessOption, choice: 'SCISSORS', requestKey: randomUUID() }, () => new Date(quotaNow.getTime()+6))

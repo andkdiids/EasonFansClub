@@ -15,6 +15,7 @@ import { getTodayTasksForDate } from '../lib/growth-tasks/registry'
 import { getForumDailyRewardPolicy } from '../lib/forum-daily-reward-policy'
 import { getShanghaiWeekKey } from '../lib/community-rewards'
 import { SHUN_ATTACK_CODES } from '../lib/shun-combo'
+import { readShunOrdinaryDayQuota } from '../lib/shun-daily-receive-limit'
 
 test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gift caps', {
   skip: process.env.SHUN_ITEMS_MYSQL_QA !== '1',
@@ -595,6 +596,11 @@ test('V4.2 isolated MySQL inventory, retry idempotency and randomized friend gif
     assert.equal(directedRequests.filter(({ status }) => status === 'fulfilled').length, 1)
     const taken = await prisma.shunMasterRound.findMany({ where: { victimId: cappedVictim.id, day } })
     assert.equal(taken.length, 5)
+    const dayQuota = await readShunOrdinaryDayQuota(prisma, day, [cappedVictim.id])
+    assert.deepEqual([...dayQuota.normal], [[cappedVictim.id, 4]])
+    assert.deepEqual([...dayQuota.targetUsed], [cappedVictim.id])
+    const noScope = await readShunOrdinaryDayQuota(prisma, day, [])
+    assert.equal(noScope.normal.size + noScope.targetUsed.size, 0)
     assert.equal((await shunStatus(cappedVictim.id)).received, 5)
     assert.deepEqual((await shunTargetFriends(contenders[0].id, { q: cappedVictim.id })).friends, [])
     assert.equal(await prisma.pointLog.count({ where: {
