@@ -85,7 +85,8 @@ test('badge rows are omitted when a user has no equipped badge', () => {
   assert.match(component, /const displayBadges = showBadge[\s\S]*?: \[\]/)
   assert.match(component, /const stackedBadge = Boolean\(displayBadgeName && showBadgeIcon\)/)
   assert.match(component, /\(displayBadges\.length > 0 \|\| badgeTail\) && showBadgeIcon \?/)
-  assert.match(component, /\{showName \? \(stackedBadge \? <span className="user-display-name-nickname-row">\{nickname\}<\/span> : nickname\) : null\}/)
+  assert.match(component, /const actionableNickname = validPostProfileIdentity\(postProfileCard\) \? <button[^\n]*>\{nickname\}<\/button> : nickname/)
+  assert.match(component, /\{showName \? \(stackedBadge \? <span className="user-display-name-nickname-row">\{actionableNickname\}<\/span> : actionableNickname\) : null\}/)
 })
 
 test('profile and friend identity surfaces use the shared stacked badge behavior', () => {
