@@ -21,6 +21,8 @@ const date='2026-12-27T04:00:00Z'
 const items=Array.from({length:4},(_,i)=>({id:'market-'+i,name:'合成原创头像框 '+i,creatorName:'测试创作者',frame:{frameId:'frame-'+i,name:'合成框 '+i,imageUrl:'/frame-'+i+'.gif',avatarScale:1,avatarOffsetX:0,avatarOffsetY:0,frameScale:1,effects:null}}))
 const ring='<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><circle cx="64" cy="64" r="58" fill="none" stroke="#ecae43" stroke-width="10"/><path d="M64 2 L70 18 L86 24 L70 30 L64 46 L58 30 L42 24 L58 18 Z" fill="#7e70ed"/></svg>'
 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="360" height="360"><rect width="360" height="360" fill="#6c7ba1"/></svg>'
+const portrait='<svg xmlns="http://www.w3.org/2000/svg" width="360" height="1080"><rect width="360" height="1080" fill="#6c7ba1"/></svg>'
+const landscape='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="240"><rect width="1080" height="240" fill="#6c7ba1"/></svg>'
 
 async function geometry(page:Page){
   return page.evaluate(()=>{
@@ -35,7 +37,7 @@ test('actual home columns stay compact with independent salon height and origina
   for(const engine of [chromium,webkit]){
     const browser=await engine.launch()
     try{
-     for(const width of [320,390,1024,1280,1920])for(const theme of ['day','midnight']){
+     for(const width of [320,390,1024,1280,1440,1920])for(const theme of ['day','midnight']){
       const ctx=await browser.newContext({viewport:{width,height:1000},hasTouch:width<768,reducedMotion:'reduce'})
       await ctx.addInitScript({content:'globalThis.__name = target => target;'})
       await serveShell(ctx,css+'\n'+bundle.css)
@@ -47,13 +49,15 @@ test('actual home columns stay compact with independent salon height and origina
         if(path==='/api/home')return route.fulfill({json:{
           activities:[{id:'activity-1',title:'合成活动报名',coverUrl:null,bannerUrl:null,locationName:'合成地点',startsAt:date,endsAt:null,statusLabel:'报名中'}],
           anywhereDoor:{id:'door-1',title:'随意门合成图片',authorUsername:'fixture',href:'/anywhere-door/door-1',publishedAt:date,media:[{id:'door-media',type:'IMAGE',url:'/photo.svg',thumbnailUrl:'/photo.svg',width:360,height:360,sortOrder:0}],mediaCount:1},
-          salonPosts:[{id:'long-salon',category:'PHOTO',title:'较高图片作品',approvedAt:date,thumbnailUrl:'/photo.svg'},{id:'short-salon',category:'PHOTO',title:'简短文本作品',approvedAt:date,thumbnailUrl:null}],
-          albums:[],dailyMusic:null,stats:null,siteStats:{memberCount:127456,todayCheckIns:4273,todayBirthdays:18},checkedInToday:true,todayCheckInCount:4273,dailyPrescriptionReward:74,
+          salonPosts:[{id:'long-salon',category:'PHOTO',title:'高图作品',approvedAt:date,thumbnailUrl:'/portrait.svg'},{id:'wide-salon',category:'PHOTO',title:'宽图作品',approvedAt:date,thumbnailUrl:'/landscape.svg'},{id:'short-salon',category:'PHOTO',title:'简短文本作品',approvedAt:date,thumbnailUrl:null}],
+          albums:[],dailyMusic:{id:'fixture-song',title:'合成歌曲标题',artist:'测试演唱者',releaseYear:2026,lyrics:null,coverUrl:null,previewUrl:'/fixture-preview',previewDuration:60,isFullPlayback:false,likedByMe:false,likeCount:4,album:{id:'fixture-album',name:'合成专辑',coverUrl:null}},stats:null,siteStats:{memberCount:127456,todayCheckIns:4273,todayBirthdays:18},checkedInToday:true,todayCheckInCount:4273,dailyPrescriptionReward:74,
           todayEvents:[{id:'today-1',date,year:2006,month:12,day:27,type:'CUSTOM',title:'合成历史事件',content:'真实空白对照',href:'/today',status:'APPROVED'}]
         }})
         return route.fulfill({json:{}})
       })
       await ctx.route('**/photo.svg',r=>r.fulfill({contentType:'image/svg+xml',body:svg}))
+      await ctx.route('**/portrait.svg',r=>r.fulfill({contentType:'image/svg+xml',body:portrait}))
+      await ctx.route('**/landscape.svg',r=>r.fulfill({contentType:'image/svg+xml',body:landscape}))
       await ctx.route('**/frame-*.gif',r=>r.fulfill({contentType:'image/gif',body:gif}))
       const page=await ctx.newPage()
       await page.goto('http://post-qa.test/')
@@ -69,17 +73,31 @@ test('actual home columns stay compact with independent salon height and origina
         assert.equal(before.stats.x,before.today.x)
         assert.equal(before.stats.width,before.today.width)
         assert.ok(before.today.y>before.stats.y&&before.today.y-before.stats.y-before.stats.height<=20)
-        assert.ok(before.stats.height<=230)
+        assert.ok(before.stats.height<=86)
+        const cells=await page.locator('.home-first-row-data > :is(div,a)').evaluateAll(els=>els.map(el=>({y:el.getBoundingClientRect().y,x:el.getBoundingClientRect().x,height:el.getBoundingClientRect().height,overflow:el.scrollWidth>el.clientWidth+1})))
+        assert.equal(cells.length,4)
+        assert.ok(cells.every((cell,i)=>Math.abs(cell.y-cells[0].y)<1&&!cell.overflow&&cell.height<=before.stats.height&&(i===0||cell.x>cells[i-1].x)))
         assert.equal(before.activity.y,before.stats.y)
+        assert.equal(before.music.x,before.activity.x)
+        assert.equal(before.music.width,before.activity.width)
+        assert.ok(before.music.y>=before.activity.y+before.activity.height+8&&before.music.y<=before.activity.y+before.activity.height+20)
         if(width>=1200){assert.equal(before.door.y,before.stats.y);assert.equal(before.salon.y,before.stats.y);assert.ok(before.stats.x<before.activity.x&&before.activity.x<before.door.x&&before.door.x<before.salon.x)}
+        const thumb=page.locator('.home-salon-panel .home-salon-thumb')
+        const thumbBefore=await thumb.boundingBox()
+        assert.ok(thumbBefore&&thumbBefore.height<=209)
+        await page.waitForFunction(()=>{const img=document.querySelector<HTMLImageElement>('.home-salon-panel .home-salon-thumb img');return img?.complete&&img.naturalHeight===1080})
+        assert.equal(await thumb.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'contain')
         await page.getByRole('button',{name:'沙龙第2项'}).click()
+        await page.locator('.home-salon-panel [data-active-slide="wide-salon"]').waitFor()
+        await page.waitForFunction(()=>{const img=document.querySelector<HTMLImageElement>('.home-salon-panel .home-salon-thumb img');return img?.complete&&img.naturalWidth===1080})
+        assert.equal(await thumb.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'contain')
+        const thumbWide=await thumb.boundingBox()
+        assert.ok(thumbWide&&Math.abs(thumbWide.height-thumbBefore.height)<1)
+        assert.deepEqual(await geometry(page),before)
+        await page.getByRole('button',{name:'沙龙第3项'}).click()
         await page.locator('.home-salon-panel [data-active-slide="short-salon"]').waitFor()
         const after=await geometry(page)
-        assert.ok(after.salon.height<before.salon.height)
-        assert.deepEqual(after.stats,before.stats)
-        assert.deepEqual(after.today,before.today)
-        assert.deepEqual(after.activity,before.activity)
-        assert.deepEqual(after.door,before.door)
+        assert.deepEqual(after,before)
       }else{
         assert.equal(before.stats.height,98)
         assert.equal(before.door.x,before.stats.x)

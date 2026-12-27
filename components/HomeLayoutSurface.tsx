@@ -505,7 +505,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
           {post.thumbnailUrl ? <span className="home-salon-thumb home-spotlight-media">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={post.thumbnailUrl} alt={title} loading="lazy" decoding="async" />
-          </span> : null}
+          </span> : device === 'desktop' ? <span className="home-salon-thumb home-spotlight-media home-salon-text-preview" aria-hidden="true">文字作品</span> : null}
           <span className="home-salon-copy home-spotlight-copy"><strong>{title}</strong><small>{categoryLabel}</small></span>
         </Link></div>
       }} /> : <p className="community-empty home-first-row-empty">{homeText.salonEmpty}</p>}
@@ -580,7 +580,10 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         </div>
 
         <div className="home-primary-columns home-first-row-panels">
-          {device === 'desktop' ? renderActivityCenterPanel() : null}
+          {device === 'desktop' ? <div className="home-activity-stack">
+            {renderActivityCenterPanel()}
+            {renderDailyMusicPanel()}
+          </div> : null}
           {renderAnywhereDoorPanel()}
           {renderSalonPanel()}
         </div>
@@ -589,7 +592,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         <div className="home-secondary-content">
         <div className="home-secondary-columns">
           {renderEntertainmentPanel()}
-          {renderDailyMusicPanel()}
+          {device === 'mobile' ? renderDailyMusicPanel() : null}
           {device === 'mobile' ? renderActivityCenterPanel() : null}
           <HomeMarketRecommendations viewerScope={viewerScope} />
         </div>
