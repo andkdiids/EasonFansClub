@@ -1483,7 +1483,7 @@ export function NotificationsClient({
                     }}
                     className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
-                    <span aria-hidden>♥</span>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" width="13" height="13"><path d="M12 21 4 13C-2 7 6 1 12 7c6-6 14 0 8 6l-8 8Z" /></svg>
                     <span>{item.replyLikeState?.likeCount ?? 0}</span>
                   </button>
                 ) : null}

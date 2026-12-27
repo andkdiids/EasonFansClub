@@ -283,10 +283,25 @@ for(let i=0,n=665-centeredRows.filter(row=>!row.readAt).length;i<n;i++){
 async function measureCentered(page:Page){
  return page.evaluate(()=>{
   const get=(el:Element|null)=>{if(!el)throw new Error('missing layout node');const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height,centerY:r.y+r.height/2}}
+  const visibleGlyphCenters=(el:Element)=>{
+    const centers:number[]=[]
+    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if(!node.textContent?.trim()||node.parentElement?.closest('svg'))continue
+      const range=document.createRange();range.selectNodeContents(node);const r=range.getBoundingClientRect()
+      if(r.width>0&&r.height>0)centers.push((r.top+r.bottom)/2)
+    }
+    for(const svg of el.querySelectorAll('svg')){
+      const bounds=svg.getBBox(),matrix=svg.getScreenCTM()
+      if(matrix)centers.push(new DOMPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2).matrixTransform(matrix).y)
+    }
+    return centers
+  }
   const rows=Array.from(document.querySelectorAll<HTMLElement>('.notification-list-item')).filter(row=>['notification-aggregate','notification-centered-like','notification-centered-like-read','notification-centered-reply','notification-centered-system'].includes(row.parentElement?.id||'')).map(row=>{
     const message=row.querySelector('.notification-message')!,meta=row.querySelector('.notification-meta')!,title=row.querySelector('.notification-title')!,pair=row.querySelector('.notification-action-pair')!,avatar=row.querySelector('.notification-avatar')!
     const bounds=get(row),m=get(message),t=get(meta),a=get(avatar),p=get(pair),h=get(title)
     const lineCounts=new Map<number,number>()
+    let firstTextCenter:number|null=null
     const walker=document.createTreeWalker(title,NodeFilter.SHOW_TEXT)
     for(let node=walker.nextNode();node;node=walker.nextNode()){
       if (node.parentElement?.closest('.notification-source-label')) continue
@@ -296,12 +311,13 @@ async function measureCentered(page:Page){
        const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+1)
        const rect=range.getBoundingClientRect()
        if(rect.width>0&&rect.top<h.bottom-.5&&rect.bottom>h.y+.5){
+        if(firstTextCenter===null)firstTextCenter=(rect.top+rect.bottom)/2
         const key=Math.round(rect.top)
         lineCounts.set(key,(lineCounts.get(key)||0)+1)
        }
       }
     }
-    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-right-actions :is(a,button)')).map(get),typeLabel:get(row.querySelector('.notification-title > .notification-source-label')),time:get(row.querySelector('.notification-time')),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
+    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-right-actions :is(a,button)')).map(get),typeLabel:get(row.querySelector('.notification-title > .notification-source-label')),firstTextCenter,time:get(row.querySelector('.notification-time')),timeGlyphs:visibleGlyphCenters(row.querySelector('.notification-time')!),actionGlyphs:visibleGlyphCenters(row.querySelector('.notification-right-actions')!),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
   })
   const tabs=get(document.querySelector('.notification-category-tabs'))
   const dock=get(document.querySelector('.notification-dock-shortcut'))
@@ -360,7 +376,10 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
       assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1&&Math.abs(button.centerY-row.right.centerY)<=1),key+' like, reply, read and clear share one baseline')
       assert.ok(row.typeLabel.x>=row.title.x&&row.typeLabel.y<row.title.bottom&&row.typeLabel.height<=row.title.height,key+' type badge inline with title')
       assert.ok(row.typeLabel.height<=12.5,key+' compact type badge does not enlarge title line')
+      assert.ok(row.firstTextCenter!==null&&Math.abs(row.typeLabel.centerY-row.firstTextCenter)<=1.5,key+' type badge optical center '+JSON.stringify({type:row.typeLabel.centerY,title:row.firstTextCenter}))
       if(width>=390)assert.ok(Math.abs(row.time.centerY-row.right.centerY)<=1,key+' time and actions share one baseline')
+      assert.ok(row.actionGlyphs.every(center=>Math.abs(center-row.right.centerY)<=1.5),key+' action visible glyphs share optical centre '+JSON.stringify({center:row.right.centerY,glyphs:row.actionGlyphs}))
+      if(Math.abs(row.time.centerY-row.right.centerY)<=1)assert.ok(row.timeGlyphs.every(center=>Math.abs(center-row.right.centerY)<=1.5),key+' time visible glyph shares optical centre '+JSON.stringify({center:row.right.centerY,glyphs:row.timeGlyphs}))
      }
      const long=m.rows.find(row=>row.id==='notification-centered-like')!
      if(width<768){
