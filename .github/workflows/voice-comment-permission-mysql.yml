@@ -4,6 +4,8 @@ on:
     paths:
       - 'lib/voice-comment*.ts'
       - 'app/api/voice-comment/**'
+      - 'app/api/posts/**/replies/route.ts'
+      - 'app/posts/**/page.tsx'
       - 'lib/growth-tasks/**'
       - 'prisma/migrations/*voice_comment*/**'
       - 'prisma/schema.prisma'
@@ -44,4 +46,4 @@ jobs:
       - run: pnpm exec prisma db push --skip-generate
       - run: pnpm exec prisma generate
       - name: Isolated actual source and HTTP permission regression
-        run: pnpm exec tsx --test tests/voice-comment-policy.test.ts tests/voice-comment-permission.mysql.integration.ts
+        run: pnpm exec tsx --test tests/voice-comment-policy.test.ts tests/voice-comment-audio.test.ts tests/voice-comment-resource.test.ts tests/voice-comment-permission.mysql.integration.ts

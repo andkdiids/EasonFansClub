@@ -1320,7 +1320,8 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   for (const [model,expected] of [
     ['VoiceCommentConfig','74d8b6394d25f6a76a2a6a4431b881018ed1040d3a6c0fa8cb2eab3815bbc4b2'],
     ['VoicePermissionState','e802dcabac68b2bc2c39d3623b386cb2e3e062b2a444d25ac693bcf8e829b69e'],
-    ['VoiceCommentResource','65bfa939abe11a88cfb7b2d16353d8c5499e139021a5e961de612112e1387af9'],
+    ['VoiceCommentResource','f60443ae93afe9007badb3806d679365c6a0b4f4ec9d6168f8604c84fe60b182'],
+    ['VoiceUploadAttempt','1de838425f90f5f939e5022542f0587cdc0f0ab4bb8bc3b5eb3a085144af34a9'],
     ['VoiceReportCase','be3f4c31a4f13139c636021f864994b0e2af61d7b79d35dcf7fb39dbe4d49321'],
     ['VoiceReport','0975a12b78b0251718886a9bea8b6b84c9ad3f2e66a558bd56d245c920374826'],
     ['VoiceRestrictionEvent','7d34f764cf9fd14b05ad0ddc47cc04c21644586d47bfa25920bee8a8662d7899'],
@@ -1333,6 +1334,7 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     assert.ok(comparableBlocks.delete(model))
   }
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261228041000_voice_comment_foundation/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'cf8dafe7ff94670ccf21ca9f0f1dd3a4c1ca2462555e932e548355c1aaad8905','exact reviewed additive voice DDL')
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261228044000_voice_comment_upload_leases/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'7168beb20d4b8e9871f7fae8543e8af5ff8bf52ce77eb60505594a20c28b216e','exact reviewed additive voice upload lease DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

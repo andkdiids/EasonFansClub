@@ -9128,6 +9128,13 @@ model VoiceCommentResource {
   replyId              String?          @unique
   originalReplyId       String?
   clientRequestKey      String           @db.VarChar(100)
+  sourceSha256         String?          @db.Char(64)
+  sourceMime           String?          @db.VarChar(100)
+  sourceBytes          Int?
+  currentAttemptId     String?
+  attachPayloadHash    String?          @db.Char(64)
+  hasText              Boolean?
+  hasAudibleSignal     Boolean?
   state                 String           @default("STAGED") @db.VarChar(24)
   storageKey            String?          @unique @db.VarChar(191)
   sha256                String?          @db.Char(64)
@@ -9149,6 +9156,7 @@ model VoiceCommentResource {
   ReportCase            VoiceReportCase?
   PlaybackEvents        VoicePlaybackEvent[]
   TranscriptionAttempts VoiceTranscriptionAttempt[]
+  UploadAttempts        VoiceUploadAttempt[]
 
   @@unique([ownerId, clientRequestKey])
   @@index([ownerId, state, createdAt])
@@ -9291,4 +9299,26 @@ model VoiceTranscriptionAttempt {
 
   @@unique([resourceId, version, attempt])
   @@index([createdAt, status])
+}
+
+
+model VoiceUploadAttempt {
+  id              String               @id @default(cuid())
+  resourceId      String
+  leaseToken      String               @unique @db.VarChar(64)
+  storageKey      String               @unique @db.VarChar(191)
+  state           String               @default("PROCESSING") @db.VarChar(24)
+  sourceSha256    String               @db.Char(64)
+  verifiedSha256  String?              @db.Char(64)
+  verifiedBytes   Int?
+  leaseExpiresAt  DateTime
+  errorCode       String?              @db.VarChar(80)
+  finishedAt      DateTime?
+  storageDeletedAt DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  Resource        VoiceCommentResource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+
+  @@index([resourceId, state])
+  @@index([state, leaseExpiresAt, storageDeletedAt])
 }
