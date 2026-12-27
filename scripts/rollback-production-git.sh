@@ -136,6 +136,8 @@ fi
 # value (an older artifact without the flag is OFF), not inherited PM2 state.
 material_restore="$(deploy_material_reminder_flag "$rollback_target" "$PM2_APP_NAME")" || die "Rollback material reminder flag is indeterminate."
 deploy_material_reminder_flag "$rollback_target" instagram-sync-worker >/dev/null || die "Rollback Worker material reminder must remain OFF."
+topic_restore="$(deploy_topic_suggestion_flag "$rollback_target" "$PM2_APP_NAME")" || die "Rollback topic suggestion flag is indeterminate."
+deploy_topic_suggestion_flag "$rollback_target" instagram-sync-worker >/dev/null || die "Rollback Worker topic suggestion must remain OFF."
 salary_force_off=false
 salary_failed_flag="$(deploy_frame_salary_web_flag "$active_target")" || die "Failed Web creator salary flag is indeterminate."
 salary_target_flag="$(deploy_frame_salary_web_flag "$rollback_target")" || die "Target Web creator salary flag is indeterminate."
@@ -183,6 +185,7 @@ verify_pm2_app() {
   fi
   if [ "$app_name" = "$PM2_APP_NAME" ]; then
     deploy_material_reminder_proc_matches "$pid" "$material_restore" || return 1
+    deploy_topic_suggestion_proc_matches "$pid" "$topic_restore" || return 1
   fi
   if [ "$app_name" = "$PM2_APP_NAME" ] && [ "$salary_force_off" = true ]; then
     deploy_frame_salary_web_proc_matches "$pid" 0 || return 1
@@ -227,10 +230,13 @@ try {
   const configured = app.env?.MATERIAL_REDEMPTION_POPUP_ENABLED;
   const materialReminder = configured === undefined ? '0' : configured;
   if (!['0', '1'].includes(materialReminder)) throw Error();
+  const topicConfigured = app.env?.TOPIC_SUGGESTION_ENABLED;
+  const topicSuggestion = topicConfigured === undefined ? '0' : topicConfigured;
+  if (!['0', '1'].includes(topicSuggestion)) throw Error();
   const DATABASE_URL = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
   if (!DATABASE_URL || new URL(DATABASE_URL).protocol !== 'mysql:') throw Error();
   fs.writeFileSync(output, JSON.stringify({ apps: [{ ...app, env: { ...app.env, NODE_ENV: 'production', PORT: port,
-    DEPLOY_SHA: sha, DATABASE_URL, MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
+    DEPLOY_SHA: sha, DATABASE_URL, MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder, TOPIC_SUGGESTION_ENABLED: topicSuggestion,
     ...(salaryForceOff === 'true' ? { FRAME_CREATOR_WEEKLY_SALARY_V2: '0' } : {}) } }] }), { mode: 0o600 });
 } catch { process.exit(1); }
 NODE
@@ -281,6 +287,8 @@ pm2 save >/dev/null 2>&1 || die "Restored material reminder reboot snapshot did 
 deploy_material_reminder_dump_matches "$PM2_APP_NAME" "$material_restore" ||
   die "Restored Web material reminder reboot snapshot disagrees."
 echo "MATERIAL_REMINDER_ROLLBACK_WEB_FLAG=$material_restore"
+deploy_topic_suggestion_dump_matches "$PM2_APP_NAME" "$topic_restore" || die "Restored Web topic suggestion reboot snapshot disagrees."
+echo "TOPIC_SUGGESTION_ROLLBACK_WEB_FLAG=$topic_restore"
 if [ "$salary_force_off" = true ]; then
   pm2 save >/dev/null 2>&1 || die "Web OFF is live but the PM2 reboot snapshot did not persist."
   echo "CREATOR_SALARY_WEB_FLAG=0"

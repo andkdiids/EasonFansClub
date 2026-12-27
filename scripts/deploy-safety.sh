@@ -646,53 +646,56 @@ deploy_prescription_title_writes_dump_matches() {
 
 # Material reminder is Web-only. Old release artifacts with no key mean OFF.
 # These checks emit only a reviewed flag or exit status, never arbitrary env.
-deploy_material_reminder_flag() {
+deploy_web_feature_flag() {
   node -e '
     try {
-      const [target, name] = process.argv.slice(1);
+      const [key, target, name] = process.argv.slice(1);
+      if (!["MATERIAL_REDEMPTION_POPUP_ENABLED", "TOPIC_SUGGESTION_ENABLED"].includes(key)) throw Error();
       if (!["easonfansclub", "instagram-sync-worker"].includes(name)) throw Error();
       const apps = require(require("node:path").resolve(target, "ecosystem.config.js")).apps.filter(a => a.name === name);
       if (apps.length !== 1) throw Error();
-      const configured = apps[0].env?.MATERIAL_REDEMPTION_POPUP_ENABLED;
+      const configured = apps[0].env?.[key];
       const value = configured === undefined ? "0" : configured;
       if (!/^[01]$/.test(value) || typeof value !== "string" || (name !== "easonfansclub" && value !== "0")) throw Error();
       process.stdout.write(value);
     } catch { process.exit(2); }
-  ' "$1" "$2"
+  ' "$1" "$2" "$3"
 }
 
-deploy_material_reminder_proc_matches() {
+deploy_web_feature_proc_matches() {
   node -e '
     try {
-      const [pid, expected, absence] = process.argv.slice(1);
+      const [key, pid, expected, absence] = process.argv.slice(1);
+      if (!["MATERIAL_REDEMPTION_POPUP_ENABLED", "TOPIC_SUGGESTION_ENABLED"].includes(key)) throw Error();
       if (!/^[1-9][0-9]*$/.test(pid) || !/^[01]$/.test(expected)) throw Error();
-      const prefix = "MATERIAL_REDEMPTION_POPUP_ENABLED=";
+      const prefix = key + "=";
       const values = require("node:fs").readFileSync("/proc/" + pid + "/environ", "utf8").split("\0").filter(v => v.startsWith(prefix));
       if (expected === "0" && absence === "allow-absent" && !values.length) process.exit(0);
       if (values.length !== 1 || values[0] !== prefix + expected) throw Error();
     } catch { process.exit(1); }
-  ' "$1" "$2" "${3:-}"
+  ' "$1" "$2" "$3" "${4:-}"
 }
 
-deploy_material_reminder_dump_matches() {
+deploy_web_feature_dump_matches() {
   node -e '
     try {
-      const [name, expected, absence] = process.argv.slice(1);
+      const [key, name, expected, absence] = process.argv.slice(1);
+      if (!["MATERIAL_REDEMPTION_POPUP_ENABLED", "TOPIC_SUGGESTION_ENABLED"].includes(key)) throw Error();
       if (!["easonfansclub", "instagram-sync-worker"].includes(name) || !/^[01]$/.test(expected)) throw Error();
       const path = require("node:path");
       const dump = path.join(process.env.PM2_HOME || path.join(require("node:os").homedir(), ".pm2"), "dump.pm2");
       const apps = JSON.parse(require("node:fs").readFileSync(dump, "utf8")).filter(a => (a.name ?? a.pm2_env?.name) === name);
       if (apps.length !== 1) throw Error();
-      const app = apps[0], key = "MATERIAL_REDEMPTION_POPUP_ENABLED";
+      const app = apps[0];
       const values = [app.env?.[key], app[key], app.pm2_env?.env?.[key], app.pm2_env?.[key]].filter(v => v !== undefined);
       if (expected === "0" && absence === "allow-absent" && !values.length) process.exit(0);
       if (!values.length || values.some(v => v !== expected)) throw Error();
     } catch { process.exit(1); }
-  ' "$1" "$2" "${3:-}"
+  ' "$1" "$2" "$3" "${4:-}"
 }
 
-deploy_material_reminder_dark_live_matches() {
-  local pids pid
+deploy_web_feature_dark_live_matches() {
+  local key="$1" pids pid
   pids="$(pm2 jlist | node -e '
     try {
       const apps = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
@@ -707,11 +710,20 @@ deploy_material_reminder_dark_live_matches() {
     } catch { process.exit(1); }
   ')" || return 1
   for pid in $pids; do
-    deploy_material_reminder_proc_matches "$pid" 0 allow-absent || return 1
+    deploy_web_feature_proc_matches "$key" "$pid" 0 allow-absent || return 1
   done
-  deploy_material_reminder_dump_matches easonfansclub 0 allow-absent &&
-    deploy_material_reminder_dump_matches instagram-sync-worker 0 allow-absent
+  deploy_web_feature_dump_matches "$key" easonfansclub 0 allow-absent &&
+    deploy_web_feature_dump_matches "$key" instagram-sync-worker 0 allow-absent
 }
+
+deploy_material_reminder_flag() { deploy_web_feature_flag MATERIAL_REDEMPTION_POPUP_ENABLED "$@"; }
+deploy_material_reminder_proc_matches() { deploy_web_feature_proc_matches MATERIAL_REDEMPTION_POPUP_ENABLED "$@"; }
+deploy_material_reminder_dump_matches() { deploy_web_feature_dump_matches MATERIAL_REDEMPTION_POPUP_ENABLED "$@"; }
+deploy_material_reminder_dark_live_matches() { deploy_web_feature_dark_live_matches MATERIAL_REDEMPTION_POPUP_ENABLED "$@"; }
+deploy_topic_suggestion_flag() { deploy_web_feature_flag TOPIC_SUGGESTION_ENABLED "$@"; }
+deploy_topic_suggestion_proc_matches() { deploy_web_feature_proc_matches TOPIC_SUGGESTION_ENABLED "$@"; }
+deploy_topic_suggestion_dump_matches() { deploy_web_feature_dump_matches TOPIC_SUGGESTION_ENABLED "$@"; }
+deploy_topic_suggestion_dark_live_matches() { deploy_web_feature_dark_live_matches TOPIC_SUGGESTION_ENABLED "$@"; }
 
 # Isolated packet runtime supervision; called only under the existing deploy lock.
 packet_http_stop() {
