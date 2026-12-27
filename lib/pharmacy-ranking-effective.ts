@@ -55,4 +55,3 @@ export function referenceHistoryRows(kind:PharmacyRankingKind,sealedOnly:boolean
  FROM (SELECT p.userId,SUM(COALESCE(p.completionOrdinal,p.actualDraws)) validDraws,SUM(p.evidence='HISTORICAL_INCOMPLETE') historicalActualPeriods,COUNT(*) participated
  FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId WHERE rp.backfillComplete=TRUE AND p.actualDraws>0 ${sealedOnly?Prisma.sql`AND rp.sealedAt IS NOT NULL`:Prisma.empty} GROUP BY p.userId) a`
 }
-
