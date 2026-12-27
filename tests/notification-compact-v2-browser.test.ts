@@ -359,6 +359,7 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
       assert.ok(row.right.y>=row.message.bottom-1,key+' actions below title and summary')
       assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1&&Math.abs(button.centerY-row.right.centerY)<=1),key+' like, reply, read and clear share one baseline')
       assert.ok(row.typeLabel.x>=row.title.x&&row.typeLabel.y<row.title.bottom&&row.typeLabel.height<=row.title.height,key+' type badge inline with title')
+      assert.ok(row.typeLabel.height<=12.5,key+' compact type badge does not enlarge title line')
       if(width>=390)assert.ok(Math.abs(row.time.centerY-row.right.centerY)<=1,key+' time and actions share one baseline')
      }
      const long=m.rows.find(row=>row.id==='notification-centered-like')!
