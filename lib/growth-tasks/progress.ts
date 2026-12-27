@@ -186,6 +186,7 @@ export function getCompletedDailyTaskDayKeys(
   now = new Date(),
   businessFacts: GrowthBusinessCompletionFacts = {},
   taskDefinitions?: readonly GrowthTaskDefinition[],
+  options: { includeLaunchGrace?: boolean } = {},
 ) {
   const weekDayKeys = dayKeysForGrowthWeek(weekKey)
   const completedDays = new Set<string>()
@@ -198,7 +199,7 @@ export function getCompletedDailyTaskDayKeys(
   }
 
   const graceDay = getLaunchGraceDayForWeek(weekKey, now)
-  if (graceDay) completedDays.add(graceDay)
+  if (graceDay && options.includeLaunchGrace !== false) completedDays.add(graceDay)
   return completedDays
 }
 

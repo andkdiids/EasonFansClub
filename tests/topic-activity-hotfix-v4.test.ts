@@ -1311,6 +1311,28 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ['prisma/migrations/20261228013000_pharmacy_ranking_projection/migration.sql','3ae6601aeaa9814da35588c6504db3f659f115a4cc8c52277d966162fe99555a'],
     ['prisma/migrations/20261228023000_pharmacy_ranking_settlement/migration.sql','ab1baa77a89b06c629810d13e2254fba255cfca494196689a9ea72b599813c44'],
   ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g,'\n')).digest('hex'),hash,'exact reviewed ranking DDL')
+  // Exactly reviewed voice-only additive schema; existing User and Reply add inverse relations only.
+  for (const [model,addition] of [['User','VoicePermissionState VoicePermissionState?'],['Reply','VoiceCommentResource VoiceCommentResource?']] as const) {
+    const fields=comparableBlocks.get(model)!
+    assert.equal(fields.filter(field=>field===addition).length,1)
+    comparableBlocks.set(model,fields.filter(field=>field!==addition))
+  }
+  for (const [model,expected] of [
+    ['VoiceCommentConfig','74d8b6394d25f6a76a2a6a4431b881018ed1040d3a6c0fa8cb2eab3815bbc4b2'],
+    ['VoicePermissionState','e802dcabac68b2bc2c39d3623b386cb2e3e062b2a444d25ac693bcf8e829b69e'],
+    ['VoiceCommentResource','65bfa939abe11a88cfb7b2d16353d8c5499e139021a5e961de612112e1387af9'],
+    ['VoiceReportCase','be3f4c31a4f13139c636021f864994b0e2af61d7b79d35dcf7fb39dbe4d49321'],
+    ['VoiceReport','0975a12b78b0251718886a9bea8b6b84c9ad3f2e66a558bd56d245c920374826'],
+    ['VoiceRestrictionEvent','7d34f764cf9fd14b05ad0ddc47cc04c21644586d47bfa25920bee8a8662d7899'],
+    ['VoiceActivityExemption','c7715e66a9bc473e73d3b6e32c68ad69ecf35f042176ab444c22fd0d263a3722'],
+    ['VoiceNoticeOutbox','d307c583b4802fef2e078a3671440de7d2466ceb894dd36fbd7cef1f8184d678'],
+    ['VoicePlaybackEvent','da328d6579dd15331ceed6319943ce10f5b18a3f442471c51b156895568d81a4'],
+    ['VoiceTranscriptionAttempt','6666a04d34c74e87958813bb750c6ea38d5e4923feecc84d5c8c9aca5b107685'],
+  ]) {
+    assert.equal(createHash('sha256').update(JSON.stringify(comparableBlocks.get(model))).digest('hex'),expected,'exact reviewed voice schema block '+model)
+    assert.ok(comparableBlocks.delete(model))
+  }
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261228041000_voice_comment_foundation/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'cf8dafe7ff94670ccf21ca9f0f1dd3a4c1ca2462555e932e548355c1aaad8905','exact reviewed additive voice DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)
