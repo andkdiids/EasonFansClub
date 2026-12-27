@@ -72,10 +72,30 @@ export async function startSuggestionPrivateStore(directory:string){
   storage.on('connection',track)
   await new Promise<void>(resolve=>storage.listen(0,'127.0.0.1',resolve))
   const addr=storage.address();assert.ok(addr&&typeof addr!=='string')
-  const proxy=httpServer((_,res)=>{metrics.blockedProxy++;res.writeHead(403).end()})
+  let phase='start';const blockedTargets:Record<string,number>=Object.create(null)
+  // Diagnostics retain only the request kind, known fixture/public target
+  // class, or a hash of a validated hostname. Never log raw URL or headers.
+  function blockProxy(kind:'HTTP'|'CONNECT',authority:string|undefined){
+    metrics.blockedProxy++
+    let classification='malformed'
+    try {
+      const target=new URL(kind==='CONNECT'?'https://'+authority:(authority??''))
+      const host=target.hostname.toLowerCase()
+      if(!/^[a-z0-9.:-]+$/.test(host)||host.length>253)throw Error()
+      if(host==='registry.npmjs.org')classification=kind==='HTTP'&&target.pathname==='/-/package/next/dist-tags'?'next-dist-tags':'npm-registry'
+      else if(host===qaHost)classification='fixture-cos'
+      else if(host.endsWith('.myqcloud.com'))classification='other-qcloud'
+      else if(['localhost','127.0.0.1','::1'].includes(host))classification='loopback'
+      else classification='other-host-'+createHash('sha256').update(host).digest('hex').slice(0,16)
+    }catch{}
+    const label=phase+':'+kind+':'+classification
+    blockedTargets[label]=(blockedTargets[label]??0)+1
+    console.log('TOPIC_SUGGESTION_PROXY_DENIED',label)
+  }
+  const proxy=httpServer((req,res)=>{blockProxy('HTTP',req.url);res.writeHead(403).end()})
   proxy.on('connection',track)
   proxy.on('connect',(req,client,head)=>{
-    if(req.url!==qaHost+':443'){metrics.blockedProxy++;client.end('HTTP/1.1 403 Forbidden\r\n\r\n');return}
+    if(req.url!==qaHost+':443'){blockProxy('CONNECT',req.url);client.end('HTTP/1.1 403 Forbidden\r\n\r\n');return}
     const upstream=connect(addr.port,'127.0.0.1',()=>{client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);client.pipe(upstream);upstream.pipe(client)})
     track(upstream);upstream.on('error',()=>client.destroy());client.on('error',()=>upstream.destroy());upstream.on('close',()=>client.destroy());client.on('close',()=>upstream.destroy())
   })
@@ -85,7 +105,8 @@ export async function startSuggestionPrivateStore(directory:string){
   const gateway=httpServer((req,res)=>{const match=(req.url??'').match(keyPattern);if(match&&allowed.has(match[1]))metrics.gatewayDenied++;res.writeHead(403).end()})
   gateway.on('connection',track);await new Promise<void>(resolve=>gateway.listen(0,'127.0.0.1',resolve))
   const gatewayAddr=gateway.address();assert.ok(gatewayAddr&&typeof gatewayAddr!=='string')
-  return {cert,proxyUrl:'http://127.0.0.1:'+proxyAddr.port,metrics,
+  return {cert,proxyUrl:'http://127.0.0.1:'+proxyAddr.port,metrics,blockedTargets,
+    setPhase(value:'startup'|'fixture-program'|'upload'|'read-before-submit'|'submission'|'read-after-submit'|'final') {phase=value},
     allowActivity(id:string){assert.match(id,/^[A-Za-z0-9_-]{1,100}$/);allowed.add(id)},
     hasObject(key:string){return objects.has('/'+key)},
     unsignedObjectStatus(key:string){

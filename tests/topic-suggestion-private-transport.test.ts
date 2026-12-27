@@ -86,6 +86,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
   process.env.JWT_SECRET=jwt
   const origin='http://127.0.0.1:32222',dir=temporary(),store=await startSuggestionPrivateStore(dir)
   const db=new PrismaClient({datasourceUrl:dbUrl})
+  store.setPhase('startup')
   const app=spawn(process.execPath,['--max-old-space-size=3072','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32222'],{env:{...sandbox(store),DATABASE_URL:dbUrl,NODE_ENV:'development'},detached:process.platform!=='win32',windowsHide:true,stdio:['ignore','pipe','pipe']})
   // Do not print server logs or SDK errors, even though this is a synthetic environment.
   app.stdout?.resume();app.stderr?.resume()
@@ -120,6 +121,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       assert.equal(response.status,200)
       return {id,section:await response.json() as {id:string;version:number}}
     }
+    store.setPhase('fixture-program')
     const a=await program('source'),b=await program('other')
     const pngBytes=await png(),jpegBytes=await jpeg()
     const imageURL='/api/topic-suggestions/'+a.id+'/images'
@@ -127,6 +129,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       const form=new FormData();form.append('file',new Blob([new Uint8Array(bytes)],{type:mime}),name)
       return fetch(origin+imageURL,{method:'POST',headers:h,body:form})
     }
+    store.setPhase('upload')
     privateResponse(await upload(pngBytes,'image/png','fixture.png',{}),401)
     const images:Array<{id:string;bytes:Buffer;mime:string}>=[]
     for(const [bytes,mime,name] of [[pngBytes,'image/png','fixture.png'],[jpegBytes,'image/jpeg','fixture.jpeg']] as const){
@@ -144,6 +147,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       assert.equal(r.headers.get('content-type'),asset.mime);assert.equal(r.headers.get('x-content-type-options'),'nosniff');assert.equal(Number(r.headers.get('content-length')),asset.bytes.length)
       assert.deepEqual(Buffer.from(await r.arrayBuffer()),asset.bytes)
     }
+    store.setPhase('read-before-submit')
     for(const asset of images){
       const path=imageURL+'/'+asset.id
       await verify(path,oa,asset)
@@ -155,9 +159,11 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       privateResponse(await fetch(origin+'/api/topic-suggestions/'+b.id+'/images/'+asset.id,{headers:oa}),404)
       assert.equal(store.metrics.gets,gets,'unauthorized reads cannot touch object storage')
     }
+    store.setPhase('submission')
     const submit=await jsonRequest('/api/topic-suggestions/'+a.id,'POST',oa,{sectionId:a.section.id,version:a.section.version,requestKey:randomUUID(),body:'隔离私有图片传输验收，不涉及真正的运营内容。',assetIds:images.map(x=>x.id),confirmed:true})
     privateResponse(submit,201)
     const submitted=await submit.json() as {id:string};assert(submitted.id)
+    store.setPhase('read-after-submit')
     for(const asset of images){
       await verify(imageURL+'/'+asset.id,oa,asset)
       await verify(imageURL+'/'+asset.id+'?admin=1',ma,asset)
@@ -166,6 +172,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
       privateResponse(await fetch(origin+'/api/topic-suggestions/'+b.id+'/images/'+asset.id+'?admin=1',{headers:ma}),404)
       assert.equal(store.metrics.gets,gets)
     }
+    store.setPhase('final')
     const ownResponse=await fetch(origin+'/api/topic-suggestions/'+a.id,{headers:oa});privateResponse(ownResponse,200);const own=await ownResponse.json()
     const foreignResponse=await fetch(origin+'/api/topic-suggestions/'+a.id,{headers:ba});privateResponse(foreignResponse,200);const foreign=await foreignResponse.json()
     const adminResponse=await fetch(origin+'/api/admin/topic-suggestions',{headers:ca});privateResponse(adminResponse,200)
@@ -173,7 +180,7 @@ test('actual Next multipart private image HTTP, real MySQL owner/admin/other act
     assert.equal(own.submissions.length,1);assert.equal(foreign.submissions.length,0);assert(!JSON.stringify(own).includes('storageKey'))
     assert.equal(await db.pointLog.count({where:{activityId:a.id,userId:owner.id}}),0)
     assert.equal((await db.user.findUniqueOrThrow({where:{id:owner.id}})).points,100)
-    assert.equal(store.metrics.gets,6);assert.equal(store.metrics.rejected,0);assert.equal(store.metrics.blockedProxy,0)
+    assert.equal(store.metrics.gets,6);assert.equal(store.metrics.rejected,0);assert.equal(store.metrics.blockedProxy,0,JSON.stringify(store.blockedTargets))
     console.log('TOPIC_SUGGESTION_PRIVATE_REAL_HTTP_SDK_PASS',{uploaded:2,authorizedReads:6,rawDenied:2,gatewayDenied:2,productionTouched:false})
   }finally{await stopApp(app);await db.$disconnect();await store.close();clean(dir)}
 })
