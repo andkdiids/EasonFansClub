@@ -14,7 +14,7 @@ export function rankingPeriodHasStarted(campaign:Pick<Campaign,'status'|'startsA
 /** Caller holds the same campaign row lock as draws. Guard runs before all admin target mutations. */
 export async function beginRankingTargetMutation(tx:Db,campaign:Campaign,now=new Date()):Promise<RankingTargetMutation|null>{
   if(process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED!=='1')return null
-  const current = (await tx.$queryRaw<Campaign[]>`SELECT id,title,visualUrl,startsAt,endsAt,status FROM PharmacyCampaign WHERE id=${campaign.id} FOR UPDATE`)[0]
+  const current = (await tx.$queryRaw<Campaign[]>`SELECT id,title,visualUrl,startsAt,endsAt,status,createdAt FROM PharmacyCampaign WHERE id=${campaign.id} FOR UPDATE`)[0]
   if(!current)return null
   const readPeriod=async()=> (await tx.$queryRaw<{targetEvidence:string;targets:Prisma.JsonValue}[]>`SELECT targetEvidence,targets FROM PharmacyRankingPeriod WHERE campaignId=${current.id} FOR UPDATE`)[0]
   let period=await readPeriod()

@@ -5,7 +5,7 @@ import { applyPharmacyRankingBatch, emptyPharmacyRankingState, pharmacyRankingSc
   type PharmacyRankingSnapshot, type PharmacyRankingState, type PharmacyRankingTarget, type PharmacyRankingEvidence } from '@/lib/pharmacy-ranking-core'
 
 type Db = Prisma.TransactionClient
-export type CampaignSnapshotSource = { id: string; title: string; visualUrl: string | null; startsAt: Date | null; endsAt: Date | null }
+export type CampaignSnapshotSource = { id: string; title: string; visualUrl: string | null; startsAt: Date | null; endsAt: Date | null; createdAt?: Date }
 type PrizeSnapshotSource = { type: string; badgeId: string | null; isHidden: boolean; Badge: { visibility: string; serialEdition: { enabled: boolean; kind: string } | null } | null }
 
 export function targetsFromEnabledPool(prizes: readonly PrizeSnapshotSource[]): PharmacyRankingTarget[] {
@@ -31,7 +31,7 @@ export async function readCurrentRankingTargets(tx: Db, campaignId: string) {
 /** Caller holds campaign row lock; never derives a historical snapshot from a modified current pool.
  * If old draws exist, only the separately audited backfill may supply the snapshot.
  * Attempted first draw rolls this insert back with the original transaction. */
-export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: CampaignSnapshotSource) {
+export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: CampaignSnapshotSource, activationBoundary?:Date) {
   // MySQL repeatable-read may already have opened a snapshot on the idempotency lookup.
   // Even after the campaign row lock, ordinary reads can miss the preceding committed draw.
   // Current locking reads under the existing campaign lock serialize first-period creation.
@@ -41,9 +41,10 @@ export async function captureNewPharmacyRankingPeriod(tx: Db, campaign: Campaign
   if (prior.length) return 'LEGACY' as const
   const current = await readCurrentRankingTargets(tx,campaign.id)
   if(!current.valid)return 'INVALID_POOL' as const
-  const rule = await readPharmacyRankingRule(tx,campaign.startsAt ?? new Date())
+  const boundary=campaign.startsAt??activationBoundary??campaign.createdAt??new Date()
+  const rule = await readPharmacyRankingRule(tx,boundary)
   await tx.pharmacyRankingPeriod.create({ data: {
-    campaignId: campaign.id, title: campaign.title, coverUrl: campaign.visualUrl, startsAt: campaign.startsAt, endsAt: campaign.endsAt,
+    campaignId: campaign.id, title: campaign.title, coverUrl: campaign.visualUrl, startsAt: boundary, endsAt: campaign.endsAt,
     targetEvidence: 'VERIFIED', targets: current.targets as Prisma.InputJsonValue, ruleVersion: rule.ruleVersion,
     pointBands: rule.pointBands, backfillComplete: true,
   } })

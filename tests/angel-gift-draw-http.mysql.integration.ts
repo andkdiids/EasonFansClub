@@ -22,6 +22,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const { projectPharmacyRankingBatch } = await import('../lib/pharmacy-ranking-projection')
   const { readyPharmacyRankingBatches } = await import('../lib/pharmacy-ranking-worker')
   const receiptRoute = await import('../app/api/angel-gift/draw-result/route')
+  const rankingRoute = await import('../app/api/angel-gift/ranking/route')
   t.after(async () => { await prisma.$disconnect() })
   assert.equal(await prisma.user.count(), 0, 'requires isolated empty fixture')
   assert.equal(await prisma.pharmacyCampaign.count(), 0, 'requires isolated empty fixture')
@@ -39,8 +40,9 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
         duplex: 'half',
       } as RequestInit)
       const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
-      if (!route || incoming.method !== 'POST') { outgoing.writeHead(404).end(); return }
-      const response = await route.POST(request)
+      const ranking = incoming.url?.startsWith('/api/angel-gift/ranking?') && incoming.method==='GET'
+      if (!ranking&&(!route || incoming.method !== 'POST')) { outgoing.writeHead(404).end(); return }
+      const response = ranking?await rankingRoute.GET(request):await route!.POST(request)
       if (headers.get('x-qa-drop-after-commit') === '1') {
         assert.equal(response.status, 200)
         dropped++
@@ -302,6 +304,43 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.deepEqual((await prisma.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId:scheduled.id}})).targets,frozen.targets)
   assert.deepEqual(await prisma.user.findMany({where:{id:{in:scope}},select:{id:true,points:true},orderBy:{id:'asc'}}),beforeSeal)
   assert.equal(await prisma.pointLog.count({where:{userId:{in:scope}}}),beforeSealLogs)
+  // Ranking DTOs via real authenticated HTTP; public boards must not expose private costs or hidden configuration.
+  const rankGet=async(token:string,query:string)=>{const response=await fetch(origin+'/api/angel-gift/ranking?'+query,{headers:{authorization:'Bearer '+token}});return {status:response.status,body:await response.json(),cache:response.headers.get('cache-control')}}
+  assert.equal((await rankGet(a.token,'kind=BLACK&campaignId='+limitedRound.id)).status,404)
+  process.env.ANGEL_GIFT_RANKING_READ_ENABLED='1'
+  assert.equal((await rankGet('invalid-token','kind=BLACK')).status,401)
+  const sealedBoard=await rankGet(a.token,'kind=BLACK&campaignId='+historicalRound.id)
+  assert.equal(sealedBoard.status,200);assert.match(sealedBoard.cache||'',/no-store/)
+  assert.deepEqual(sealedBoard.body.data.rows.map((x:{rank:number,score:number})=>[x.rank,x.score]),[[1,5],[2,2],[2,2]])
+  assert.equal(sealedBoard.body.data.my.rank,1)
+  assert.ok(sealedBoard.body.data.rows.every((x:Record<string,unknown>)=>!('cost' in x)&&!('userId' in x)))
+  const totalBoard=await rankGet(a.token,'scope=history&kind=BLACK')
+  assert.equal(totalBoard.status,200)
+  assert.deepEqual(totalBoard.body.data.rows.map((x:{rank:number,points:number})=>[x.rank,x.points]),[[1,100],[1,100],[3,90],[3,90]])
+  const ownArchive=await rankGet(b.token,'scope=archive&campaignId='+historicalRound.id+'&userId='+a.id)
+  assert.equal(ownArchive.status,200)
+  assert.deepEqual(ownArchive.body.data.records.map((x:{actualDraws:number,cost:number})=>[x.actualDraws,x.cost]),[[2,14]])
+  const firstPolicy=await import('../lib/pharmacy-ranking-policy')
+  const policy=await firstPolicy.createRankingPolicy({operatorId:a.id,expectedVersion:1,pointBands:[{through:1,points:120},{through:5,points:30}]})
+  assert.equal(policy?.version,2)
+  assert.equal(await firstPolicy.createRankingPolicy({operatorId:b.id,expectedVersion:1,pointBands:[{through:1,points:1}]}),null)
+  assert.equal((await prisma.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId:historicalRound.id}})).ruleVersion,1)
+  const secretBadge=await prisma.badge.create({data:{name:'SECRET_NEVER_EXPOSE_QA',code:'HTTP_SECRET',slug:'http-secret'}})
+  const hiddenPeriod=await prisma.pharmacyCampaign.create({data:{title:'HTTP hidden safe fixture',status:'SCHEDULED',drawCost:7,
+    startsAt:new Date(Date.now()+1000),endsAt:new Date(Date.now()+7200_000),PharmacyPrize:{create:{type:'BADGE',badgeId:secretBadge.id,weight:100,isHidden:true}}}})
+  await captureDuePharmacyRankingPeriods(new Date(Date.now()+2000))
+  assert.equal((await prisma.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId:hiddenPeriod.id}})).ruleVersion,2)
+  await prisma.pharmacyCampaign.update({where:{id:hiddenPeriod.id},data:{status:'ACTIVE',startsAt:new Date(Date.now()-1000)}})
+  const hiddenDraw=await post(a.token,{campaignId:hiddenPeriod.id,drawCount:1,idempotencyKey:randomUUID()})
+  assert.equal(hiddenDraw.status,200)
+  const hiddenEvent=await prisma.pharmacyRankingDrawBatch.findFirstOrThrow({where:{campaignId:hiddenPeriod.id}})
+  assert.equal(await projectPharmacyRankingBatch(hiddenEvent.id),'APPLIED')
+  const hiddenPublic=await rankGet(b.token,'kind=FORTUNE&campaignId='+hiddenPeriod.id)
+  assert.equal(hiddenPublic.status,200)
+  assert.equal(hiddenPublic.body.data.rows[0].progress,null)
+  assert.ok(!JSON.stringify(hiddenPublic.body.data).includes(secretBadge.id)&&!JSON.stringify(hiddenPublic.body.data).includes('SECRET_NEVER_EXPOSE_QA'))
+  const hiddenMy=await rankGet(a.token,'kind=FORTUNE&campaignId='+hiddenPeriod.id)
+  assert.deepEqual(hiddenMy.body.data.my.progress,{collected:1,total:1})
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
   assert.equal((await post('invalid-token', body)).status, 401)

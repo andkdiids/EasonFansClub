@@ -1468,8 +1468,8 @@ async function verifyRankingTargetMutation(tx:Prisma.TransactionClient,context:R
   await createAdminActionAudit(tx,{operatorId,action:'UPDATE_SETTING',operationType:adminAuditOperations.ANGEL_GIFT_PRIZE_UPDATE,targetType:'PHARMACY_CAMPAIGN',targetId:context!.campaignId,metadata:{scope:'RANKING_TARGET_CHANGE',operation,confirmed:true,evidence:impact.evidence,unavailable:impact.unavailable,before:impact.before,next:impact.next,frozen:impact.frozen} as Prisma.InputJsonValue})
 }
 
-async function captureStartedRankingPeriod(tx:Prisma.TransactionClient,campaign:Parameters<typeof beginRankingTargetMutation>[1]){
-  if(process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED==='1'&&rankingPeriodHasStarted(campaign,new Date()))await captureNewPharmacyRankingPeriod(tx,campaign)
+async function captureStartedRankingPeriod(tx:Prisma.TransactionClient,campaign:Parameters<typeof beginRankingTargetMutation>[1],activationBoundary?:Date){
+  if(process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED==='1'&&rankingPeriodHasStarted(campaign,new Date()))await captureNewPharmacyRankingPeriod(tx,campaign,activationBoundary)
 }
 
 async function createPharmacyPrizesInTransaction(
@@ -1498,7 +1498,7 @@ export async function createPharmacyCampaign(input: { operatorId: string; data: 
     const campaign = await tx.pharmacyCampaign.create({ data: { ...data, createdById: input.operatorId, updatedById: input.operatorId } })
     await createPharmacyPrizesInTransaction(tx, input.operatorId, campaign, prizes)
     await validateCollectionRewardBadge(tx, campaign.id, data.collectionRewardBadgeId)
-    await captureStartedRankingPeriod(tx,campaign)
+    await captureStartedRankingPeriod(tx,campaign,new Date())
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType: adminAuditOperations.ANGEL_GIFT_CAMPAIGN_CREATE, targetType: 'PHARMACY_CAMPAIGN', targetId: campaign.id, targetTitle: campaign.title, metadata: { status: campaign.status, drawCost: campaign.drawCost, prizeCount: prizes.length } as Prisma.InputJsonValue })
     return campaign
   })
@@ -1518,7 +1518,7 @@ export async function updatePharmacyCampaign(input: { operatorId: string; campai
     await validateCollectionRewardBadge(tx, current.id, data.collectionRewardBadgeId)
     const updated = await tx.pharmacyCampaign.update({ where: { id: current.id }, data: { ...data, updatedById: input.operatorId } })
     if (updated.status === 'ACTIVE' || updated.status === 'SCHEDULED') await getEnabledPrizePool(tx, updated.id)
-    await captureStartedRankingPeriod(tx,updated)
+    await captureStartedRankingPeriod(tx,updated,rankingPeriodHasStarted(current,new Date())?undefined:new Date())
     const operationType = current.status !== updated.status ? adminAuditOperations.ANGEL_GIFT_CAMPAIGN_STATUS : adminAuditOperations.ANGEL_GIFT_CAMPAIGN_UPDATE
     await createAdminActionAudit(tx, { operatorId: input.operatorId, action: 'UPDATE_SETTING', operationType, targetType: 'PHARMACY_CAMPAIGN', targetId: updated.id, targetTitle: updated.title, metadata: { fromStatus: current.status, toStatus: updated.status, drawCost: updated.drawCost } as Prisma.InputJsonValue })
     return updated

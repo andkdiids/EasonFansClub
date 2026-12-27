@@ -33,7 +33,7 @@ export async function captureDuePharmacyRankingPeriods(now=new Date()){
     if(isDeploymentDbMaintenanceHeld())break
     try{
       const result=await prisma.$transaction(async tx=>{
-        const current=(await tx.$queryRaw<(CampaignSnapshotSource&{status:string})[]>`SELECT id,title,visualUrl,startsAt,endsAt,status FROM PharmacyCampaign WHERE id=${row.id} FOR UPDATE`)[0]
+        const current=(await tx.$queryRaw<(CampaignSnapshotSource&{status:string})[]>`SELECT id,title,visualUrl,startsAt,endsAt,status,createdAt FROM PharmacyCampaign WHERE id=${row.id} FOR UPDATE`)[0]
         if(!current||!rankingPeriodHasStarted(current,now)||current.status==='ENDED'||(current.endsAt&&current.endsAt<=now))return null
         return captureNewPharmacyRankingPeriod(tx,current)
       },{maxWait:1000,timeout:2000})
