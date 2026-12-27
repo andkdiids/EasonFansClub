@@ -12011,11 +12011,11 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 }
 
 /* Shared visual centre for the time, action text and icons; target sizes are unchanged. */
-.notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:13px;line-height:17px;}
+.notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:13px;line-height:17px;font-weight:600;}
 .notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;position:relative;top:.5px;}
-.notification-center .notification-icon-action svg {display:block;width:20px;height:20px;}
-.notification-center .notification-clear-action svg {position:relative;top:-.5px;}
-.notification-center .notification-card-heart svg {display:block;width:18px;height:18px;flex:none;}
+.notification-center .notification-icon-action svg {display:block;width:20px;height:20px;position:relative;top:.8px;}
+.notification-center .notification-clear-action svg {position:relative;top:-.4px;}
+.notification-center .notification-card-heart svg {display:block;width:18px;height:18px;flex:none;position:relative;top:-.55px;}
 @media(max-width:360px) {
   .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:11.5px;line-height:15px;}
 }
@@ -12025,7 +12025,8 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .notification-center .notification-list-item {padding-block:8px 0;}
   .notification-center .notification-avatar {top:-5.5px;}
   .notification-center .notification-right-actions :is(.notification-inline-action,.notification-quick-reply,.notification-icon-action) {padding-block-start:13px;}
-  .notification-center .notification-meta .notification-time {top:7px;}
+  .notification-center .notification-meta .notification-time {top:6.75px;}
+  .notification-center .notification-meta-actions > :is(a,button) {padding-block-start:13.5px;}
   .notification-center .notification-card-heart .notification-inline-action {min-width:44px;}
   .notification-center .notification-meta-actions > :is(a,button) {min-width:44px;}
 }
