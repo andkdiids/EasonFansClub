@@ -10,6 +10,7 @@ test('ranking runtime phases are paired; explicit repair and backfill flags are 
  assert.equal(worker.ANGEL_GIFT_RANKING_CAPTURE_ENABLED,worker.ANGEL_GIFT_RANKING_WORKER_ENABLED)
  assert.equal(web.ANGEL_GIFT_RANKING_WORKER_ENABLED,'0');assert.equal(web.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED,'0')
  assert.equal(worker.ANGEL_GIFT_RANKING_READ_ENABLED,'0')
+ assert.equal(web.ANGEL_GIFT_RANKING_READ_ENABLED,'1');assert.equal(worker.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED,'1')
  for(const env of [web,worker])for(const key of ['ANGEL_GIFT_RANKING_BACKFILL_ENABLED','ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED','ANGEL_GIFT_RANKING_REPAIR_ENABLED'])assert.equal(env[key],'0')
  if(web.ANGEL_GIFT_RANKING_READ_ENABLED==='1')assert.equal(web.ANGEL_GIFT_RANKING_CAPTURE_ENABLED,'1')
  if(worker.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED==='1')assert.equal(worker.ANGEL_GIFT_RANKING_WORKER_ENABLED,'1')
