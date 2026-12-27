@@ -43,3 +43,41 @@ test('Angel Gift ranking real component: period/history boards, private archive 
     }}finally{await browser.close()}
   }
 })
+
+const adminStats={periods,reconciled:true,draws:727,participants:8,averageDraws:90.875,cost:5089,free:7,periodParticipants:9,complete:2,incomplete:5,unknown:2,completionRate:2/7,singles:70,fives:15,tens:58,operations:143,extra:53,minComplete:74,maxComplete:127,averageComplete:100.5,medianComplete:100.5,badgeStats:[{badgeId:'one',name:'合成勳章',awards:27,owners:8,newBadges:8,duplicates:19,remaining:0,target:true}],exhaustedTargetWarning:true,comparison:[{campaignId:'current',participants:8,draws:727,cost:5089}]}
+test('Angel Gift administrative statistics real component: responsive stats, rankings, query and future policy',{skip:!enabled,timeout:180_000},async()=>{
+ const bundle=await buildFixtureBundle("import {createRoot} from 'react-dom/client';import {RankingAdminClient} from './app/admin/angel-gift/ranking/RankingAdminClient';createRoot(document.getElementById('root')).render(<RankingAdminClient/>);")
+ const css=await productionCss()
+ await mkdir(dir,{recursive:true})
+ for(const engine of [chromium,webkit]){
+  const browser=await engine.launch()
+  try{for(const width of [320,390,1280])for(const theme of ['day','midnight']){
+   const context=await browser.newContext({viewport:{width,height:900},deviceScaleFactor:1})
+   try{
+    await serveShell(context,css+'\n'+bundle.css)
+    await context.route('**/api/admin/angel-gift/ranking?**',route=>{
+     const params=new URL(route.request().url()).searchParams
+     if(params.get('view')==='stats')return route.fulfill({json:{ok:true,data:adminStats}})
+     if(params.get('view')==='history')return route.fulfill({json:{ok:true,data:{rows:[{rank:1,points:100,participated:2,listed:1,bestRank:1,user}],total:1,page:1,pageSize:100}}})
+     return route.fulfill({json:{ok:true,data:{rows:[{campaignId:'current',title:'Recording I',uid:727,nickname:user.nickname,actualDraws:127,cost:889,completionOrdinal:74,collected:12,evidence:'VERIFIED',rank:2,score:74}],total:1,page:1,pageSize:100}}})
+    })
+    await context.route('**/api/admin/angel-gift/ranking/policy',route=>route.fulfill({json:{ok:true,data:{version:1,pointBands:[{through:1,points:100},{through:10,points:50}]}}}))
+    const page=await context.newPage();await page.goto('http://post-qa.test/');await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await page.addScriptTag({content:bundle.js})
+    await page.getByText('勳章產出及限量庫存',{exact:true}).waitFor()
+    await page.getByText('合成測試院友',{exact:true}).waitFor()
+    await page.getByText('版本 1',{exact:true}).waitFor()
+    const key=engine.name()+'-'+width+'-'+theme
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,key)
+    await page.screenshot({path:join(dir,key+'-admin.png'),fullPage:true})
+    await page.getByLabel('統計範圍').selectOption('current')
+    await page.getByLabel('榜單類型').selectOption('BLACK')
+    await page.getByLabel('查詢 UID 或暱稱').fill('727');await page.getByRole('button',{name:'查詢',exact:true}).click()
+    await page.getByText('合成測試院友',{exact:true}).waitFor()
+    assert.ok((await page.getByRole('link',{name:'匯出 CSV'}).getAttribute('href'))?.includes('search=727'))
+    await page.getByLabel('查詢模式').selectOption('history')
+    await page.getByText('最高單期名次',{exact:true}).waitFor()
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,key+' history')
+   }finally{await context.close()}
+  }}finally{await browser.close()}
+ }
+})

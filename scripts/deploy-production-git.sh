@@ -1310,6 +1310,19 @@ try {
     if (configured !== undefined && configured !== 'true' && configured !== 'false') throw Error();
     return [key, configured ?? 'false'];
   }));
+  // Explicitly clear inherited ranking flags on dark releases and rollback.
+  const rankingFlags = Object.fromEntries([
+    'ANGEL_GIFT_RANKING_CAPTURE_ENABLED', 'ANGEL_GIFT_RANKING_WORKER_ENABLED',
+    'ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED', 'ANGEL_GIFT_RANKING_READ_ENABLED',
+    'ANGEL_GIFT_RANKING_BACKFILL_ENABLED',
+  ].map(key => {
+    const value = app.env?.[key] ?? "0";
+    if (!["0", "1"].includes(value)) throw Error();
+    return [key, value];
+  }));
+  if (rankingFlags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" ||
+      (appName === "easonfansclub" && (rankingFlags.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED !== "0")) ||
+      (appName !== "easonfansclub" && rankingFlags.ANGEL_GIFT_RANKING_READ_ENABLED !== "0")) throw Error();
   // PM2 merges old process environments. Override a stale connection URL
   // explicitly from the selected release's existing shared configuration.
   const databaseUrl = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
@@ -1321,6 +1334,7 @@ try {
       // Always override inherited values, including rollback to a dark artifact.
       TOPIC_SUGGESTION_ENABLED: topicSuggestion,
       ...postReviewFlags,
+      ...rankingFlags,
       MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
       NODE_ENV: 'production',
       ...(appName === 'easonfansclub' ? {

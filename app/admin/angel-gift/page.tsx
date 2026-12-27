@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import styles from './angelGiftAdmin.module.css'
 import { requireAdminPage } from '@/components/AdminAccess'
 import { AngelGiftAdminManager, type AngelGiftCampaignSummary } from './AngelGiftAdminManager'
@@ -42,6 +43,7 @@ export default async function AdminAngelGiftPage() {
       <header className={styles.header}>
         <p className="text-xs font-black uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">后台管理 / E院药房</p>
         <h1 className={styles.pageTitle}>天使的礼物</h1>
+        {process.env.ANGEL_GIFT_RANKING_READ_ENABLED==='1'?<Link className="admin-secondary-button" href="/admin/angel-gift/ranking">數據統計</Link>:null}
         <p className="mt-3 max-w-3xl text-sm font-bold leading-7 text-slate-600 dark:text-slate-300">管理活动设置、奖池和开奖记录。</p>
       </header>
       <AngelGiftAdminManager initialCampaigns={initialCampaigns} />

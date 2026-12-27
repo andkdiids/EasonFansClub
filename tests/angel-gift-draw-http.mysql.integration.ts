@@ -23,6 +23,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const { readyPharmacyRankingBatches } = await import('../lib/pharmacy-ranking-worker')
   const receiptRoute = await import('../app/api/angel-gift/draw-result/route')
   const rankingRoute = await import('../app/api/angel-gift/ranking/route')
+  const adminRankingRoute = await import('../app/api/admin/angel-gift/ranking/route')
   t.after(async () => { await prisma.$disconnect() })
   assert.equal(await prisma.user.count(), 0, 'requires isolated empty fixture')
   assert.equal(await prisma.pharmacyCampaign.count(), 0, 'requires isolated empty fixture')
@@ -40,8 +41,9 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
       } as RequestInit)
       const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
       const ranking = incoming.url?.startsWith('/api/angel-gift/ranking?') && incoming.method==='GET'
-      if (!ranking&&(!route || incoming.method !== 'POST')) { outgoing.writeHead(404).end(); return }
-      const response = ranking?await rankingRoute.GET(request):await route!.POST(request)
+      const adminRanking=incoming.url?.startsWith('/api/admin/angel-gift/ranking?')&&incoming.method==='GET'
+      if (!adminRanking&&!ranking&&(!route || incoming.method !== 'POST')) { outgoing.writeHead(404).end(); return }
+      const response = adminRanking?await adminRankingRoute.GET(request):ranking?await rankingRoute.GET(request):await route!.POST(request)
       if (headers.get('x-qa-drop-after-commit') === '1') {
         assert.equal(response.status, 200)
         dropped++
@@ -60,10 +62,10 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const address = server.address()
   assert.ok(address && typeof address === 'object')
   origin = 'http://127.0.0.1:' + address.port
-  const seed = async () => {
+  const seed = async (role:'USER'|'SUPER_ADMIN'='USER') => {
     const name = 'gift-http-' + randomUUID()
     const user = await prisma.user.create({ data: { username: name, usernameNormalized: name, nickname: name,
-      passwordHash: 'fixture-only', email: name + '@example.invalid', points: 200, status: 'ACTIVE',
+      passwordHash: 'fixture-only', email: name + '@example.invalid', points: 200, status: 'ACTIVE', role,
       Profile: { create: { displayName: name } } } })
     const session = await prisma.mobileAuthSession.create({ data: { userId: user.id,
       refreshTokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 900_000) } })
@@ -340,6 +342,33 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.ok(!JSON.stringify(hiddenPublic.body.data).includes(secretBadge.id)&&!JSON.stringify(hiddenPublic.body.data).includes('SECRET_NEVER_EXPOSE_QA'))
   const hiddenMy=await rankGet(a.token,'kind=FORTUNE&campaignId='+hiddenPeriod.id)
   assert.deepEqual(hiddenMy.body.data.my.progress,{collected:1,total:1})
+  // Same HTTP boundary: ordinary users cannot inspect full private statistics or export.
+  const adminGet=(token:string,query:string)=>fetch(origin+'/api/admin/angel-gift/ranking?'+query,{headers:{authorization:'Bearer '+token}})
+  assert.equal((await adminGet(b.token,'view=stats&campaignId='+historicalRound.id)).status,403)
+  assert.equal((await adminGet(b.token,'view=export&campaignId='+historicalRound.id)).status,403)
+  assert.equal((await adminGet('invalid-token','view=stats')).status,401)
+  const admin=await seed('SUPER_ADMIN')
+  const statsResponse=await adminGet(admin.token,'view=stats&campaignId='+historicalRound.id)
+  assert.equal(statsResponse.status,200);assert.match(statsResponse.headers.get('cache-control')||'',/no-store/)
+  const stats=(await statsResponse.json()).data
+  assert.deepEqual([stats.draws,stats.participants,stats.cost,stats.free,stats.complete,stats.incomplete,stats.unknown,stats.singles,stats.fives,stats.tens,stats.reconciled],[9,3,63,0,0,3,0,4,1,0,true])
+  const fullBoardResponse=await adminGet(admin.token,'view=participants&kind=BLACK&campaignId='+historicalRound.id)
+  assert.equal(fullBoardResponse.status,200)
+  const fullBoard=(await fullBoardResponse.json()).data
+  assert.deepEqual(fullBoard.rows.map((x:{rank:number;score:number})=>[x.rank,x.score]),[[1,5],[2,2],[2,2]])
+  const searchedResponse=await adminGet(admin.token,'view=participants&kind=BLACK&campaignId='+historicalRound.id+'&search='+b.id)
+  assert.equal(searchedResponse.status,200)
+  const searched=(await searchedResponse.json()).data
+  assert.equal(searched.total,1);assert.equal(searched.rows[0].rank,2);assert.equal(searched.rows[0].cost,14)
+  const exported=await adminGet(admin.token,'view=export&campaignId='+historicalRound.id)
+  assert.equal(exported.status,200);assert.match(exported.headers.get('content-type')||'',/text\/csv/)
+  assert.equal((await exported.text()).trim().split(/\r?\n/).length,4)
+  const {rankingParticipantsCsv}=await import('../lib/pharmacy-ranking-admin')
+  assert.match(rankingParticipantsCsv([{...searched.rows[0],nickname:'=2+2'}]),/"'=2\+2"/)
+  const secretAdmin=await adminGet(admin.token,'view=stats&campaignId='+hiddenPeriod.id)
+  assert.equal(secretAdmin.status,200)
+  const secretStats=(await secretAdmin.json()).data
+  assert.ok(secretStats.badgeStats.some((x:{badgeId:string;awards:number;owners:number})=>x.badgeId===secretBadge.id&&x.awards===1&&x.owners===1))
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
   assert.equal((await post('invalid-token', body)).status, 401)
