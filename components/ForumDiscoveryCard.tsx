@@ -12,6 +12,7 @@ import { ArtisticTextPostCover } from '@/components/ArtisticTextPostCover'
 import { getForumDiscoveryCoverFit, getForumDiscoveryCoverRatio, type ForumDiscoveryPost } from '@/lib/forum-discovery'
 import { postDetailHref } from '@/lib/post-navigation'
 import { UserDisplayName } from '@/components/UserDisplayName'
+import { PostProfileAvatar } from '@/components/PostProfileAvatar'
 import { formatPostExpiry, isPostExpired } from '@/lib/post-lifecycle'
 import { activityDateLabel } from '@/lib/activity'
 import { LivePhotoSurface } from '@/components/live-photo/LivePhotoSurface'
@@ -109,7 +110,7 @@ export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, prior
   onOpen: (postId: string) => void
 }>) {
   return (
-    <article className="forum-discovery-card" data-post-return-anchor>
+    <article className="forum-discovery-card" data-post-return-anchor data-post-id={post.id}>
       <Link href={postDetailHref(post.id, returnTo)} className="forum-discovery-card-link" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return; event.preventDefault(); onOpen(post.id) }}>
         <DiscoveryCover post={post} priority={priority} natural enableHoldPreview onOpen={() => onOpen(post.id)} />
         <div className="forum-discovery-card-body">
@@ -130,13 +131,13 @@ export const ForumDiscoveryCard = memo(function ForumDiscoveryCard({ post, prior
       </Link>
       <div className="forum-discovery-card-meta">
         <div className="forum-discovery-author">
-          <span className="forum-discovery-avatar">
+          <PostProfileAvatar identity={{id:post.author.id,uid:post.author.uid,name:post.author.displayName,avatarUrl:post.author.avatarUrl}} className="forum-discovery-avatar">
             {post.author.avatarUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <AccountMediaImage src={post.author.avatarUrl} alt="" loading="lazy" />
             ) : post.author.displayName.slice(0, 1)}
-          </span>
-          <span title={post.author.displayName}><UserDisplayName name={post.author.displayName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} compact maxDisplay={4} /></span>
+          </PostProfileAvatar>
+          <span title={post.author.displayName}><UserDisplayName name={post.author.displayName} uid={post.author.uid} postProfileCard={{id:post.author.id,uid:post.author.uid,name:post.author.displayName,avatarUrl:post.author.avatarUrl}} badges={post.author.equippedBadges} badge={post.author.equippedBadge} compact maxDisplay={4} /></span>
         </div>
         <LikeButton
           postId={post.id}

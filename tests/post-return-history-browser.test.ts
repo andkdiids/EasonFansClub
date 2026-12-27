@@ -84,12 +84,16 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
       const context = await browser.newContext({ ...(evidenceDir ? {recordVideo:{dir:evidenceDir}} : {}), viewport: { width, height: 730 } })
       await serveShell(context, css + '\n' + bundle.css)
       let calls = 0
+      const latestCursors: Array<string|null> = []
       await context.route('**/api/forum/discover', async (request) => {
-        calls++
-        if (calls > 2) await new Promise(resolve => setTimeout(resolve, 950))
-        const second = Boolean(request.request().postDataJSON().cursor)
+        const body = request.request().postDataJSON() as {mode:ForumDiscoveryResponse['mode'];cursor?:string|null}
+        // Mobile independently prewarms friends/recommend. This return test
+        // must count precisely the active latest feed, not its sibling tabs.
+        if(body.mode==='latest'){calls++;latestCursors.push(body.cursor||null)}
+        if (body.mode==='latest' && calls > 2) await new Promise(resolve => setTimeout(resolve, 950))
+        const second = Boolean(body.cursor)
         const payload: ForumDiscoveryResponse = {
-          mode: 'latest', posts: posts.slice(second ? 16 : 0, second ? 32 : 16), boards: [],
+          mode: body.mode, posts: posts.slice(second ? 16 : 0, second ? 32 : 16), boards: [],
           selectedBoard: null, trendingTopics: [], permissions: { canCreatePost: false, canCreateAnnouncement: false },
           nextCursor: second ? null : 'second-page', hasMore: !second, feedSeed: 'fixture-seed',
         }
@@ -112,7 +116,9 @@ test('warm post return preserves exact masonry anchor, pages, filter and native 
       })
       const firstOrder = await page.locator('article h2').allTextContents()
       assert.equal(firstOrder.length, 32)
+      assert.equal(new Set(firstOrder).size, 32)
       assert.equal(calls, 2)
+      assert.deepEqual(latestCursors,[null,'second-page'])
       // Simulate a slow desktop browsing session and a long read without
       // changing timers, browser history or the real feed/detail components.
       const advanceReadClock = () => page.evaluate(() => {
@@ -419,13 +425,15 @@ test('real forum layout restores document and inner scroll when the source marke
       }, inner)
       await serveShell(context, css + '\n' + bundle.css)
       let requests = 0
+      const latestCursors: Array<string|null> = []
       await context.route('**/api/forum/discover', async (request) => {
-        requests++
+        const body = request.request().postDataJSON() as {mode:ForumDiscoveryResponse['mode'];cursor?:string|null}
+        if(body.mode==='latest'){requests++;latestCursors.push(body.cursor||null)}
         // Without the warm list, a failed return can only reach page one.
-        const second = Boolean(request.request().postDataJSON().cursor)
-        if (requests > 2) await new Promise(resolve => setTimeout(resolve, 1200))
+        const second = Boolean(body.cursor)
+        if (body.mode==='latest' && requests > 2) await new Promise(resolve => setTimeout(resolve, 1200))
         await request.fulfill({ json: {
-          mode: 'latest', posts: posts.slice(second ? 16 : 0, second ? 32 : 16), boards: [],
+          mode: body.mode, posts: posts.slice(second ? 16 : 0, second ? 32 : 16), boards: [],
           selectedBoard: null, trendingTopics: [], permissions: { canCreatePost: false, canCreateAnnouncement: false },
           nextCursor: second ? null : 'second-page', hasMore: !second, feedSeed: null,
         } satisfies ForumDiscoveryResponse })
@@ -443,7 +451,9 @@ test('real forum layout restores document and inner scroll when the source marke
       await anchor.waitFor()
       const beforeOrder = await page.locator('.forum-discovery-card h2').allTextContents()
       assert.equal(beforeOrder.length, 32)
+      assert.equal(new Set(beforeOrder).size, 32)
       assert.equal(requests, 2)
+      assert.deepEqual(latestCursors,[null,'second-page'])
       for (const bySiteArrow of [true, false]) {
         await anchor.evaluate((element, nested) => {
           // Stop any previous scroll correction before a new user scroll.

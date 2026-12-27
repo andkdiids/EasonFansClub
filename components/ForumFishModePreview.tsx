@@ -7,6 +7,8 @@ import { FishModeMediaDisclosure } from '@/components/ForumFishModePostRow'
 import { DeleteReplyButton, type DeleteCommentResult } from '@/components/DeleteCommentButton'
 import { FavoriteButton, LikeButton } from '@/components/PostActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { PostProfileAvatar } from '@/components/PostProfileAvatar'
+import { getPostProfileReturn, restoredPostProfileThreads } from '@/lib/post-profile-return'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { confirmSessionForAction } from '@/lib/client-auth'
 import { splitContentImages } from '@/lib/content-images'
@@ -154,7 +156,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
   const [error, setError] = useState('')
   const [mainComposerOpen, setMainComposerOpen] = useState(false)
   const [activeReplyId, setActiveReplyId] = useState<string | null>(null)
-  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({})
+  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>(()=>restoredPostProfileThreads(post.id,true))
   const [feedback, setFeedback] = useState('')
 
   useEffect(() => {
@@ -164,7 +166,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
     setError('')
     setMainComposerOpen(false)
     setActiveReplyId(null)
-    setExpandedThreads({})
+    setExpandedThreads(restoredPostProfileThreads(post.id,true))
     setFeedback('')
     fetch(`/api/posts/${post.id}`, { cache: 'no-store', signal: controller.signal })
       .then(async (response) => {
@@ -213,7 +215,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
   }, [activeReplyId])
 
   useEffect(() => {
-    if (!focusComments || !detail || isLoading) return
+    if (!focusComments || !detail || isLoading || getPostProfileReturn()) return
     const frame = window.requestAnimationFrame(() => {
       document.getElementById(`fish-mode-preview-replies-${post.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
@@ -285,12 +287,12 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
     const name = getReplyName(reply)
     const profile = reply.author.profile || reply.author.Profile
     return (
-      <Link href={`/user/${formatUid(reply.author.uid)}`} className="fish-mode-preview-reply-author">
-        <span className="fish-mode-preview-reply-avatar avatar-frame-fit-slot">
+      <span className="fish-mode-preview-reply-author">
+        <PostProfileAvatar identity={{id:reply.author.id,uid:reply.author.uid,name,avatarUrl:reply.author.avatarUrl||profile?.avatarUrl}} className="fish-mode-preview-reply-avatar avatar-frame-fit-slot">
           <SafeAvatar src={reply.author.avatarUrl || profile?.avatarUrl} name={name} uid={reply.author.uid} variant="avatar-sm" frameOutset={3} />
-        </span>
-        <UserDisplayName name={name} uid={reply.author.uid} compact />
-      </Link>
+        </PostProfileAvatar>
+        <UserDisplayName name={name} uid={reply.author.uid} postProfileCard={{id:reply.author.id,uid:reply.author.uid,name,avatarUrl:reply.author.avatarUrl||profile?.avatarUrl}} compact />
+      </span>
     )
   }
 
@@ -339,7 +341,7 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
     const showAll = Boolean(expandedThreads[reply.id])
     const visibleChildren = showAll ? children : children.slice(0, 3)
     return (
-      <article key={reply.id} id={`fish-mode-reply-${reply.id}`} className="fish-mode-preview-reply">
+      <article key={reply.id} id={`fish-mode-reply-${reply.id}`} data-post-profile-expanded={showAll?reply.id:undefined} className="fish-mode-preview-reply">
         <div className="fish-mode-preview-reply-header">
           {renderReplyIdentity(reply)}
         </div>
@@ -385,15 +387,15 @@ export function ForumFishModePreview({ post, minimal = false, returnTo = null, f
 
         <div className="fish-mode-preview-body">
           <div className="fish-mode-preview-author">
-            <Link href={`/user/${formatUid(post.author.uid)}`} className="fish-mode-preview-author-link">
-              <span className="fish-mode-preview-avatar avatar-frame-fit-slot">
+            <span className="fish-mode-preview-author-link">
+              <PostProfileAvatar identity={{id:post.author.id,uid:post.author.uid,name:post.author.displayName,avatarUrl:post.author.avatarUrl}} className="fish-mode-preview-avatar avatar-frame-fit-slot">
                 <SafeAvatar src={post.author.avatarUrl} name={post.author.displayName} uid={post.author.uid} variant="avatar-sm" frameOutset={3} className="fish-mode-preview-avatar-image h-full w-full" textClassName="fish-mode-preview-avatar-fallback" />
-              </span>
+              </PostProfileAvatar>
               <span>
-                <UserDisplayName name={post.author.displayName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact maxDisplay={4} />
+                <UserDisplayName name={post.author.displayName} uid={post.author.uid} postProfileCard={{id:post.author.id,uid:post.author.uid,name:post.author.displayName,avatarUrl:post.author.avatarUrl}} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact maxDisplay={4} />
                 <small>UID {formatUid(post.author.uid)}</small>
               </span>
-            </Link>
+            </span>
             <time dateTime={post.createdAt}>{formatPreviewDate(post.createdAt)}</time>
           </div>
 

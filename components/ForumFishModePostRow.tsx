@@ -1,12 +1,12 @@
 'use client'
 
 import { AccountMediaImage, AccountMediaVideo } from '@/components/WebAccountMedia'
-import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { ImageViewer, type ImageViewerItem } from '@/components/ImageViewer'
 import { FishModeCommentComposer } from '@/components/FishModeCommentComposer'
 import { FavoriteButton, LikeButton } from '@/components/PostActions'
 import { SafeAvatar } from '@/components/SafeAvatar'
+import { PostProfileAvatar } from '@/components/PostProfileAvatar'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { livePhotoIdFromMarker } from '@/lib/live-photo-markers'
@@ -259,12 +259,12 @@ export function ForumFishModePostRow({ post, minimal = false, active = false, on
     <article className="fish-mode-post-row" data-fish-mode-post-row data-post-id={post.id} data-active={active ? 'true' : 'false'}>
       <div className="fish-mode-post-meta">
         <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString('zh-CN')}>{formatFishTime(post.createdAt)}</time>
-        <Link href={`/user/${formatUid(post.author.uid)}`} className="fish-mode-author-link">
-          <span className="fish-mode-avatar avatar-frame-fit-slot" aria-hidden="true">
+        <span className="fish-mode-author-link">
+          <PostProfileAvatar identity={{id:post.author.id,uid:post.author.uid,name:authorName,avatarUrl:post.author.avatarUrl}} className="fish-mode-avatar avatar-frame-fit-slot">
             <SafeAvatar src={post.author.avatarUrl} name={authorName} uid={post.author.uid} variant="avatar-sm" frameOutset={3} className="fish-mode-avatar-image h-full w-full" textClassName="fish-mode-avatar-fallback" />
-          </span>
-          <UserDisplayName name={authorName} uid={post.author.uid} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact maxDisplay={4} />
-        </Link>
+          </PostProfileAvatar>
+          <UserDisplayName name={authorName} uid={post.author.uid} postProfileCard={{id:post.author.id,uid:post.author.uid,name:authorName,avatarUrl:post.author.avatarUrl}} badges={post.author.equippedBadges} badge={post.author.equippedBadge} badgeInteraction="static" compact maxDisplay={4} />
+        </span>
         <span className="fish-mode-uid">· UID {formatUid(post.author.uid)}</span>
         {post.board.name && !minimal ? <span className="fish-mode-board">· {post.board.name}</span> : null}
         {post.isPinned ? <span className="fish-mode-post-flag">置顶</span> : null}
