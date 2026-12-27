@@ -1279,6 +1279,19 @@ try {
     if (flags.ANGEL_GIFT_RANKING_REPAIR_ENABLED !== "0" || flags.ANGEL_GIFT_RANKING_BACKFILL_ENABLED !== "0" || flags.ANGEL_GIFT_RANKING_BACKFILL_ROLLBACK_ENABLED !== "0") throw Error();
   }
   if (rankingWeb.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "0" || rankingWeb.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED !== "0" || rankingWorker.ANGEL_GIFT_RANKING_READ_ENABLED !== "0") throw Error();
+  const voiceKeys = ['VOICE_COMMENT_RUNTIME_ENABLED','VOICE_COMMENT_WORKER_ENABLED','VOICE_COMMENT_RELEASE_READY','VOICE_COMMENT_TRANSCRIPTION_READY'];
+  const voiceFor = name => {
+    const selected = config.apps.filter(app => app.name === name);
+    if (selected.length !== 1) throw Error();
+    const values = voiceKeys.map(key => selected[0].env?.[key] ?? "0");
+    if (values.some(value => !["0","1"].includes(value))) throw Error();
+    return values;
+  };
+  const [webRuntime,webWorker,webReady,webTranscript] = voiceFor("easonfansclub");
+  const [workerRuntime,workerWorker,workerReady,workerTranscript] = voiceFor("instagram-sync-worker");
+  if (webWorker !== "0" || webRuntime !== workerRuntime || workerWorker !== workerRuntime ||
+      webReady !== workerReady || (webReady === "1" && webRuntime !== "1") ||
+      (webTranscript === "1" && webReady !== "1") || workerTranscript !== "0") throw Error();
 } catch {
   process.exitCode = 1;
 }
@@ -1358,6 +1371,17 @@ try {
       (appName === "easonfansclub" && (rankingFlags.ANGEL_GIFT_RANKING_WORKER_ENABLED !== "0" || rankingFlags.ANGEL_GIFT_RANKING_SETTLEMENT_ENABLED !== "0")) ||
       (appName !== "easonfansclub" && rankingFlags.ANGEL_GIFT_RANKING_READ_ENABLED !== "0")) throw Error();
 
+  // Explicitly clear all inherited voice flags on dark artifacts and rollback.
+  const voiceFlags = Object.fromEntries(['VOICE_COMMENT_RUNTIME_ENABLED','VOICE_COMMENT_WORKER_ENABLED','VOICE_COMMENT_RELEASE_READY','VOICE_COMMENT_TRANSCRIPTION_READY'].map(key => {
+    const value = app.env?.[key] ?? "0";
+    if (!["0","1"].includes(value)) throw Error();
+    return [key,value];
+  }));
+  if ((appName === "easonfansclub" && voiceFlags.VOICE_COMMENT_WORKER_ENABLED !== "0") ||
+      (appName !== "easonfansclub" && (voiceFlags.VOICE_COMMENT_WORKER_ENABLED !== voiceFlags.VOICE_COMMENT_RUNTIME_ENABLED || voiceFlags.VOICE_COMMENT_TRANSCRIPTION_READY !== "0")) ||
+      (voiceFlags.VOICE_COMMENT_RELEASE_READY === "1" && voiceFlags.VOICE_COMMENT_RUNTIME_ENABLED !== "1") ||
+      (voiceFlags.VOICE_COMMENT_TRANSCRIPTION_READY === "1" && voiceFlags.VOICE_COMMENT_RELEASE_READY !== "1")) throw Error();
+
   // PM2 merges old process environments. Override a stale connection URL
   // explicitly from the selected release's existing shared configuration.
   const databaseUrl = require('dotenv').parse(fs.readFileSync('.env')).DATABASE_URL;
@@ -1372,6 +1396,7 @@ try {
       MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,
       NODE_ENV: 'production',
       ...rankingFlags,
+      ...voiceFlags,
       ...(appName === 'easonfansclub' ? {
         PORT: port, FRAME_CREATOR_WEEKLY_SALARY_V2: app.env?.FRAME_CREATOR_WEEKLY_SALARY_V2 === "1" ? "1" : "0",
       } : {}),

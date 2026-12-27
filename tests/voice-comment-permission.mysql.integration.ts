@@ -60,6 +60,8 @@ test('isolated MySQL/HTTP voice permission: existing actual growth facts, closed
  const before=await snapshot(a.id)
  assert.equal((await readOwnVoicePermission(a.id,date(20))).enabled,false,'dark default')
  process.env.VOICE_COMMENT_RUNTIME_ENABLED='1'
+ assert.equal((await readOwnVoicePermission(a.id,date(20))).enabled,false,'independent release gate remains closed')
+ process.env.VOICE_COMMENT_RELEASE_READY='1'
  const sourceDays=await prisma.$transaction(tx=>completedGrowthTaskDates(tx,a.id,getShanghaiWeekKey(date(19)),date(20),undefined,{includeLaunchGrace:false}))
  assert.ok(sourceDays.has(key(19)),'authoritative existing daily tasks recognize actual fixture')
  const opened=await readOwnVoicePermission(a.id,date(20))
@@ -89,6 +91,38 @@ test('isolated MySQL/HTTP voice permission: existing actual growth facts, closed
  await prisma.user.update({where:{id:b.id},data:{status:'MUTED'}})
  assert.equal((await readOwnVoicePermission(b.id,date(20))).seconds,0)
  await prisma.user.update({where:{id:b.id},data:{status:'ACTIVE'}})
+ // A settled outage replay must restore only the voice-derived state. It must
+ // never grant the first advanced entitlement or bypass an active sanction.
+ const c=await seed(new Date(date(20).getTime()-200*86400_000))
+ await history(c.id,120);for(let day=5;day<=19;day++)await tasks(c.id,day)
+ assert.equal((await readOwnVoicePermission(c.id,date(20))).seconds,60)
+ assert.equal((await readOwnVoicePermission(c.id,date(22))).unrepairedDays,2)
+ for(const day of [22,23])await tasks(c.id,day)
+ const cBefore=await readOwnVoicePermission(c.id,date(24));assert.deepEqual([cBefore.seconds,cBefore.recoveryRequired,cBefore.recoveryProgress],[15,6,2])
+ const originalFacts=await snapshot(c.id)
+ const adminSession=await prisma.mobileAuthSession.create({data:{userId:admin.id,refreshTokenHash:randomBytes(32).toString('hex'),expiresAt:new Date(Date.now()+900_000)}})
+ const adminToken=await createMobileAccessToken(admin.id,adminSession.id)
+ const ordinarySession=await prisma.mobileAuthSession.create({data:{userId:b.id,refreshTokenHash:randomBytes(32).toString('hex'),expiresAt:new Date(Date.now()+900_000)}})
+ const ordinaryToken=await createMobileAccessToken(b.id,ordinarySession.id)
+ const exemptionRoute=await import('../app/api/admin/voice-comments/exemptions/route')
+ const outage=(bearer:string,uid:number,day:number)=>exemptionRoute.POST(new Request('http://127.0.0.1/api/admin/voice-comments/exemptions',{method:'POST',headers:{authorization:'Bearer '+bearer,'content-type':'application/json',origin:'http://127.0.0.1'},body:JSON.stringify({dateKey:key(day),scope:'USER',uid,reason:'isolated real outage fixture',confirmation:'CONFIRM_VOICE_OUTAGE'})}))
+ assert.equal((await outage(ordinaryToken,c.uid,20)).status,403)
+ const firstOutage=await outage(adminToken,c.uid,20);assert.equal(firstOutage.status,201,await firstOutage.clone().text());const firstId=(await firstOutage.json()).data.id
+ assert.equal((await outage(adminToken,c.uid,20)).status,200)
+ const replay=await readOwnVoicePermission(c.id,date(24));assert.deepEqual([replay.seconds,replay.unrepairedDays,replay.recoveryRequired,replay.recoveryProgress],[15,1,3,2]);assert.deepEqual(await snapshot(c.id),originalFacts)
+ assert.equal((await prisma.voiceActivityExemptionApplication.findUniqueOrThrow({where:{exemptionId_userId:{exemptionId:firstId,userId:c.id}}})).status,'APPLIED')
+ await prisma.voicePermissionState.update({where:{userId:c.id},data:{penaltyPermanent:true,penaltyStartsAt:date(23),effectiveViolationCount:4}})
+ const secondOutage=await outage(adminToken,c.uid,21);assert.equal(secondOutage.status,201,await secondOutage.clone().text());const secondId=(await secondOutage.json()).data.id
+ const stillSanctioned=await readOwnVoicePermission(c.id,date(24));assert.deepEqual([stillSanctioned.seconds,stillSanctioned.advancedActive,stillSanctioned.unrepairedDays],[0,true,0]);assert.deepEqual(await snapshot(c.id),originalFacts)
+ await Promise.all([readOwnVoicePermission(c.id,date(24)),readOwnVoicePermission(c.id,date(24))]);assert.equal(await prisma.voiceActivityExemptionApplication.count({where:{userId:c.id,exemptionId:{in:[firstId,secondId]}}}),2)
+ // Corrupt only the isolated derived checkpoint's policy identity to prove
+ // a missing or incompatible historical rule cannot yield a fabricated correction.
+ await prisma.voiceActivityCheckpoint.update({where:{userId_dayKey:{userId:c.id,dayKey:key(22)}},data:{ruleHash:'a'.repeat(64)}})
+ const unverifiedOutage=await outage(adminToken,c.uid,23);assert.equal(unverifiedOutage.status,201);const unverifiedId=(await unverifiedOutage.json()).data.id
+ const unverified=await readOwnVoicePermission(c.id,date(24));assert.equal(unverified.historyEvidence,'EXEMPTION_UNVERIFIED');assert.equal(unverified.seconds,0);assert.equal((await prisma.voiceActivityExemptionApplication.findUniqueOrThrow({where:{exemptionId_userId:{exemptionId:unverifiedId,userId:c.id}}})).status,'UNVERIFIED');assert.deepEqual(await snapshot(c.id),originalFacts)
+ const firstOnly=await outage(adminToken,b.uid,20);assert.equal(firstOnly.status,201);assert.equal((await readOwnVoicePermission(b.id,date(21))).advancedEverEarned,false)
+ assert.equal(await prisma.adminAction.count({where:{operationType:'VOICE_ACTIVITY_EXEMPTION',targetId:{in:[firstId,secondId]}}}),2)
+ console.log('Real voice-only outage API authorization, closed-day replay, exact recovery, idempotency, original source preservation and independent penalty verified')
  const session=await prisma.mobileAuthSession.create({data:{userId:a.id,refreshTokenHash:randomBytes(32).toString('hex'),expiresAt:new Date(Date.now()+900_000)}})
  const token=await createMobileAccessToken(a.id,session.id)
  let origin=''

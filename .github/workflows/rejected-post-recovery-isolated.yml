@@ -65,7 +65,7 @@ jobs:
           git show "$BASE_SHA:prisma/schema.prisma" > "$RUNNER_TEMP/rejected-base.prisma"
           pnpm exec prisma db push --skip-generate --schema "$RUNNER_TEMP/rejected-base.prisma"
           node ./node_modules/prisma/build/index.js migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$RUNNER_TEMP/rejected-base.prisma" --script > "$RUNNER_TEMP/rejected-before.sql"
-          for m in 20261216205900_add_post_rejection_retention 20261217115500_add_post_rejected_recovery_draft 20261217150000_add_rejected_post_full_recovery_snapshot 20261227030000_post_review_queue_event 20261227090000_avatar_frame_exclusive_series 20261227100000_topic_suggestion_v1 20261228010000_pharmacy_ranking_draw_order 20261228013000_pharmacy_ranking_projection 20261228023000_pharmacy_ranking_settlement 20261228041000_voice_comment_foundation 20261228044000_voice_comment_upload_leases; do
+          for m in 20261216205900_add_post_rejection_retention 20261217115500_add_post_rejected_recovery_draft 20261217150000_add_rejected_post_full_recovery_snapshot 20261227030000_post_review_queue_event 20261227090000_avatar_frame_exclusive_series 20261227100000_topic_suggestion_v1 20261228010000_pharmacy_ranking_draw_order 20261228013000_pharmacy_ranking_projection 20261228023000_pharmacy_ranking_settlement 20261228041000_voice_comment_foundation 20261228044000_voice_comment_upload_leases 20261228062000_voice_activity_checkpoints; do
             f="prisma/migrations/$m/migration.sql"
             if ! git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then
               docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pisolated-rejected-ci-only ecfc_rejection_schema_qa < "$f"

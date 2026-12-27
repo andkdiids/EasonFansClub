@@ -4,6 +4,7 @@ import { getBeijingDateKey,shiftBeijingDateKey } from '@/lib/beijing-time'
 import { getShanghaiWeekKey } from '@/lib/community-rewards'
 import { completedGrowthTaskDates } from '@/lib/growth-tasks/service'
 import { DEFAULT_VOICE_COMMENT_POLICY,parseVoiceCommentPolicy,voiceRules,type VoiceCommentPolicy } from '@/lib/voice-comment-config'
+import {voiceActivityRuleHash,seedVoiceActivityCheckpoint,restoreVoiceActivityForExemptions,persistClosedVoiceActivity} from '@/lib/voice-comment-exemptions'
 import { advanceVoiceActivity,evaluateVoiceActivityPair,longestConsecutiveCheckin,realTaskStreak,voiceLongQualification,voicePermission,type VoiceActivity,type VoicePenalty,type VoiceSeconds } from '@/lib/voice-comment-policy'
 
 const CONFIG_ID='VOICE_COMMENT_V1',MAX_CHECKIN_ROWS=50_000,MAX_REQUEST_ADVANCE_DAYS=35,RECENT_TASK_DAYS=35,MAX_TASK_WEEKS=10
@@ -14,7 +15,7 @@ type View={enabled:boolean;registeredDays:number;historicalLongestCheckin:number
 export class VoicePermissionError extends Error{constructor(readonly code:string,readonly status=403){super(code);this.name='VoicePermissionError'}}
 const daysBetween=(a:string,b:string)=>Math.round((Date.parse(b+'T00:00:00+08:00')-Date.parse(a+'T00:00:00+08:00'))/DATE_MS)
 export async function readVoiceCommentConfig(tx:Db):Promise<VoiceConfig>{
- if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1')return {enabled:false,activatedAt:null,version:1,policy:DEFAULT_VOICE_COMMENT_POLICY}
+ if((process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||process.env.VOICE_COMMENT_RELEASE_READY!=='1'))return {enabled:false,activatedAt:null,version:1,policy:DEFAULT_VOICE_COMMENT_POLICY}
  const record=await tx.voiceCommentConfig.findUnique({where:{id:CONFIG_ID}})
  if(!record)return {enabled:false,activatedAt:null,version:1,policy:DEFAULT_VOICE_COMMENT_POLICY}
  const policy=parseVoiceCommentPolicy(record.policy)
@@ -76,6 +77,13 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
   const launch=await taskDays(tx,userId,shiftBeijingDateKey(dayAtLaunch,-rules.firstAdvancedDays),dayAtLaunch,config.activatedAt,config.activatedAt)
   prevActivity=advanceVoiceActivity({previous:null,today:dayAtLaunch,completedKeys:launch.completedKeys.filter(day=>day<dayAtLaunch),coverageFrom:launch.coverageFrom,advancedLongQualified:launchGrowth.stage>=2,rules})
  }
+ const activityRuleHash=voiceActivityRuleHash(rules)
+ const launchDay=getBeijingDateKey(config.activatedAt),accountDay=getBeijingDateKey(user.createdAt),firstVoiceDay=launchDay>accountDay?launchDay:accountDay
+ // The initial launch anchor and all subsequent closed states are voice-only.
+ // Do not label a legacy checkpoint with a new policy if it was never recorded.
+ if(prevActivity&&!previous?.lastProcessedDay)await seedVoiceActivityCheckpoint(tx,userId,prevActivity,activityRuleHash)
+ const correction=await restoreVoiceActivityForExemptions(tx,userId,prevActivity,firstVoiceDay,activityRuleHash)
+ prevActivity=correction.previous
  const recentDays=mode==='view'||!previous?Math.max(RECENT_TASK_DAYS,rules.firstAdvancedDays):prevActivity?.everEarned||growth.stage<2?1:rules.firstAdvancedDays
  const recentFrom=shiftBeijingDateKey(today,-recentDays)
  const recent=await taskDays(tx,userId,recentFrom,today,now)
@@ -103,6 +111,8 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  }
  const pair=evaluateVoiceActivityPair({previous:prevActivity,today:evaluatedDay,completedKeys:workKeys,exemptKeys:syncing?waived.filter(day=>day<evaluatedDay):waived,coverageFrom:taskSource.coverageFrom,advancedLongQualified:growth.stage>=2,closedAdvancedLongQualified,rules})
  const closed=pair.closed,activity=syncing?closed:pair.current
+ await persistClosedVoiceActivity(tx,{userId,previous:prevActivity,closed,completedKeys:workKeys,exemptKeys:syncing?waived.filter(day=>day<evaluatedDay):waived,rules,ruleHash:activityRuleHash,firstDay:firstVoiceDay})
+ const exemptionUnverified=await tx.voiceActivityExemptionApplication.findFirst({where:{userId,status:'UNVERIFIED'},select:{exemptionId:true}})
  const admin=rules.adminExempt&&(user.role==='ADMIN'||user.role==='SUPER_ADMIN'),globallyBlocked=user.status!=='ACTIVE'||user.isDeleted
  const priorPenalty:VoicePenalty|null=previous?.penaltyStartsAt?{permanent:previous.penaltyPermanent,startsAt:previous.penaltyStartsAt,endsAt:previous.penaltyEndsAt,confirmedCount:previous.effectiveViolationCount}:null
  const expired=Boolean(priorPenalty&&!priorPenalty.permanent&&priorPenalty.endsAt&&priorPenalty.endsAt<=now)
@@ -112,7 +122,7 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  const data={registeredDays:growth.registrationDays,historicalLongestCheckin:longest,longQualificationSeconds:growth.highest,longQualificationStage:growth.stage,highestUnlockedSeconds:result.historicalMax,currentSeconds:result.actual,currentTaskStreak:mode==='send'&&previous?previous.currentTaskStreak:streak,taskStreakExact:mode==='send'&&previous?previous.taskStreakExact:exact,
   advancedEverEarned:activity.everEarned,advancedActive:activity.active,unrepairedDays:activity.unrepairedDays,recoveryProgress:activity.recoveryProgress,
   finalizedEverEarned:closed.everEarned,finalizedActive:closed.active,finalizedUnrepairedDays:closed.unrepairedDays,finalizedRecoveryProgress:closed.recoveryProgress,lastProcessedDay:closed.lastProcessedDay,
-  historyEvidence:syncing?'SYNCING':'VERIFIED',sourceCheckinCount:source._count._all,sourceCheckinLatest:source._max.createdAt,policyVersion:config.version,
+  historyEvidence:syncing?'SYNCING':exemptionUnverified?'EXEMPTION_UNVERIFIED':'VERIFIED',sourceCheckinCount:source._count._all,sourceCheckinLatest:source._max.createdAt,policyVersion:config.version,
   ...(expired?{penaltyStartsAt:null,penaltyEndsAt:null,penaltyPermanent:false}:{})}
  const prior=previous as unknown as Record<string,unknown>|null
  const changed=!prior||Object.entries(data).some(([key,value])=>{const old=prior[key];return value instanceof Date&&old instanceof Date?value.getTime()!==old.getTime():value!==old})
@@ -120,7 +130,7 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  {
   if(!expired&&!(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active)&&result.actual>(previous?.highestUnlockedSeconds??0))await notify(tx,userId,'voice:unlock:'+userId+':'+result.actual,'VOICE_PERMISSION_UNLOCKED',{seconds:result.actual},config.policy.noticeEnabled,now)
   if(previous?.finalizedActive&&!closed.active&&!syncing)await notify(tx,userId,'voice:loss:'+userId+':'+closed.lastProcessedDay,'VOICE_PERMISSION_DOWNGRADED',{seconds:result.actual,missing:activity.unrepairedDays},config.policy.noticeEnabled,now)
-  if(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active&&!syncing)await notify(tx,userId,'voice:restore:'+userId+':'+activity.lastProcessedDay,'VOICE_PERMISSION_RESTORED',{seconds:result.actual},config.policy.noticeEnabled,now)
+  if(previous?.advancedEverEarned&&!previous.advancedActive&&activity.active&&!syncing)await notify(tx,userId,'voice:restore:'+userId+':'+activity.lastProcessedDay,'VOICE_PERMISSION_RESTORED',{seconds:result.actual,viaOutage:correction.replaying,restricted:result.actual<30},config.policy.noticeEnabled,now)
   if(expired&&priorPenalty?.endsAt)await notify(tx,userId,'voice:expired:'+userId+':'+priorPenalty.endsAt.toISOString(),'VOICE_PENALTY_EXPIRED',{seconds:result.actual},config.policy.noticeEnabled,now)
  }
  const penaltyReason=penalty&&mode==='view'?(await tx.voiceRestrictionEvent.findFirst({where:{userId,kind:'CONFIRM',Case:{status:'CONFIRMED'}},orderBy:{ordinal:'desc'},select:{reason:true}}))?.reason??null:null

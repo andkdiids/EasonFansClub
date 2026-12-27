@@ -118,7 +118,7 @@ export function voiceAttachmentHash(input:AttachmentInput){
 /** Called only in the original Reply transaction after Post and sorted User
  * locks. Replays return the already committed reply, never new points or tasks. */
 export async function prepareVoiceAttachment(tx:Db,input:AttachmentInput,now:Date){
- if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1')throw new VoiceResourceError('VOICE_COMMENT_DISABLED',404)
+ if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||process.env.VOICE_COMMENT_RELEASE_READY!=='1')throw new VoiceResourceError('VOICE_COMMENT_DISABLED',404)
  await tx.$queryRaw`SELECT id FROM VoiceCommentResource WHERE id=${input.resourceId} FOR UPDATE`
  const resource=await tx.voiceCommentResource.findUnique({where:{id:input.resourceId}})
  if(!resource||resource.ownerId!==input.ownerId||resource.postId!==input.postId)throw new VoiceResourceError('VOICE_RESOURCE_NOT_FOUND',404)
@@ -157,7 +157,7 @@ export async function voiceAncestorsVisible(db:Db,postId:string,startId:string){
  return current===null
 }
 export async function resolveVoicePlayback(resourceId:string,viewer:{id:string;role:string},db:Db=prisma){
- if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||!isVoiceIdentifier(resourceId))throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
+ if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||process.env.VOICE_COMMENT_RELEASE_READY!=='1'||!isVoiceIdentifier(resourceId))throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
  const resource=await db.voiceCommentResource.findFirst({where:{id:resourceId,state:'ATTACHED',publicRevokedAt:null,replyId:{not:null},Reply:{is:{isDeleted:false,moderationStatus:'NORMAL',User:{status:'ACTIVE',isDeleted:false,Profile:{isNot:null}}}}},select:{id:true,replyId:true,originalReplyId:true,postId:true,storageKey:true,sha256:true,fileSize:true,mimeType:true,currentAttemptId:true}})
  if(!resource||!resource.replyId||resource.replyId!==resource.originalReplyId||!resource.currentAttemptId||!resource.storageKey||!resource.sha256||!resource.fileSize||resource.mimeType!=='audio/mp4')throw new VoiceResourceError('VOICE_AUDIO_NOT_FOUND',404)
  const post=await db.post.findFirst({where:{id:resource.postId,OR:[buildPublicPostWhere(),{authorId:viewer.id,visibility:'PRIVATE',isDeleted:false,concertShowId:null,status:'PUBLISHED',publicationStatus:'PUBLISHED',publishedAt:{not:null},moderationStatus:'APPROVED'},{...(viewer.role==='ADMIN'||viewer.role==='SUPER_ADMIN'?{visibility:'PRIVATE',isDeleted:false,concertShowId:null,status:'PUBLISHED',publicationStatus:'PUBLISHED',publishedAt:{not:null},moderationStatus:'APPROVED'}:{id:'__denied__'})}]},select:{id:true}})
@@ -188,7 +188,7 @@ export function voiceByteRange(header:string|null,size:number):{start:number;end
  * visibility checks, without fetching or signing any audio objects. */
 export async function voiceMetadataForVisibleReplies(db:Db,postId:string,replyIds:readonly string[],viewerId?:string|null){
  const result=new Map<string,VoiceMetadata>()
- if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||!viewerId||!replyIds.length)return result
+ if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||process.env.VOICE_COMMENT_RELEASE_READY!=='1'||!viewerId||!replyIds.length)return result
  const ids=[...new Set(replyIds)].slice(0,500)
  const resources=await db.voiceCommentResource.findMany({where:{postId,replyId:{in:ids},state:'ATTACHED',publicRevokedAt:null},select:{id:true,replyId:true,originalReplyId:true,durationMs:true,waveform:true,hasAudibleSignal:true}})
  if(!resources.length)return result

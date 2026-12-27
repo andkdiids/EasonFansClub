@@ -8,14 +8,14 @@ import {isDeploymentDbMaintenanceHeld} from '@/lib/deployment-db-maintenance-hol
 import {runUnlessDeploymentHeld} from '@/lib/instagram/worker-hold'
 const SWEEP_MS=10_000,PERMISSION_MS=60_000,txOpts={timeout:20_000,maxWait:3000}
 const failedUsers=new Map<string,number>()
-function enabled(){return process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'&&process.env.VOICE_COMMENT_WORKER_ENABLED==='1'}
+function enabled(){return process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'&&process.env.VOICE_COMMENT_WORKER_ENABLED==='1'&&process.env.VOICE_COMMENT_RELEASE_READY==='1'}
 function notice(event:{eventType:string;payload:unknown}){
  const p=event.payload&&typeof event.payload==='object'&&!Array.isArray(event.payload)?event.payload as Record<string,unknown>:{}
  const seconds=Number(p.seconds)||0,count=Number(p.count)||0
  switch(event.eventType){
   case 'VOICE_PERMISSION_UNLOCKED':return {title:'語音權限已解鎖',content:'你的語音評論最長時長已解鎖至 '+seconds+' 秒。'}
   case 'VOICE_PERMISSION_DOWNGRADED':return {title:'高級語音權限暫時鎖定',content:'每日任務已中斷，目前可發送最長 '+seconds+' 秒語音。'}
-  case 'VOICE_PERMISSION_RESTORED':return {title:'語音權限已恢復',content:'已連續完成恢復任務，你可發送最長 '+seconds+' 秒語音。'}
+  case 'VOICE_PERMISSION_RESTORED':return {title:p.restricted?'高級語音活躍資格已恢復':'語音權限已恢復',content:(p.viaOutage?'醫務部已按故障豁免重新核算活躍資格。':'已完成高級語音活躍資格恢復。')+(p.restricted?'目前仍受帳號或語音處罰限制。':'你可發送最長 '+seconds+' 秒語音。')}
   case 'VOICE_REPORT_SUBMITTED':return {title:'已收到語音舉報',content:'已收到你的舉報，醫務部將進行審核。'}
   case 'VOICE_REPORT_CONFIRMED':return {title:'語音舉報審核結果',content:'你舉報的語音已確認違規，醫務部已按規則處理。'}
   case 'VOICE_REPORT_DISMISSED':return {title:'語音舉報審核結果',content:'本次語音舉報經人工審核不成立。'}
@@ -79,7 +79,18 @@ async function reconcilePermissions(now:Date){
  if(!config.enabled)return
  const closed=shiftBeijingDateKey(getBeijingDateKey(now),-1)
  for(const [id,until] of failedUsers)if(until<=now.getTime())failedUsers.delete(id)
- const candidates=await prisma.user.findMany({where:{status:{in:['ACTIVE','MUTED','BANNED']},isDeleted:false,id:{notIn:[...failedUsers.keys()].slice(0,500)},Profile:{isNot:null},OR:[{VoicePermissionState:null},{VoicePermissionState:{is:{OR:[{lastProcessedDay:null},{lastProcessedDay:{lt:closed}},{penaltyPermanent:false,penaltyEndsAt:{lte:now}}]}}}]},select:{id:true},orderBy:{id:'asc'},take:16})
+ const excluded=[...failedUsers.keys()].slice(0,500)
+ const retired: {id:string}[]=[]
+ // Outage corrections may be submitted after the daily cursor was already
+ // finalized. Bound this additional scan, leaving normal daily reconciliation
+ // at least eight slots and retaining request-time correction as authority.
+ const outages=await prisma.voiceActivityExemption.findMany({where:{revokedAt:null,dateKey:{lte:closed}},orderBy:[{createdAt:'desc'},{id:'desc'}],take:16,select:{id:true,userId:true,dateKey:true}})
+ for(const outage of outages){
+  if(retired.length>=8)break
+  const rows=await prisma.user.findMany({where:{status:{in:['ACTIVE','MUTED','BANNED']},isDeleted:false,createdAt:{lt:new Date(shiftBeijingDateKey(outage.dateKey,1)+'T00:00:00+08:00')},id:{...(outage.userId?{equals:outage.userId}:{}),notIn:[...excluded,...retired.map(x=>x.id)]},VoicePermissionState:{is:{lastProcessedDay:{gte:outage.dateKey}}},VoiceActivityExemptionApplications:{none:{exemptionId:outage.id}}},select:{id:true},orderBy:{id:'asc'},take:8-retired.length})
+  retired.push(...rows)
+ }
+ const candidates=[...retired,...await prisma.user.findMany({where:{status:{in:['ACTIVE','MUTED','BANNED']},isDeleted:false,id:{notIn:[...excluded,...retired.map(x=>x.id)]},Profile:{isNot:null},OR:[{VoicePermissionState:null},{VoicePermissionState:{is:{OR:[{lastProcessedDay:null},{lastProcessedDay:{lt:closed}},{penaltyPermanent:false,penaltyEndsAt:{lte:now}}]}}}]},select:{id:true},orderBy:{id:'asc'},take:16-retired.length})]
  for(const row of candidates){if(isDeploymentDbMaintenanceHeld())break;try{await readOwnVoicePermission(row.id,now)}catch{if(failedUsers.size<500)failedUsers.set(row.id,now.getTime()+5*60_000)}}
 }
 export function startVoiceCommentWorker(){

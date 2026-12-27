@@ -5908,6 +5908,8 @@ model User {
   CantoneseQuestionProgress                               CantoneseLearnerQuestionProgress[]
 
   VoicePermissionState VoicePermissionState?
+  VoiceActivityCheckpoints VoiceActivityCheckpoint[]
+  VoiceActivityExemptionApplications VoiceActivityExemptionApplication[]
 
   @@index([createdAt])
   @@index([email])
@@ -9254,8 +9256,39 @@ model VoiceActivityExemption {
   revokedById String?
   revokeReason String?  @db.Text
 
+  applications VoiceActivityExemptionApplication[]
+
   @@unique([dateKey, scopeKey])
   @@index([userId, dateKey, revokedAt])
+}
+
+// Closed, voice-only activity snapshots make a later outage exemption replayable without rewriting original task facts.
+model VoiceActivityCheckpoint {
+  userId           String
+  dayKey           String @db.Char(10)
+  ruleHash         String @db.Char(64)
+  everEarned       Boolean
+  active           Boolean
+  unrepairedDays   Int
+  recoveryProgress Int
+  updatedAt        DateTime @updatedAt
+  User             User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, dayKey])
+}
+
+// Immutable outcome of applying a specific outage to one account. A pending replay is not a success.
+model VoiceActivityExemptionApplication {
+  exemptionId   String
+  userId        String
+  status        String @db.VarChar(24)
+  reason        String? @db.VarChar(80)
+  evaluatedAt   DateTime @default(now())
+  Exemption     VoiceActivityExemption @relation(fields: [exemptionId], references: [id], onDelete: Restrict)
+  User          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([exemptionId, userId])
+  @@index([userId, status])
 }
 
 // Idempotency keys survive retries, workers and account switches.
