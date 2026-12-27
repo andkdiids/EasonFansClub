@@ -64,7 +64,8 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  const sameKnown=previous!==null&&previous.sourceCheckinCount===source._count._all&&previous.sourceCheckinLatest?.getTime()===source._max.createdAt?.getTime()
  const longest=sameKnown?priorLongest:longestConsecutiveCheckin(await originalCheckinKeys(tx,userId),today,priorLongest)
  const measured=voiceLongQualification(user.createdAt,now,longest,rules)
- const retainedStage=Math.max(measured.stage,previous?.longQualificationStage??0)
+ const qualifiedPrior=previous?.historyEvidence==='PRELAUNCH_VERIFIED'?null:previous
+ const retainedStage=Math.max(measured.stage,qualifiedPrior?.longQualificationStage??0)
  if(retainedStage>4)throw new VoicePermissionError('VOICE_LONG_STAGE_INVALID',503)
  const growth={...measured,stage:retainedStage,highest:(retainedStage?rules.stages[retainedStage-1].seconds:0) as VoiceSeconds}
  let prevActivity=previousActivity(previous)
@@ -103,11 +104,11 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  const waived=await exemptions(tx,userId,taskSource.coverageFrom,evaluatedDay)
  const todayStart=new Date(today+'T00:00:00+08:00')
  let closedAdvancedLongQualified=Boolean(prevActivity?.everEarned)
- if(!closedAdvancedLongQualified&&previous&&previous.updatedAt<todayStart&&previous.longQualificationStage>=2)closedAdvancedLongQualified=true
+ if(!closedAdvancedLongQualified&&qualifiedPrior&&qualifiedPrior.updatedAt<todayStart&&qualifiedPrior.longQualificationStage>=2)closedAdvancedLongQualified=true
  if(!closedAdvancedLongQualified&&growth.stage>=2&&user.createdAt<todayStart){
   const closedNow=new Date(todayStart.getTime()-1)
-  const closedLongest=longestConsecutiveCheckin(await originalCheckinKeys(tx,userId,todayStart),shiftBeijingDateKey(today,-1),previous&&previous.updatedAt<todayStart?previous.historicalLongestCheckin:0)
-  closedAdvancedLongQualified=voiceLongQualification(user.createdAt,closedNow,closedLongest,rules).stage>=2||Boolean(previous&&previous.updatedAt<todayStart&&previous.longQualificationStage>=2)
+  const closedLongest=longestConsecutiveCheckin(await originalCheckinKeys(tx,userId,todayStart),shiftBeijingDateKey(today,-1),qualifiedPrior&&qualifiedPrior.updatedAt<todayStart?qualifiedPrior.historicalLongestCheckin:0)
+  closedAdvancedLongQualified=voiceLongQualification(user.createdAt,closedNow,closedLongest,rules).stage>=2||Boolean(qualifiedPrior&&qualifiedPrior.updatedAt<todayStart&&qualifiedPrior.longQualificationStage>=2)
  }
  const pair=evaluateVoiceActivityPair({previous:prevActivity,today:evaluatedDay,completedKeys:workKeys,exemptKeys:syncing?waived.filter(day=>day<evaluatedDay):waived,coverageFrom:taskSource.coverageFrom,advancedLongQualified:growth.stage>=2,closedAdvancedLongQualified,rules})
  const closed=pair.closed,activity=syncing?closed:pair.current
@@ -119,7 +120,7 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
  const penalty=expired?null:priorPenalty
  const effectiveActivity=syncing?{...activity,active:false}:activity
  const result=voicePermission({now,longQualification:growth.highest,activity:effectiveActivity,admin,globallyBlocked,penalty,historicalMax:(previous?.highestUnlockedSeconds??0) as VoiceSeconds,rules})
- const data={registeredDays:growth.registrationDays,historicalLongestCheckin:longest,longQualificationSeconds:growth.highest,longQualificationStage:growth.stage,highestUnlockedSeconds:result.historicalMax,currentSeconds:result.actual,currentTaskStreak:mode==='send'&&previous?previous.currentTaskStreak:streak,taskStreakExact:mode==='send'&&previous?previous.taskStreakExact:exact,
+ const data={registeredDays:growth.registrationDays,historicalLongestCheckin:longest,longQualificationSeconds:growth.highest,longQualificationStage:growth.stage,highestUnlockedSeconds:result.historicalMax,currentSeconds:result.actual,currentTaskStreak:mode==='send'&&qualifiedPrior?qualifiedPrior.currentTaskStreak:streak,taskStreakExact:mode==='send'&&qualifiedPrior?qualifiedPrior.taskStreakExact:exact,
   advancedEverEarned:activity.everEarned,advancedActive:activity.active,unrepairedDays:activity.unrepairedDays,recoveryProgress:activity.recoveryProgress,
   finalizedEverEarned:closed.everEarned,finalizedActive:closed.active,finalizedUnrepairedDays:closed.unrepairedDays,finalizedRecoveryProgress:closed.recoveryProgress,lastProcessedDay:closed.lastProcessedDay,
   historyEvidence:syncing?'SYNCING':exemptionUnverified?'EXEMPTION_UNVERIFIED':'VERIFIED',sourceCheckinCount:source._count._all,sourceCheckinLatest:source._max.createdAt,policyVersion:config.version,
@@ -146,4 +147,63 @@ export async function requireVoiceCommentInTransaction(tx:Db,userId:string,actua
  if(!Number.isSafeInteger(actualDurationMs)||actualDurationMs<1000||actualDurationMs>60_000||actualDurationMs>permission.seconds*1000)throw new VoicePermissionError('VOICE_COMMENT_DURATION_LIMIT',400)
  if(options.nested&&!permission.nestedReplyEnabled||options.hasText&&!permission.textWithVoiceEnabled)throw new VoicePermissionError('VOICE_COMMENT_VARIANT_DISABLED')
  return permission
+}
+
+/** Offline first-launch preparation only. Evidence is derived from the actual
+ * existing sources; this does not unlock, establish a finalized day, emit a
+ * notice, or alter the original checkin/task/fee/reward records. On activation
+ * the authority above recomputes against the real first activation timestamp.
+ * The official runner must hold the existing release maintenance lock. */
+async function requirePrelaunchVoiceHistory(tx:Db){
+ const flags=['VOICE_COMMENT_RUNTIME_ENABLED','VOICE_COMMENT_WORKER_ENABLED','VOICE_COMMENT_RELEASE_READY','VOICE_COMMENT_TRANSCRIPTION_READY']
+ if(flags.some(key=>process.env[key]!=='0'))throw new VoicePermissionError('VOICE_HISTORY_REQUIRES_DARK_RELEASE',409)
+ const config=await tx.voiceCommentConfig.findUnique({where:{id:CONFIG_ID}})
+ if(config?.enabled||config?.activatedAt)throw new VoicePermissionError('VOICE_HISTORY_ALREADY_ACTIVATED',409)
+ return {policy:config?parseVoiceCommentPolicy(config.policy):DEFAULT_VOICE_COMMENT_POLICY,version:config?.version??0}
+}
+const historyScope=(now:Date)=>({isDeleted:false,status:{in:['ACTIVE','MUTED','BANNED'] as ('ACTIVE'|'MUTED'|'BANNED')[]},createdAt:{lte:now}})
+export async function inspectPrelaunchVoiceHistory(now=new Date()){
+ return prisma.$transaction(async tx=>{
+  await requirePrelaunchVoiceHistory(tx)
+  const scope=historyScope(now)
+  const [eligible,prepared,missing,other,notices]=await Promise.all([
+   tx.user.count({where:scope}),
+   tx.user.count({where:{...scope,VoicePermissionState:{is:{historyEvidence:'PRELAUNCH_VERIFIED',lastProcessedDay:null,currentSeconds:0,highestUnlockedSeconds:0,advancedEverEarned:false}}}}),
+   tx.user.count({where:{...scope,VoicePermissionState:null}}),
+   tx.voicePermissionState.count({where:{historyEvidence:{not:'PRELAUNCH_VERIFIED'}}}),
+   tx.voiceNoticeOutbox.count(),
+  ])
+  return {eligible,prepared,missing,other,notices,consistent:prepared+missing===eligible&&other===0&&notices===0}
+ })
+}
+export async function preparePrelaunchVoiceHistoryBatch(limit:number,now=new Date()){
+ if(process.env.VOICE_HISTORY_BOOTSTRAP_APPROVED!=='1'||!Number.isSafeInteger(limit)||limit<1||limit>50)throw new VoicePermissionError('VOICE_HISTORY_BATCH_NOT_APPROVED',409)
+ const before=await inspectPrelaunchVoiceHistory(now)
+ if(!before.consistent)throw new VoicePermissionError('VOICE_HISTORY_UNEXPECTED_STATE',409)
+ const candidates=await prisma.user.findMany({where:{...historyScope(now),VoicePermissionState:null},orderBy:{id:'asc'},take:limit,select:{id:true}})
+ let prepared=0,skipped=0
+ for(const {id:userId} of candidates){
+  const changed=await prisma.$transaction(async tx=>{
+   await tx.$queryRaw`SELECT id FROM User WHERE id=${userId} FOR UPDATE`
+   const config=await requirePrelaunchVoiceHistory(tx)
+   const user=await tx.user.findFirst({where:{id:userId,...historyScope(now)},select:{createdAt:true}})
+   if(!user||await tx.voicePermissionState.findUnique({where:{userId},select:{userId:true}}))return false
+   const today=getBeijingDateKey(now),rules=voiceRules(config.policy,true)
+   const dates=await originalCheckinKeys(tx,userId,now)
+   const source=await tx.checkIn.aggregate({where:{userId,createdAt:{lt:now}},_count:{_all:true},_max:{createdAt:true}})
+   if(source._count._all!==dates.length)throw new VoicePermissionError('VOICE_HISTORY_SOURCE_CHANGED',409)
+   const longest=longestConsecutiveCheckin(dates,today)
+   const qualification=voiceLongQualification(user.createdAt,now,longest,rules)
+   const real=await taskDays(tx,userId,shiftBeijingDateKey(today,-Math.max(RECENT_TASK_DAYS,rules.firstAdvancedDays)),today,now,now)
+   const streak=realTaskStreak(real.completedKeys,today)
+   const anchor=real.completedKeys.includes(today)?today:shiftBeijingDateKey(today,-1)
+   const exact=streak<daysBetween(real.coverageFrom,anchor)+1||real.coverageFrom<=getBeijingDateKey(user.createdAt)
+   await tx.voicePermissionState.create({data:{userId,registeredDays:qualification.registrationDays,historicalLongestCheckin:longest,longQualificationStage:qualification.stage,longQualificationSeconds:qualification.highest,currentTaskStreak:streak,taskStreakExact:exact,historyEvidence:'PRELAUNCH_VERIFIED',sourceCheckinCount:source._count._all,sourceCheckinLatest:source._max.createdAt,policyVersion:config.version||1}})
+   return true
+  },{maxWait:1000,timeout:10_000})
+  if(changed)prepared++;else skipped++
+ }
+ const after=await inspectPrelaunchVoiceHistory(now)
+ if(!after.consistent)throw new VoicePermissionError('VOICE_HISTORY_UNEXPECTED_STATE',409)
+ return {batchPrepared:prepared,skipped,...after}
 }
