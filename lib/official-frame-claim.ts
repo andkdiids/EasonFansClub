@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { AvatarFrameSeriesError, lockSeriesFrame, selectSeriesFrame, type SeriesConfirmation } from '@/lib/avatar-frame-series'
 import { avatarFrameGrantKey, grantAvatarFrameWithDb } from '@/lib/avatar-frame-service'
 import { resolveAvatarFrameExpiry } from '@/lib/avatar-frame'
 import { withFrameTransactionRetry } from '@/lib/avatar-frame-market'
@@ -14,7 +15,7 @@ export class OfficialFrameClaimError extends Error {
 }
 const scope = 'official-avatar-frame:v1'
 type FrameVersion = { officialOffer: Prisma.JsonValue | null; defaultValidityType: string; defaultValidityDays: number | null; defaultExpiresAt: Date | null }
-type Claim = { userId: string; frameId: string; trigger: 'manual' | 'automatic'; expectedPoints?: number }
+type Claim = { userId: string; frameId: string; trigger: 'manual' | 'automatic'; expectedPoints?: number; seriesConfirmation?: SeriesConfirmation }
 
 /** Shared by the authenticated claim endpoint and server-only automation. */
 export async function claimOfficialAvatarFrame(input: Claim, options: { db?: PrismaClient; clock?: () => Date; assertFrameVersion?: (frame: FrameVersion) => boolean } = {}) {
@@ -25,7 +26,8 @@ export async function claimOfficialAvatarFrame(input: Claim, options: { db?: Pri
     if (!users.length) throw new OfficialFrameClaimError('USER_NOT_FOUND', 404)
     const user = await tx.user.findUniqueOrThrow({ where: { id: input.userId }, select: { status: true, isDeleted: true } })
     if (user.status !== 'ACTIVE' || user.isDeleted) throw new OfficialFrameClaimError('ACCOUNT_UNAVAILABLE', 403)
-    await tx.$queryRaw`SELECT id FROM AvatarFrame WHERE id = ${input.frameId} FOR UPDATE`
+    const membership = await lockSeriesFrame(tx, input.frameId)
+    if (!membership) throw new OfficialFrameClaimError('OFFER_NOT_FOUND', 404)
     const frame = await tx.avatarFrame.findUnique({
       where: { id: input.frameId },
       select: { id: true, name: true, imageUrl: true, status: true, officialOffer: true,
@@ -33,6 +35,15 @@ export async function claimOfficialAvatarFrame(input: Claim, options: { db?: Pri
         MarketProduct: { select: { id: true } } },
     })
     if (!frame || frame.MarketProduct) throw new OfficialFrameClaimError('OFFER_NOT_FOUND', 404)
+    if (membership.seriesId) {
+      try {
+        const prior = await selectSeriesFrame(tx, input.userId, frame.id, membership.seriesId, input.seriesConfirmation, input.trigger)
+        if (prior) return prior
+      } catch (error) {
+        if (error instanceof AvatarFrameSeriesError) throw new OfficialFrameClaimError(error.code, error.status)
+        throw error
+      }
+    } else if (input.seriesConfirmation) throw new OfficialFrameClaimError('SERIES_CHANGED')
     const now = options.clock?.() ?? new Date()
     const grantKey = avatarFrameGrantKey({ userId: input.userId, avatarFrameId: frame.id, scope })
     const existing = await tx.userAvatarFrame.findUnique({ where: { grantKey }, select: { id: true, expiresAt: true, status: true } })

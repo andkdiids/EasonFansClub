@@ -173,7 +173,7 @@ test('official workflow and existing deploy lock protect both activation stages;
   assert.match(current, /deploy_post_review_record_transition_allowed "\$post_review_previous" "\$post_review_candidate" "\$db_mode"/)
   const proof = current.indexOf('scripts/check-post-review-record-activation.ts')
   assert.ok(proof > 0 && proof < current.indexOf('packet_http_initial_drain_in_progress=true'))
-  assert.match(current, /\.\.\.postReviewFlags,\s*NODE_ENV:/)
+  assert.match(current, /\.\.\.app\.env,[\s\S]*?\.\.\.postReviewFlags,\s*MATERIAL_REDEMPTION_POPUP_ENABLED: materialReminder,\s*NODE_ENV: 'production',/)
   assert.match(current, /deploy_post_review_proc_matches "\$pm2_pid" "\$post_review_target"/)
   assert.match(current, /deploy_post_review_dump_matches "\$app_name" "\$post_review_target"/)
   assert.match(current, /reload_release_processes[\s\S]*?deploy_post_review_live_flags_match "\$post_review_target"[\s\S]*?deploy_post_review_dump_matches instagram-sync-worker/)

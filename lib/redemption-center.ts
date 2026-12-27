@@ -121,11 +121,11 @@ export async function resolveBadgeSnapshot(badgeId: string) {
 export async function resolveAvatarFrameSnapshot(id: string, db: Prisma.TransactionClient = prisma) {
   const frame = await db.avatarFrame.findUnique({
     where: { id },
-    select: { id: true, name: true, imageUrl: true, status: true, officialOffer: true,
+    select: { id: true, name: true, imageUrl: true, status: true, seriesId: true, officialOffer: true,
       defaultValidityType: true, defaultValidityDays: true, defaultExpiresAt: true, MarketProduct: { select: { id: true } } },
   })
   const offer = officialFrameOfferSchema.safeParse(frame?.officialOffer)
-  if (!frame || frame.status !== 'ACTIVE' || frame.MarketProduct || !offer.success ||
+  if (!frame || frame.status !== 'ACTIVE' || frame.seriesId || frame.MarketProduct || !offer.success ||
       !offer.data.enabled || offer.data.mode !== 'REDEMPTION_CODE') return null
   return { frame, offer: offer.data }
 }

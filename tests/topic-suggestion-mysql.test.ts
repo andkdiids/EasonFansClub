@@ -3,11 +3,46 @@ import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 
+test('dark gate denies real authenticated GET and POST while retaining middleware anonymous 401 and zero records',{
+  skip:process.env.TOPIC_SUGGESTION_DARK_QA!=='1',timeout:120000,
+},async()=>{
+  assert.equal(process.env.TOPIC_SUGGESTION_ENABLED,'0')
+  const url=process.env.DATABASE_URL!
+  assert.equal(new URL(url).hostname,'127.0.0.1')
+  assert.equal(new URL(url).port,'33392')
+  assert.equal(new URL(url).pathname,'/ecfc_topic_suggestion_qa')
+  const db=new PrismaClient({datasourceUrl:url})
+  const {createSessionToken,authCookieName}=await import('../lib/auth')
+  const origin='http://127.0.0.1:32221'
+  const paths=['/api/admin/topic-suggestions','/api/topic-suggestions/dark-test-activity']
+  try{
+    const before=await db.topicSuggestionProgram.count()
+    const activitiesBefore=await db.activity.count()
+    const sectionsBefore=await db.topicSuggestionSection.count()
+    const tag='dark-qa-'+randomUUID()
+    const admin=await db.user.create({data:{username:tag,usernameNormalized:tag,nickname:'Dark fixture',passwordHash:'fixture-only',role:'SUPER_ADMIN',Profile:{create:{displayName:'Dark fixture'}}}})
+    const headers={Cookie:authCookieName+'='+await createSessionToken(admin),Origin:origin,'Content-Type':'application/json'}
+    for(const path of paths){
+      assert.equal((await fetch(origin+path)).status,401)
+      for(const method of ['GET','POST']){
+        const response=await fetch(origin+path,{method,headers,...(method==='POST'?{body:JSON.stringify({title:'Dark must not create',description:'Fixture only'})}:{})})
+        assert.equal(response.status,404)
+        assert.equal((await response.json()).code,'SUGGESTIONS_DISABLED')
+      }
+    }
+    assert.equal(await db.topicSuggestionProgram.count(),before)
+    assert.equal(await db.activity.count(),activitiesBefore)
+    assert.equal(await db.topicSuggestionSection.count(),sectionsBefore)
+    assert.equal(await db.topicSuggestionSubmission.count(),0)
+  }finally{await db.$disconnect()}
+})
+
 test('isolated real MySQL and authenticated HTTP: private proposals, independent snapshots, atomic concurrent awards and old platform compatibility',{
-  skip:process.env.TOPIC_SUGGESTION_QA!=='1',timeout:240000,
+  skip:process.env.TOPIC_SUGGESTION_QA!=='1'||process.env.TOPIC_SUGGESTION_DARK_QA==='1',timeout:240000,
 },async()=>{
   const url=process.env.DATABASE_URL!
   assert.equal(new URL(url).hostname,'127.0.0.1')
+  assert.equal(new URL(url).port,'33392')
   assert.equal(new URL(url).pathname,'/ecfc_topic_suggestion_qa')
   const db=new PrismaClient({datasourceUrl:url})
   const {createSessionToken,authCookieName}=await import('../lib/auth')

@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$DATABASE_URL" = 'mysql://root:topic-suggestion-fixture@127.0.0.1:33392/ecfc_topic_suggestion_qa'
-          git show '232b1682faa31bd8103f149e6530d30a7c58a286:prisma/schema.prisma' > "$RUNNER_TEMP/topic-suggestion-base.prisma"
+          git show 'f62f24f93202c6ce5cd30cb55a5e3a53dd57a671:prisma/schema.prisma' > "$RUNNER_TEMP/topic-suggestion-base.prisma"
           pnpm exec prisma db push --schema "$RUNNER_TEMP/topic-suggestion-base.prisma" --skip-generate
           pnpm exec prisma db execute --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma generate
@@ -58,7 +58,8 @@ jobs:
           TOPIC_SUGGESTION_ENABLED=0 node --max-old-space-size=4096 node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 32221 > "$RUNNER_TEMP/topic-suggestion-dark.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          node -e 'void(async()=>{for(let i=0;i<90;i++){try{const r=await fetch("http://127.0.0.1:32221/api/admin/topic-suggestions",{signal:AbortSignal.timeout(5000)});if(r.status===404&&(await r.json()).code==="SUGGESTIONS_DISABLED")return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error("DARK_HTTP_NOT_READY")})().catch(e=>{console.error(e.message);process.exitCode=1})'
+          node -e 'void(async()=>{for(let i=0;i<90;i++){try{const r=await fetch("http://127.0.0.1:32221/api/admin/topic-suggestions",{signal:AbortSignal.timeout(5000)});if(r.status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error("DARK_HTTP_NOT_READY")})().catch(e=>{console.error(e.message);process.exitCode=1})'
+          TOPIC_SUGGESTION_DARK_QA=1 TOPIC_SUGGESTION_ENABLED=0 pnpm exec tsx --test tests/topic-suggestion-mysql.test.ts
       - name: Actual authenticated HTTP and atomic suggestion approvals
         env:
           TOPIC_SUGGESTION_ENABLED: '1'

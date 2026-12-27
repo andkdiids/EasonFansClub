@@ -35,7 +35,7 @@ export async function purchaseFrame(input:PurchaseInput, options:{db?:PrismaClie
     if(previous){if(previous.productId!==input.productId||previous.durationDays!==input.durationDays)throw new FrameMarketError('IDEMPOTENCY_CONFLICT');if(input.expectedRuleVersion!==undefined){const bound=await tx.frameMarketRule.findUniqueOrThrow({where:{id:previous.ruleId},select:{version:true}});if(bound.version!==input.expectedRuleVersion)throw new FrameMarketError('IDEMPOTENCY_CONFLICT')}return {exchange:previous,duplicate:true}}
     await tx.$queryRaw`SELECT id FROM FrameMarketProduct WHERE id=${input.productId} FOR UPDATE`
     const product=await tx.frameMarketProduct.findUnique({where:{id:input.productId},include:{AvatarFrame:true,Creator:{select:{status:true,isDeleted:true}}}})
-    if(!product||!product.listed||product.violationDisabled||product.AvatarFrame.status!=='ACTIVE')throw new FrameMarketError('PRODUCT_UNAVAILABLE')
+    if(!product||!product.listed||product.violationDisabled||product.AvatarFrame.seriesId||product.AvatarFrame.status!=='ACTIVE')throw new FrameMarketError('PRODUCT_UNAVAILABLE')
     if(product.creatorId!==preflight.creatorId)throw new FrameMarketError('PRODUCT_CHANGED')
     if(product.creatorId===input.buyerId)throw new FrameMarketError('CREATOR_ALREADY_OWNS')
     const buyer=await tx.user.findUniqueOrThrow({where:{id:input.buyerId},select:{status:true,isDeleted:true}})

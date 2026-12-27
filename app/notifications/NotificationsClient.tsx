@@ -1407,7 +1407,7 @@ export function NotificationsClient({
                 <SafeAvatar src={item.actorAvatarUrl} name={item.actorName || item.title} uid={item.actorUid} className="h-full w-full" textClassName="text-xs" />
               </span>
             )}
-            {!systemLike && !isBirthday ? (
+            {!systemLike && !isBirthday && category !== 'like' ? (
               <span className="absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full border-2 border-white bg-sky-100 text-[10px] font-black text-brand-700">
                 {typeIcon[category] || 'i'}
               </span>
@@ -1416,6 +1416,7 @@ export function NotificationsClient({
           </div>
 
           <div className="notification-content min-w-0">
+            <div className="notification-message">
             <h2 className={`notification-title mt-0.5 break-words ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>
               {unreadLabel ? <span className="notification-unread-dot" role="img" aria-label={unreadLabel} /> : null}
               {titleContent}
@@ -1430,10 +1431,14 @@ export function NotificationsClient({
             ) : null}
             {item.activityTitle ? <p className="mt-1 text-xs font-black text-violet-700">活动：{item.activityTitle}</p> : null}
             {item.imageUrl ? <div className="mt-2 max-w-full" onClick={(event) => event.stopPropagation()}><ImageViewer src={item.imageUrl} alt={`${isGlobalPointsGrant ? '挂号费发放' : item.activityTitle || '活动'}通知图片`} imageClassName="max-h-40 w-full rounded-lg object-contain" buttonClassName="block max-w-full cursor-zoom-in overflow-hidden rounded-lg bg-slate-50 text-left" /></div> : null}
+            </div>
             <div className="notification-meta">
+              <div className="notification-meta-info">
               <time className="notification-time">{formatTime(protectedReview && item.postReviewUpdatedAt ? item.postReviewUpdatedAt : item.createdAt)}</time>
               {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel && !protectedReview ? <span className="notification-source-label">{displayLabel}</span> : null}
               {item.actorRole ? <span className="notification-source-label"><strong>{item.actorName || '私家E院'}</strong> {item.actorRole}</span> : null}
+              </div>
+              <div className="notification-meta-actions">
               {smartEntry?.action === 'dock' ? (
               <button
                 type="button"
@@ -1495,6 +1500,7 @@ export function NotificationsClient({
                     <span>{item.replyLikeState?.likeCount ?? 0}</span>
                   </button>
                 ) : null}
+              </div>
               </div>
             </div>
           </div>
@@ -1628,7 +1634,8 @@ export function NotificationsClient({
       </div>
         <button type="button" className="notification-dock-shortcut" aria-label="打开活跃症窗口"
           onClick={() => window.dispatchEvent(new Event('friend-dock:open'))}>
-          活跃症{dockUnread !== null && dockUnread > 0 ? <b>{dockUnread > 99 ? '99+' : dockUnread}</b> : null}
+          <svg className="notification-dock-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 4a4 4 0 0 1 0 8m4 9v-2a4 4 0 0 0-3-3.9"/><circle cx="10" cy="8" r="4"/></svg>
+          <span className="notification-dock-label">活跃症</span>{dockUnread !== null && dockUnread > 0 ? <b>{dockUnread > 99 ? '99+' : dockUnread}</b> : null}
         </button>
       </div>
 
