@@ -35,6 +35,16 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     db.notification.create({data:{recipientId:peer.id,type:'SYSTEM',title:'older unread',createdAt:new Date(Date.now()-60000)}}),
     db.notification.create({data:{recipientId:peer.id,type:'SYSTEM',title:'newer read',createdAt:new Date(Date.now()-30000),isRead:true,readAt:new Date()}}),
   ])
+  // Exercise real SQL NULL semantics with both ordinary and classified rows.
+  const [peerAdmin,peerActivity,peerBirthday,peerDuel,peerGreeting,peerFeedback,peerRestricted]=await Promise.all([
+    db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'ordinary admin result',link:'/posts/fixture'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'ACTIVITY',title:'linkless activity'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'BIRTHDAY_GREETING',title:'linkless birthday'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'ACTIVITY',title:'duel application',link:'/games/guess-song/duel/fixture'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'BIRTHDAY_GREETING',title:'birthday application',link:'/user/1234'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'legacy feedback',key:'feedback-new:'+tag}}),
+    db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'restricted review',key:'concert-review:'+tag,link:'/admin/music/concerts/contributions'}}),
+  ])
   const [broadcast,update]=await Promise.all([
     db.systemNotification.create({data:{createdById:owner.id,title:'fixture broadcast',content:'fixture',type:'SYSTEM'}}),
     db.systemNotification.create({data:{createdById:owner.id,title:'fixture version',content:'fixture',type:'UPDATE'}}),
@@ -88,6 +98,28 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     assert.ok(timePage.items.some((x:{id:string})=>x.id===peerOlder.id))
     assert.equal(timePage.items.some((x:{id:string})=>x.id===ownNotice.id),false)
     assert.equal(timePage.total,timePage.items.length)
+    assert.equal(timePage.total,6)
+    const expectedIds=[peerNewer.id,peerOlder.id,peerAdmin.id,peerActivity.id,peerBirthday.id,broadcast.id].sort()
+    assert.deepEqual(timePage.items.map((x:{id:string})=>x.id).sort(),expectedIds)
+    assert.equal(timePage.unreadCount,5)
+    assert.equal(other.system,timePage.unreadCount)
+    for(const headers of [bh,cookie(peerCookie)]){
+      const pages=await Promise.all([1,2,3].map(page=>json(base+'?category=system&order=time&pageSize=2&page='+page,headers)))
+      assert.ok(pages.every(p=>p.total===6&&p.totalPages===3&&p.items.length===2&&p.unreadCount===5))
+      assert.deepEqual(pages.flatMap(p=>p.items.map((x:{id:string})=>x.id)).sort(),expectedIds)
+      const unread=await json(base+'?category=system&unread=1&pageSize=20',headers)
+      assert.equal(unread.total,5);assert.equal(unread.items.length,5);assert.equal(unread.items.some((x:{id:string})=>x.id===peerNewer.id),false)
+      const all=await json(base+'?category=all&pageSize=20',headers)
+      assert.equal(all.total,all.items.length);assert.equal(all.items.some((x:{id:string})=>x.id===peerRestricted.id),false)
+      for(const [category,ids] of [['application',[peerDuel.id,peerGreeting.id]],['feedback',[peerFeedback.id]]] as const){
+        const result=await json(base+'?category='+category+'&pageSize=20',headers)
+        assert.equal(result.total,ids.length);assert.deepEqual(result.items.map((x:{id:string})=>x.id).sort(),[...ids].sort())
+      }
+    }
+    const ownerSystem=await json(base+'?category=system&pageSize=20',ah)
+    assert.deepEqual(ownerSystem.items.map((x:{id:string})=>x.id).sort(),[ownNotice.id,broadcast.id].sort())
+    assert.equal(ownerSystem.total,2);assert.equal(ownerSystem.unreadCount,2);assert.equal(original.system,2)
+    assert.deepEqual(await json(base+'?category=system&pageSize=20',cookie(ownerCookie)),ownerSystem)
     const invalid=[bearer('invalid-token'),bearer('invalid-token'),bearer(await createMobileAccessToken(owner.id,randomUUID()))]
     invalid[1]={...invalid[1],...cookie(ownerCookie)}
     const ownerClaims=await verifyMobileAccessToken(ownerSession.accessToken);assert.ok(ownerClaims)
