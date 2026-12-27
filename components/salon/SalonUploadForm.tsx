@@ -7,6 +7,9 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { usePrivateEditorAccountDraft } from '@/lib/web-account-local-editor-draft'
 import { ImageEditor } from '@/components/ImageEditor'
+import { DesktopImageDropHint,useDesktopImageDrop } from '@/components/DesktopImageDrop'
+import { droppedImageMime } from '@/lib/desktop-image-drop'
+import { withLivePhotoDeadline } from '@/lib/live-photo-browser'
 import {
   formatSalonSession,
   SALON_CATEGORIES,
@@ -49,6 +52,10 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
   const [watermarkOpacity, setWatermarkOpacity] = useState(SALON_DEFAULT_WATERMARK_OPACITY)
   const [watermarkPosition, setWatermarkPosition] = useState<SalonWatermarkPosition>('BOTTOM_RIGHT')
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef=useRef(false)
+  const dropIntakeRef=useRef(false)
+  const disposedRef=useRef(false)
+  const [dropIntakeBusy,setDropIntakeBusy]=useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const selectedTour = options.tours.find((tour) => tour.id === tourId)
@@ -63,7 +70,7 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
 
   const localDraft=usePrivateEditorAccountDraft({ownerId:viewerId,key:'salon-upload',data:{category,tourId,sessionId,title,content,files:files.map(item=>item.file),watermarkEnabled,watermarkOpacity,watermarkPosition},
     dirty:category!=='CONCERT'||Boolean(tourId||sessionId||title||content||files.length||watermarkEnabled),
-    busy:submitting||editingIndex!==null,
+    busy:submitting||editingIndex!==null||dropIntakeBusy,
     fingerprint:JSON.stringify([category,tourId,sessionId,title,content,files.map(item=>item.url),watermarkEnabled,watermarkOpacity,watermarkPosition]),
     restore:data=>{
       if(!data||!SALON_CATEGORIES.includes(data.category)||typeof data.title!=='string'||typeof data.content!=='string'||!Array.isArray(data.files)||data.files.some(file=>!(file instanceof File))||!validateSalonFiles(data.files,0).ok)return false
@@ -73,7 +80,10 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
       setMessage('已恢复当前账号的本机投稿草稿。');return true
     }})
 
-  useEffect(() => () => filesRef.current.forEach((item) => URL.revokeObjectURL(item.url)), [])
+  useEffect(() => {
+    disposedRef.current=false
+    return ()=>{disposedRef.current=true;filesRef.current.forEach(item=>URL.revokeObjectURL(item.url))}
+  }, [])
 
   function chooseTour(value: string) {
     setTourId(value)
@@ -92,12 +102,40 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
   function addFiles(event: ChangeEvent<HTMLInputElement>) {
     const selected = Array.from(event.target.files || [])
     event.target.value = ''
+    if(dropIntakeRef.current || submittingRef.current)return
+    appendFiles(selected)
+  }
+  function appendFiles(selected:File[]) {
     setError('')
     if (!selected.length) return
-    const validation = validateSalonFiles(selected, files.length)
+    const validation = validateSalonFiles(selected, filesRef.current.length)
     if (!validation.ok) { setError(validation.error || '图片校验失败'); return }
-    setFiles((current) => [...current, ...selected.map((file) => ({ file, url: URL.createObjectURL(file) }))])
+    const next=[...filesRef.current,...selected.map(file=>({file,url:URL.createObjectURL(file)}))]
+    filesRef.current=next
+    setFiles(next)
   }
+
+  async function addDroppedFiles(selected:File[]) {
+    if(dropIntakeRef.current || submittingRef.current)return
+    const validation=validateSalonFiles(selected,filesRef.current.length)
+    if(!validation.ok){setError(validation.error || '图片校验失败');return}
+    dropIntakeRef.current=true
+    setDropIntakeBusy(true)
+    setError('')
+    try{
+      const mimes=await withLivePhotoDeadline(()=>Promise.all(selected.map(droppedImageMime)),undefined,5000)
+      if(disposedRef.current)return
+      if(mimes.some(mime=>!mime||!['image/jpeg','image/png','image/webp'].includes(mime))){setError('沙龙仅支持有效的 JPG、PNG、WebP 图片。');return}
+      appendFiles(selected)
+    }catch{if(!disposedRef.current)setError('无法读取拖入的图片，请重新选择。')}
+    finally{dropIntakeRef.current=false;if(!disposedRef.current)setDropIntakeBusy(false)}
+  }
+
+  const imageDrop=useDesktopImageDrop({
+    disabled:()=>submittingRef.current||!localDraft.ready||editingIndex!==null||dropIntakeRef.current,
+    maxFiles:MAX_FILES,
+    onFiles:files=>void addDroppedFiles(files),onError:setError,
+  })
 
   function removeFile(index: number) {
     if (editingIndex === index) setEditingIndex(null)
@@ -119,9 +157,10 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting||!localDraft.ready) return
+    if (submittingRef.current||dropIntakeRef.current||!localDraft.ready) return
     if (requiresConcert && !sessionId) { setError('请选择演唱会和场次'); return }
     if (!files.length) { setError('请至少选择一张图片'); return }
+    submittingRef.current=true
     setSubmitting(true)
     setError('')
     setMessage('图片正在处理并上传，请稍候…')
@@ -151,11 +190,12 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
       setMessage('')
       setError(caught instanceof Error ? caught.message : '投稿失败，请稍后重试')
     } finally {
+      submittingRef.current=false
       setSubmitting(false)
     }
   }
 
-  return <form className="salon-upload-form" onSubmit={submit}>
+  return <form className={'salon-upload-form '+imageDrop.className} onSubmit={submit} {...imageDrop.props}>
     <section className="salon-form-section"><div className="salon-form-section-heading"><div><p className="salon-kicker">01 · CONTEXT</p><h2>作品信息</h2></div><span>{requiresConcert ? '分类、演唱会和场次为必填' : '分类为必填，演唱会关联可留空'}</span></div>
       <div className="salon-form-grid">
         <label><span>分类 <b>*</b></span><select value={category} onChange={(event) => chooseCategory(event.target.value as SalonCategoryValue)}>{SALON_CATEGORIES.map((value) => <option key={value} value={value}>{SALON_CATEGORY_LABELS[value]}</option>)}</select><small>{hint}</small></label>
@@ -169,8 +209,9 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
     </section>
     <section className="salon-form-section"><div className="salon-form-section-heading"><div><p className="salon-kicker">02 · IMAGES</p><h2>选择图片</h2></div><span>最多 9 张 · 单张不超过 20MB</span></div>
       <div className="salon-upload-note">{preservesOriginal ? '会保留无水印原图，图库只使用优化后的缩略图；壁纸不会被强制裁成固定比例。' : '此分类只保存优化后的 WebP 展示图，不长期保留原始上传文件。'}</div>
-      <div className="salon-upload-previews">{files.map((item, index) => <figure key={`${item.file.name}-${index}`}><img src={item.url} alt={`待上传图片 ${index + 1}`} />{watermarkEnabled ? <span className={`salon-preview-watermark salon-preview-watermark-${watermarkPosition}`} style={{ opacity: watermarkOpacity / 100 }}>{watermarkText}</span> : null}<div className="salon-preview-actions"><button type="button" onClick={() => setEditingIndex(index)} disabled={submitting} aria-label={`编辑第 ${index + 1} 张图片`}>编辑</button><button type="button" onClick={() => removeFile(index)} disabled={submitting} aria-label={`移除第 ${index + 1} 张图片`}>×</button></div><figcaption>{index + 1}</figcaption></figure>)}<button type="button" className="salon-add-image" onClick={() => inputRef.current?.click()} disabled={files.length >= MAX_FILES || submitting}><span>＋</span><small>{files.length >= MAX_FILES ? '已达上限' : '添加图片'}</small></button></div>
-      <input ref={inputRef} className="salon-hidden-file-input" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple onChange={addFiles} />
+      <DesktopImageDropHint active={imageDrop.active}/>
+      <div className="salon-upload-previews">{files.map((item, index) => <figure key={`${item.file.name}-${index}`}><img src={item.url} alt={`待上传图片 ${index + 1}`} />{watermarkEnabled ? <span className={`salon-preview-watermark salon-preview-watermark-${watermarkPosition}`} style={{ opacity: watermarkOpacity / 100 }}>{watermarkText}</span> : null}<div className="salon-preview-actions"><button type="button" onClick={() => setEditingIndex(index)} disabled={submitting||dropIntakeBusy} aria-label={`编辑第 ${index + 1} 张图片`}>编辑</button><button type="button" onClick={() => removeFile(index)} disabled={submitting||dropIntakeBusy} aria-label={`移除第 ${index + 1} 张图片`}>×</button></div><figcaption>{index + 1}</figcaption></figure>)}<button type="button" className="salon-add-image" onClick={() => inputRef.current?.click()} disabled={files.length >= MAX_FILES || submitting || dropIntakeBusy}><span>＋</span><small>{files.length >= MAX_FILES ? '已达上限' : '添加图片'}</small></button></div>
+      <input ref={inputRef} className="salon-hidden-file-input" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple disabled={submitting||dropIntakeBusy} onChange={addFiles} />
     </section>
     <section className="salon-form-section"><div className="salon-form-section-heading"><div><p className="salon-kicker">03 · WATERMARK</p><h2>展示设置</h2></div><span>默认关闭，原图永远不加水印</span></div>
       <label className="salon-watermark-toggle"><input type="checkbox" checked={watermarkEnabled} onChange={(event) => setWatermarkEnabled(event.target.checked)} /><span>增加水印</span></label>
@@ -178,7 +219,7 @@ export function SalonUploadForm({ options, watermarkText,viewerId }: Readonly<{ 
     </section>
     {error ? <p className="salon-form-error" role="alert">{error}</p> : null}
     {message ? <p className="salon-form-success" role="status">{message}</p> : null}
-    <div className="salon-upload-submit"><button type="submit" className="salon-primary-button" disabled={submitting||!localDraft.ready}>{submitting ? '提交中…' : '提交审核'}</button><span>投稿后默认进入审核中，审核通过后才会公开。</span></div>
+    <div className="salon-upload-submit"><button type="submit" className="salon-primary-button" disabled={submitting||dropIntakeBusy||!localDraft.ready}>{submitting ? '提交中…' : '提交审核'}</button><span>投稿后默认进入审核中，审核通过后才会公开。</span></div>
     {editingIndex !== null && files[editingIndex] ? <ImageEditor file={files[editingIndex].file} onCancel={() => setEditingIndex(null)} onComplete={(editedFile) => completeFileEdit(editingIndex, editedFile)} /> : null}
   </form>
 }

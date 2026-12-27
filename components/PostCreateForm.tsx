@@ -7,6 +7,8 @@ import { adoptLifecycleDraft, clearReferencedLifecycleCache, isTerminalDraft, li
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
 import styles from '@/components/posts/PostMobileCompose.module.css'
+import { DesktopImageDropHint, useDesktopImageDrop } from '@/components/DesktopImageDrop'
+import { MAX_DESKTOP_PHOTO_DROP_FILES } from '@/lib/desktop-image-drop'
 import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow, withWorkflowPhotos, withWorkflowVideos } from '@/components/posts/PostMobileWorkflow'
 
 import { ComposerModal, ComposerPublishConfirmation, ComposerDraftConflict, ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTool, composerControl, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
@@ -1312,6 +1314,12 @@ export function PostCreateForm({
   })) : legacyWorkflowItems
   const workflowItems = workflow.mobile ? withWorkflowVideos(withWorkflowPhotos(orderedWorkflowItems, workflowPhotos), workflowVideos.items, videosUploaderRef) : orderedWorkflowItems
   const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
+  const imageDrop=useDesktopImageDrop({
+    disabled:()=>!draftReady || submitGuard.current || explicitSaveRef.current || draftExitedAfterSaveRef.current || draftPublishedRef.current || Boolean(previewHistory.current) || showPublishConfirm || waitingToSubmit || editorMediaBusyRef.current || lifecycleTerminalRef.current,
+    maxFiles:MAX_DESKTOP_PHOTO_DROP_FILES,
+    onFiles:files=>{setPhotoOpen(true);void imagesUploaderRef.current?.addDroppedFiles(files)},
+    onError:message=>{setPhotoOpen(true);imagesUploaderRef.current?.rejectDrop(message)},
+  })
   function pickWorkflowMedia() {
     setPhotoOpen(true)
     imagesUploaderRef.current?.openPicker()
@@ -1333,8 +1341,9 @@ export function PostCreateForm({
   }
 
   return (
-    <form ref={formRef} noValidate onSubmit={requestPublish} className={composerPanel + " " + styles.composer} data-composer-workflow={mobileWorkflow ? workflow.step : undefined} data-composer-ready={draftReady}>
+    <form ref={formRef} noValidate onSubmit={requestPublish} {...imageDrop.props} className={composerPanel + " " + styles.composer + " " + imageDrop.className} data-composer-workflow={mobileWorkflow ? workflow.step : undefined} data-composer-ready={draftReady}>
       <div className="workflow-desktop-header">
+      <DesktopImageDropHint active={imageDrop.active}/>
       <PostComposerHeader title="发布帖子" hideTitle cancelHref={returnTo || '/forum'} onCancel={event => { if (explicitSaveRef.current) event.preventDefault() }}>
         <div className="post-composer-header-actions ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
           <button type="button" onClick={() => void saveDraftNow(true)} disabled={!draftReady || isSubmitting || isExplicitSaving || !hasDraftContent} className="post-composer-header-secondary">

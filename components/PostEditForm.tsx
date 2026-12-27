@@ -7,6 +7,8 @@ import { AccountMediaImage, AccountMediaVideo } from '@/components/WebAccountMed
 import { projectComposerSlots, useComposerMediaSlots } from '@/components/posts/useComposerMediaSlots'
 import { ComposerTitleField, useMobileDraftNotice } from '@/components/posts/PostMobileCompose'
 import styles from '@/components/posts/PostMobileCompose.module.css'
+import { DesktopImageDropHint, useDesktopImageDrop } from '@/components/DesktopImageDrop'
+import { MAX_DESKTOP_PHOTO_DROP_FILES } from '@/lib/desktop-image-drop'
 import { MobilePostActionBar, MobilePostWorkflowHeader, MobilePostMediaStage, MobilePostMediaStrip, useMobilePostWorkflow, withWorkflowPhotos, withWorkflowVideos } from '@/components/posts/PostMobileWorkflow'
 
 import { ComposerChoiceList, PostComposerValueSetting, PostComposerSettings, PostComposerHeader, composerTool, composerLabel, composerPanel, composerSection, composerSubmit } from '@/components/posts/PostComposerHeader'
@@ -432,6 +434,12 @@ export function PostEditForm({
   }) : legacyWorkflowItems
   const workflowItems = workflow.mobile ? withWorkflowVideos(withWorkflowPhotos(orderedWorkflowItems, workflowPhotos), workflowVideos.items, videosUploaderRef) : orderedWorkflowItems
   const hasWorkflowMedia = workflowItems.length > 0 || workflowHasPendingImages || videosBusy
+  const imageDrop=useDesktopImageDrop({
+    disabled:()=>!draftReady || submitGuard.current || submitting,
+    maxFiles:MAX_DESKTOP_PHOTO_DROP_FILES,
+    onFiles:files=>{setPhotoOpen(true);void imagesUploaderRef.current?.addDroppedFiles(files)},
+    onError:message=>{setPhotoOpen(true);imagesUploaderRef.current?.rejectDrop(message)},
+  })
   function pickWorkflowMedia() {
     setPhotoOpen(true)
     imagesUploaderRef.current?.openPicker()
@@ -446,8 +454,9 @@ export function PostEditForm({
   }
 
   return (
-    <form onSubmit={submit} className={composerPanel + " " + styles.composer} data-composer-workflow={mobileWorkflow ? workflow.step : undefined}>
+    <form onSubmit={submit} {...imageDrop.props} className={composerPanel + " " + styles.composer + " " + imageDrop.className} data-composer-workflow={mobileWorkflow ? workflow.step : undefined}>
       <div className="workflow-desktop-header">
+      <DesktopImageDropHint active={imageDrop.active}/>
       <PostComposerHeader title="编辑帖子" cancelHref={detailHref} onCancel={cancelEdit}>
         <button type="submit" disabled={!draftReady || submitting || imagesUploading || videosBusy} className={composerSubmit}>
           {submitting ? '保存中...' : imagesUploading ? '图片处理中...' : '保存修改'}
