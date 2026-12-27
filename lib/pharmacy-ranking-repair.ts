@@ -84,16 +84,20 @@ export async function repairSealedPharmacyRankingUser(input:RepairInput){
   const existing=await tx.pharmacyRankingSettlement.findMany({where:{campaignId:input.campaignId},orderBy:[{kind:'asc'},{userId:'asc'}],take:MAX_PARTICIPANTS*2+1})
   if(existing.length>MAX_PARTICIPANTS*2)throw Error('RANKING_REPAIR_IMPACT_LIMIT')
   const beforeBoard=comparableBoard(existing)
+  const legacyUsers=new Set((await tx.pharmacyDraw.groupBy({by:['userId'],where:{campaignId:input.campaignId,rankingOrdinal:null}})).map(row=>row.userId))
+  const provedComplete=(row:{collected:number;completionOrdinal:number|null})=>row.completionOrdinal!==null||snapshot.evidence==='VERIFIED'&&snapshot.targets.length>0&&row.collected===snapshot.targets.length
   const afterRows:SnapshotRow[]=[]
   for(const kind of ['FORTUNE','BLACK'] as const){
    const ranked=pharmacyCompetitionRanks(projections.flatMap(row=>{
-    const score=kind==='FORTUNE'?row.fortuneScore:row.blackScore,achieved=row.completedAt??row.lastDrawAt
-    if(row.evidence!=='VERIFIED'||score===null||score<=0)return []
+    const historical=row.evidence==='HISTORICAL_INCOMPLETE'&&legacyUsers.has(row.userId)
+    const score=row.evidence==='VERIFIED'?(kind==='FORTUNE'?row.fortuneScore:row.blackScore):historical&&(kind==='BLACK'||provedComplete(row))?row.actualDraws:null
+    const achieved=row.completedAt??row.lastDrawAt
+    if(score===null||score<=0)return []
     if(!achieved)throw Error('RANKING_REPAIR_OTHER_PROJECTION_MISMATCH')
     return [{userId:row.userId,score,achievedAt:achieved.toISOString()}]
    }),kind)
    const persons=new Map(projections.map(row=>[row.userId,row]))
-   for(const row of ranked){const person=persons.get(row.userId)!;afterRows.push({kind,userId:row.userId,score:row.score,rank:row.rank,points:pharmacyRankingPoints(row.rank,bands),collected:person.collected,complete:person.completionOrdinal!==null,achievedAt:row.achievedAt,ruleVersion:period.ruleVersion})}
+   for(const row of ranked){const person=persons.get(row.userId)!;afterRows.push({kind,userId:row.userId,score:row.score,rank:row.rank,points:pharmacyRankingPoints(row.rank,bands),collected:person.collected,complete:provedComplete(person),achievedAt:row.achievedAt,ruleVersion:period.ruleVersion})}
   }
   const afterBoard=comparableBoard(afterRows)
   const before=comparableProjection(original),after=comparableProjection(next)
