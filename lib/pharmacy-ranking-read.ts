@@ -119,11 +119,13 @@ export async function readRankingArchive(userId:string,page:number,campaignId?:s
   const where={userId,...(campaignId?{campaignId}:{})}
   const [source,rows,total,completed,best]=await Promise.all([
     prisma.pharmacyDraw.aggregate({where:{userId},_count:{_all:true},_sum:{drawCost:true}}),
-    prisma.pharmacyRankingUserPeriod.findMany({where,orderBy:[{Period:{startsAt:'desc'}},{campaignId:'desc'}],skip:(page-1)*ARCHIVE_PAGE_SIZE,take:ARCHIVE_PAGE_SIZE,include:{Period:true}}),
+    prisma.pharmacyRankingUserPeriod.findMany({where,orderBy:[{Period:{startsAt:'desc'}},{campaignId:'desc'}],skip:(page-1)*ARCHIVE_PAGE_SIZE,take:ARCHIVE_PAGE_SIZE,include:{Period:{include:{Campaign:{select:{status:true,startsAt:true,endsAt:true}}}}}}),
     prisma.pharmacyRankingUserPeriod.count({where}),
     prisma.pharmacyRankingUserPeriod.count({where:{userId,completionOrdinal:{not:null}}}),
     prisma.pharmacyRankingUserPeriod.aggregate({where:{userId},_min:{completionOrdinal:true},_sum:{actualDraws:true},_count:{_all:true}}),
   ])
+  const current=selectPharmacyCampaign(await visibleCampaigns())
+  const currentDraws=current?await prisma.pharmacyDraw.count({where:{userId,campaignId:current.id}}):0
   const records=await Promise.all(rows.map(async row=>{
     const state=readPharmacyRankingState(row.state),snapshot=readPharmacyRankingSnapshot(row.Period),progress=pharmacyRankingPublicProgress(state,snapshot)
     const [actual,fortuneRank,blackRank]=await Promise.all([
@@ -132,10 +134,16 @@ export async function readRankingArchive(userId:string,page:number,campaignId?:s
       myPeriodRank(row.campaignId,userId,'BLACK',Boolean(row.Period.sealedAt),row.blackScore),
     ])
     const syncing=actual._count._all!==row.actualDraws
-    return {id:row.campaignId,title:row.Period.title,coverUrl:publicImageUrl(row.Period.coverUrl),startsAt:row.Period.startsAt,endsAt:row.Period.endsAt,sealed:Boolean(row.Period.sealedAt),evidence:row.evidence,syncing,
+    return {id:row.campaignId,title:row.Period.title,coverUrl:publicImageUrl(row.Period.coverUrl),startsAt:row.Period.startsAt,endsAt:row.Period.endsAt,sealed:Boolean(row.Period.sealedAt),status:effectivePharmacyCampaignStatus(row.Period.Campaign),evidence:row.evidence,syncing,
       actualDraws:actual._count._all,cost:actual._sum.drawCost??0,freeDraws:state.freeDraws,singles:state.singles,fives:state.fives,tens:state.tens,repeatedBadgeDraws:state.repeatedBadgeDraws,distinctBadges:state.obtainedBadgeIds.length,
       firstDrawAt:state.firstDrawAt,lastDrawAt:state.lastDrawAt,completedAt:state.completedAt,completionOrdinal:state.completionOrdinal,extraDraws:state.completionOrdinal===null?null:actual._count._all-state.completionOrdinal,
       collected:progress.collected,total:progress.total,complete:state.evidence==='VERIFIED'?progress.complete:null,fortuneRank:syncing?null:fortuneRank,blackRank:syncing?null:blackRank,fortuneScore:syncing?null:row.fortuneScore,blackScore:syncing?null:row.blackScore}
   }))
-  return {lifetimeDraws:source._count._all,lifetimeCost:source._sum.drawCost??0,participated:best._count._all,completed,fastest:best._min.completionOrdinal,syncing:source._count._all!==(best._sum.actualDraws??0),records,total,page,pageSize:ARCHIVE_PAGE_SIZE}
+  return {lifetimeDraws:source._count._all,lifetimeCost:source._sum.drawCost??0,currentDraws,participated:best._count._all,completed,fastest:best._min.completionOrdinal,syncing:source._count._all!==(best._sum.actualDraws??0),records,total,page,pageSize:ARCHIVE_PAGE_SIZE}
+}
+
+/** Compact main-page counts; no board or historical record scan for another account. */
+export async function readRankingSummary(userId:string,campaignId:string|null){
+  const [lifetimeDraws,periodDraws]=await Promise.all([prisma.pharmacyDraw.count({where:{userId}}),campaignId?prisma.pharmacyDraw.count({where:{userId,campaignId}}):Promise.resolve(0)])
+  return {lifetimeDraws,periodDraws}
 }

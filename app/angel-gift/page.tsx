@@ -13,6 +13,6 @@ export const metadata: Metadata = {
 export default async function AngelGiftPage() {
   const user = await getCurrentUser()
   const data = await getPharmacyPageData(user?.id || null)
-  return <main className="angel-gift-page-shell"><AngelGiftClient initialData={data} /></main>
+  return <main className="angel-gift-page-shell"><AngelGiftClient initialData={data} rankingEnabled={process.env.ANGEL_GIFT_RANKING_READ_ENABLED==='1'} rankingViewerKey={user?.id} /></main>
 }
 

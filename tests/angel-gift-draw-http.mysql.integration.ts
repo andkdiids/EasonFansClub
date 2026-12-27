@@ -36,8 +36,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
       const headers = new Headers()
       for (const [name, value] of Object.entries(incoming.headers)) if (typeof value === 'string') headers.set(name, value)
       const request = new Request(origin + incoming.url, {
-        method: incoming.method, headers, body: Readable.toWeb(incoming) as ReadableStream,
-        duplex: 'half',
+        method: incoming.method, headers, ...(incoming.method === 'GET' || incoming.method === 'HEAD' ? {} : {body: Readable.toWeb(incoming) as ReadableStream, duplex:'half'}),
       } as RequestInit)
       const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
       const ranking = incoming.url?.startsWith('/api/angel-gift/ranking?') && incoming.method==='GET'

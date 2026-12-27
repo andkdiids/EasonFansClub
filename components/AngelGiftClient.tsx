@@ -13,6 +13,7 @@ import cdStyles from './angelGiftCd.module.css'
 import AngelGiftCdDeck, { useCdDeckTray } from './AngelGiftCdDeck'
 import { useAngelGiftCdDrag } from './useAngelGiftCdDrag'
 import { useCdMusicHost } from './CdMusicRoot'
+import { AngelGiftRankingEntries } from './AngelGiftRankingEntries'
 
 type GiftPhase = 'waiting' | 'revealing'
 const CD_SOUND_KEY = 'angel-gift:cd-sound:v1'
@@ -30,7 +31,7 @@ import { ALLOWED_PHARMACY_DRAW_COUNTS, calculateAvailablePharmacyDraws, type Pha
 import { getAngelGiftDrawConfirmationStorageKey, getAngelGiftShanghaiDateKey, shouldConfirmAngelGiftDraw } from '@/lib/angel-gift-draw-confirmation'
 import { createUUID } from '@/lib/utils/uuid'
 
-type Props = { initialData: PharmacyPageData; isolatedDeckPreview?: boolean }
+type Props = { initialData: PharmacyPageData; isolatedDeckPreview?: boolean; rankingEnabled?:boolean; rankingViewerKey?:string }
 
 const statusLabels: Record<string, string> = {
   DRAFT: '准备中',
@@ -336,7 +337,7 @@ function RecycleAllConfirmationModal({ recyclableCount, recyclableTypeCount, rew
   )
 }
 
-export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Props) {
+export function AngelGiftClient({ initialData, isolatedDeckPreview = false,rankingEnabled=false,rankingViewerKey }: Props) {
   const [data, setData] = useState(initialData)
   const [selectedCampaignId, setSelectedCampaignId] = useState(initialData.campaign?.id || '')
   const [campaignLoading, setCampaignLoading] = useState(false)
@@ -1040,6 +1041,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
 
       {campaign && status === 'SCHEDULED' ? <>
         {upcomingPreview}
+        {rankingEnabled?<AngelGiftRankingEntries campaignId={campaign.id} currentDraws={user?.totalCount} viewerKey={rankingViewerKey}/>:null}
         <section className={'angel-gift-pharmacy-box ' + cdStyles.cdPharmacy} aria-label="本期唱片池">
           <AngelGiftCdStage key={campaign.id} title={campaign.title} theme={cdTheme} prizes={cdPrizes}
             paused={Boolean(cdPreview)} reduced={reducedMotion} audio={cdAudio} sound={audible} onComplete={()=>{}} deck={deck}
@@ -1067,6 +1069,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false }: Pr
         </section>
 
         {statusHint() ? <p className="angel-gift-controls">{statusHint()}</p> : null}
+        {rankingEnabled?<AngelGiftRankingEntries campaignId={campaign.id} currentDraws={user?.totalCount} viewerKey={rankingViewerKey}/>:null}
         <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}</div>
 
         </div><div className={styles.aside}>
