@@ -144,7 +144,7 @@ test('首页移动状态卡单行四列，真实状态事件更新且不会改�
     await page.setViewportSize({ width: 1280, height: 900 })
     const [first, third] = await Promise.all([cell.nth(0).boundingBox(), cell.nth(2).boundingBox()])
     assert.ok(first && third && third.y > first.y && Math.abs(third.x - first.x) < 1)
-    assert.equal(await cell.nth(0).locator('.home-status-icon').isVisible(), false)
+    assert.equal(await cell.nth(0).locator('.home-status-icon').isVisible(), true, 'desktop adopts the mobile-style status icons')
     const desktopCorners = await page.locator('.community-content :is(.home-mobile-status-overview,.community-panel,.community-announcement)').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).borderTopLeftRadius))
     assert.deepEqual([...new Set(desktopCorners)], ['0px'])
     assert.match(await cell.nth(3).innerText(), /已领取.*查看处方/)

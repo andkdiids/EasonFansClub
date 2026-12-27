@@ -12,6 +12,7 @@ import { HomeUpdateModal } from '@/components/HomeUpdateModal'
 import { SafeAvatar } from '@/components/SafeAvatar'
 import { HomeAnywhereDoorMediaPreview } from '@/components/HomeAnywhereDoorMediaPreview'
 import { HomeSpotlightCarousel } from '@/components/HomeSpotlightCarousel'
+import { HomeMarketRecommendations } from '@/components/HomeMarketRecommendations'
 import { useMusicPlayer, type MusicPreviewTrack } from '@/components/music/MusicPlayerProvider'
 import { EasMusicLikeButton } from '@/components/music/EasMusicLikeButton'
 import type { HomeAnywhereDoorPost, HomeEntertainmentRanking, HomeEntertainmentRankingMode } from '@/lib/home-data'
@@ -538,6 +539,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         {failed ? <p className="community-error">{homeText.loadError}</p> : null}
 
         <div className="home-first-row" aria-label="首页第一行">
+        <div className="home-first-column">
         <section className="community-stats home-checkin-stats home-first-row-data home-mobile-status-overview" aria-label="E院数据与挂号状态">
           <div className="stat-members"><span className="home-status-icon" aria-hidden="true"><UiIcon name="friends" /></span><span>{homeText.members}</span><strong>{data.siteStats ? fmt(data.siteStats.memberCount) : '—'}</strong></div>
           <Link href="/checkin" className={`stat-registration ${checkinStateClass}`}>
@@ -574,9 +576,11 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
             </>}
           </Link>
         </section>
+          {renderTodayPanel()}
+        </div>
 
         <div className="home-primary-columns home-first-row-panels">
-          {renderTodayPanel()}
+          {device === 'desktop' ? renderActivityCenterPanel() : null}
           {renderAnywhereDoorPanel()}
           {renderSalonPanel()}
         </div>
@@ -586,7 +590,8 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         <div className="home-secondary-columns">
           {renderEntertainmentPanel()}
           {renderDailyMusicPanel()}
-          {renderActivityCenterPanel()}
+          {device === 'mobile' ? renderActivityCenterPanel() : null}
+          <HomeMarketRecommendations viewerScope={viewerScope} />
         </div>
 
         <section className="community-panel music-panel home-full-panel home-albums-section" aria-label="每日推荐专辑">

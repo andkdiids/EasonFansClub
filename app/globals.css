@@ -8029,7 +8029,8 @@ body:has(.duel-page) .app-page-content {
   display: contents;
   height: auto;
 }
-.home-first-row > .home-first-row-data,
+.home-first-row > .home-first-column > .home-first-row-data,
+.home-first-row > .home-first-column > .home-first-row-panel,
 .home-first-row > .home-primary-columns > .home-first-row-panel {
   min-width: 0;
   min-height: 0;
@@ -8042,6 +8043,7 @@ body:has(.duel-page) .app-page-content {
   background: var(--surface);
   overflow: visible;
 }
+.home-first-row > .home-first-column > .home-first-row-panel,
 .home-first-row > .home-primary-columns > .home-first-row-panel {
   display: flex;
   flex-direction: column;
@@ -8539,10 +8541,11 @@ body:has(.duel-page) .app-page-content {
     grid-template-rows: none;
     grid-auto-rows: minmax(216px, auto);
   }
-  .home-first-row > .home-first-row-data {
+  .home-first-row > .home-first-column > .home-first-row-data {
     height: auto;
     min-height: 216px;
   }
+  .home-first-row > .home-first-column > .home-first-row-panel,
   .home-first-row > .home-primary-columns > .home-first-row-panel {
     height: auto;
     min-height: 216px;
@@ -11290,11 +11293,11 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
 .home-mobile-status-overview .home-status-icon,.home-mobile-status-overview .home-status-mobile-only { display:none; }
 .home-mobile-status-overview strong > span { font-size:inherit; color:inherit; }
 @media (max-width: 767px) {
-  .community-home > .community-content .home-first-row > .home-primary-columns > .home-first-row-panel { border:1px solid var(--border); }
+  .community-home > .community-content .home-first-row > :is(.home-primary-columns,.home-first-column) > .home-first-row-panel { border:1px solid var(--border); }
   .home-mobile-status-overview .home-status-desktop-only { display:none; }
   .home-mobile-status-overview .home-status-mobile-only { display:inline; }
-  .community-content:has(> .home-first-row:first-child > .home-mobile-status-overview) { padding-top:12px; }
-  .home-first-row:has(> .home-mobile-status-overview) { grid-template-rows:auto; gap:12px; }
+  .community-content:has(> .home-first-row:first-child > .home-first-column > .home-mobile-status-overview) { padding-top:12px; }
+  .home-first-row:has(> .home-first-column > .home-mobile-status-overview) { grid-template-rows:auto; gap:12px; }
   .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview {
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) !important; grid-template-rows:1fr;
     width:100%; height:98px; min-height:98px; max-height:98px; overflow:visible; margin:0;
@@ -11761,3 +11764,60 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .fee-ledger-footer{gap:8px;flex-direction:column;align-items:stretch}
   .fee-ledger-footer .fee-ledger-pagination{width:100%;padding-inline:0;gap:8px}
 }
+
+
+/* Desktop: each of the four columns owns its height. Mobile retains the
+   existing single status strip, independent spotlights and secondary layout. */
+.home-first-column { display:contents; }
+@media(min-width:768px) {
+  .home-first-row { grid-template-rows:none; grid-auto-rows:auto; align-items:start; }
+  .home-first-column { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  .home-first-row > .home-primary-columns > :is(.home-first-row-panel,.home-activities-section),
+  .home-first-row > .home-first-column > :is(.home-first-row-panel,.home-first-row-data) {
+    align-self:start; width:100%; min-width:0; min-height:0; height:auto; margin:0;
+  }
+  .home-first-row > .home-primary-columns > .home-activities-section {
+    display:flex; flex-direction:column; padding-inline:14px;
+    border:1px solid var(--border); background:var(--surface);
+  }
+  .home-first-row > .home-primary-columns > .home-activities-section > header { height:44px; flex:0 0 44px; padding:0; }
+  .home-first-row .home-activities-section .home-activity-grid { grid-template-columns:minmax(0,1fr); gap:8px; padding:8px 0; }
+  .home-first-row .home-activities-section .home-activity-card {
+    display:grid; grid-template-columns:52px minmax(0,1fr); align-items:center;
+    gap:8px; padding:7px; width:100%; min-width:0;
+  }
+  .home-first-row .home-activity-card .home-concert-cover { aspect-ratio:3/4; width:52px; }
+  .home-first-row .home-activity-copy { min-width:0; overflow:hidden; }
+  .home-first-row .home-activity-copy :is(strong,small,time) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .home-first-row .home-today-content-viewport { min-height:0; }
+  .home-first-row .home-today-content { flex:none; }
+  .home-first-row .home-spotlight-carousel { flex:none; }
+  .home-first-row .home-mobile-status-overview .home-status-icon {
+    display:grid; place-items:center; width:21px; height:21px; margin:0 auto 5px; color:var(--primary);
+  }
+  .home-first-row .home-mobile-status-overview .home-status-icon svg { width:17px; height:17px; }
+  .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview > :is(div,a) {
+    min-height:96px; padding:8px 3px; align-items:center; justify-content:center; text-align:center;
+  }
+  .home-first-row .home-mobile-status-overview > .stat-registration > :is(.stat-checkin,.stat-total) { align-items:center; }
+  .home-first-row .home-mobile-status-overview small { margin-top:3px; font-size:9px; }
+  .home-first-row .home-mobile-status-overview .stat-prescription strong { white-space:normal; }
+  .home-first-row .home-mobile-status-overview :is(.stat-checkin,.stat-total) strong,
+  .home-first-row .home-mobile-status-overview > :is(div,a) > strong { font-size:clamp(14px,1.1vw,19px); margin-top:5px; }
+  .home-secondary-columns { align-items:start; }
+}
+@media(min-width:1200px) {
+  .home-first-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media(max-width:1199px) {
+  .home-secondary-columns > .home-market-recommendations { grid-column:1/-1; }
+}
+.home-market-recommendations .home-market-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:8px 0; }
+.home-market-product-link { display:grid; min-width:0; gap:4px; padding:6px; color:var(--foreground); text-decoration:none; border:1px solid var(--border); }
+.home-market-product-art { display:grid; width:100%; min-width:0; min-height:100px; place-items:center; overflow:hidden; background:var(--surface-subtle); }
+.home-market-product-link :is(strong,small) { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.home-market-product-link strong { font-size:12px; }
+.home-market-product-link small { font-size:10px; color:var(--foreground-muted); }
+.home-market-product-link:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+@media(max-width:1199px) and (min-width:340px) { .home-market-recommendations .home-market-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media(max-width:767px) { .home-market-recommendations .home-market-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
