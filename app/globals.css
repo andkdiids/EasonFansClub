@@ -11985,3 +11985,26 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .notification-center .notification-action-pair {grid-template-columns:repeat(2,44px);}
   .notification-center .notification-icon-action {width:44px;}
 }
+
+/* Notification center V5: type beside title; all row actions share the metadata baseline. */
+.notification-center .notification-list-item {grid-template-columns:40px minmax(0,1fr);padding:6px 10px;min-height:60px;column-gap:10px;}
+.notification-center .notification-title {text-wrap:wrap;}
+.notification-center .notification-title > .notification-source-label {display:inline-block;vertical-align:baseline;margin-inline-end:5px;padding:0 4px;border:1px solid var(--foreground-muted);border-radius:3px;font-size:10px;line-height:1.35;font-weight:600;white-space:nowrap;}
+.notification-center .notification-meta {flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 4px;margin-top:1px;}
+.notification-center .notification-meta-info {flex:0 0 auto;flex-direction:row;align-items:center;gap:0 4px;}
+.notification-center .notification-meta-actions {display:flex;flex-direction:row;align-items:center;justify-content:flex-end;width:auto;min-height:0;gap:0;}
+.notification-center .notification-meta-actions:empty {display:none;}
+.notification-center .notification-right-actions {display:flex;flex:0 1 auto;align-items:center;justify-content:flex-end;min-width:0;margin-inline-start:auto;gap:0;}
+.notification-center .notification-card-heart .notification-inline-action {min-height:34px;min-width:30px;}
+.notification-center .notification-action-pair {display:grid;grid-template-columns:repeat(2,34px);align-items:center;gap:0;}
+@media(max-width:767px) {
+  .notification-center .notification-list-item {grid-template-columns:40px minmax(0,1fr);gap:5px;padding:4px 5px;min-height:64px;}
+  .notification-center .notification-meta-info {flex-direction:row;align-items:center;gap:0 4px;}
+  .notification-center .notification-right-actions {gap:0;}
+  .notification-center .notification-card-heart .notification-inline-action {min-width:30px;min-height:44px;padding:0 2px;}
+  .notification-center .notification-meta-actions > :is(a,button) {min-height:44px;padding:0 2px;}
+  .notification-center .notification-action-pair {grid-template-columns:repeat(2,44px);}
+}
+@media(max-width:360px) {
+  .notification-center .notification-list-item {grid-template-columns:36px minmax(0,1fr);gap:4px;}
+}

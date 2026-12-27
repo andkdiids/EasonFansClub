@@ -289,6 +289,7 @@ async function measureCentered(page:Page){
     const lineCounts=new Map<number,number>()
     const walker=document.createTreeWalker(title,NodeFilter.SHOW_TEXT)
     for(let node=walker.nextNode();node;node=walker.nextNode()){
+      if (node.parentElement?.closest('.notification-source-label')) continue
       const value=node.textContent||''
       for(let i=0;i<value.length;i++){
        if(/\s/.test(value[i]))continue
@@ -300,7 +301,7 @@ async function measureCentered(page:Page){
        }
       }
     }
-    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-meta-actions > :is(a,button)')).map(get),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
+    return {id:row.parentElement?.id,box:bounds,message:m,meta:t,avatar:a,actions:p,body:get(row.querySelector('.notification-content')),right:get(row.querySelector('.notification-right-actions')),primary:get(row.querySelector('.notification-meta-actions')),primaryButtons:Array.from(row.querySelectorAll('.notification-right-actions :is(a,button)')).map(get),typeLabel:get(row.querySelector('.notification-title > .notification-source-label')),time:get(row.querySelector('.notification-time')),title:h,lines:[...lineCounts.values()],paddingTop:Math.min(m.y,t.y,a.y,get(row.querySelector('.notification-right-actions')).y)-bounds.y,paddingBottom:bounds.bottom-Math.max(m.bottom,t.bottom,a.bottom,get(row.querySelector('.notification-right-actions')).bottom)}
   })
   const tabs=get(document.querySelector('.notification-category-tabs'))
   const dock=get(document.querySelector('.notification-dock-shortcut'))
@@ -353,11 +354,12 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
       assert.ok(Math.abs(row.paddingTop-row.paddingBottom)<=2,key+' centered vertical padding '+row.id+' '+JSON.stringify(row))
       assert.ok(Math.abs(row.avatar.centerY-row.box.centerY)<=1.5,key+' avatar center '+row.id)
       assert.ok(Math.abs(row.body.centerY-row.box.centerY)<=1.5,key+' body center '+row.id)
-      assert.ok(Math.abs(row.right.centerY-row.box.centerY)<=1.5,key+' right group center '+row.id)
-      assert.ok(Math.abs(row.right.x-m.rows[0].right.x)<=1,key+' fixed action column '+row.id)
-      assert.ok(row.body.right<=row.right.x,key+' content and controls do not overlap')
-      assert.ok(row.primary.width>=64,key+' primary action must occupy real column, not implicit zero track')
-      assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1),key+' actual primary controls stay in right column')
+      assert.ok(row.right.x>=row.body.x&&row.right.right<=row.body.right+1,key+' actions within content')
+      assert.ok(Math.abs(row.right.right-m.rows[0].right.right)<=1,key+' consistent right edge '+row.id)
+      assert.ok(row.right.y>=row.message.bottom-1,key+' actions below title and summary')
+      assert.ok(row.primaryButtons.every(button=>button.x>=row.right.x-1&&button.right<=row.right.right+1&&Math.abs(button.centerY-row.right.centerY)<=1),key+' like, reply, read and clear share one baseline')
+      assert.ok(row.typeLabel.x>=row.title.x&&row.typeLabel.y<row.title.bottom&&row.typeLabel.height<=row.title.height,key+' type badge inline with title')
+      if(width>=390)assert.ok(Math.abs(row.time.centerY-row.right.centerY)<=1,key+' time and actions share one baseline')
      }
      const long=m.rows.find(row=>row.id==='notification-centered-like')!
      if(width<768){
@@ -384,6 +386,7 @@ test('notification centered mobile rows, 665 unread, narrow long titles, complet
      assert.equal(await review.getByRole('button',{name:'清除这条通知'}).count(),0)
      assert.equal(await review.getByText('当前有 27 条帖子待审核').count(),1)
      const reply=page.locator('#notification-centered-reply')
+     assert.equal(await reply.getByRole('button',{name:'点赞',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)',key+' no opaque like-button background')
      await reply.getByRole('button',{name:'点赞',exact:true}).click()
      await reply.getByRole('button',{name:'取消点赞',exact:true}).waitFor()
      await reply.getByRole('button',{name:'取消点赞',exact:true}).click()

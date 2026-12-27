@@ -1449,7 +1449,7 @@ export function NotificationsClient({
             <div className="notification-message">
             <h2 className={`notification-title mt-0.5 break-words ${titleClass} ${isReplyTitleOptimization ? 'line-clamp-2' : ''}`}>
               {unreadLabel ? <span className="notification-unread-dot" role="img" aria-label={unreadLabel} /> : null}
-              {titleContent}
+              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel ? <span className="notification-source-label">{displayLabel}</span> : null}{titleContent}
             </h2>
             {isReplyNotification && displayReplyPreview && !isReplyTitleOptimization ? (
               <p className="notification-reply-preview mt-0.5 break-words text-xs font-bold leading-4 text-slate-600">
@@ -1465,9 +1465,9 @@ export function NotificationsClient({
             <div className="notification-meta">
               <div className="notification-meta-info">
               <time className="notification-time">{formatTime(protectedReview && item.postReviewUpdatedAt ? item.postReviewUpdatedAt : item.createdAt)}</time>
-              {sourceLabel ? <span className="notification-source-label">{sourceLabel}</span> : hasDisplayLabel && !protectedReview ? <span className="notification-source-label">{displayLabel}</span> : null}
               {item.actorRole ? <span className="notification-source-label"><strong>{item.actorName || '私家E院'}</strong> {item.actorRole}</span> : null}
               </div>
+              <div className="notification-right-actions">
               <div className="notification-card-heart">
                 {/* 后端只会对可访问的点赞目标下发该字段，继续保留原有交互和权限控制。 */}{item.replyLikeTargetId ? (
                   <button
@@ -1481,20 +1481,13 @@ export function NotificationsClient({
                       event.stopPropagation()
                       void toggleReplyLike(item)
                     }}
-                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${
-                      item.replyLikeState?.liked
-                        ? 'border-rose-200 bg-rose-50 text-rose-600'
-                        : 'border-sky-100 bg-white text-brand-700 hover:bg-sky-50'
-                    } ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
+                    className={`notification-inline-action inline-flex items-center gap-1 rounded-sm text-[11px] font-bold ${commentLikePending.has(itemKey) ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
                     <span aria-hidden>♥</span>
                     <span>{item.replyLikeState?.likeCount ?? 0}</span>
                   </button>
                 ) : null}
               </div>
-            </div>
-          </div>
-          <div className="notification-right-actions">
               <div className="notification-meta-actions">
               {smartEntry?.action === 'dock' ? (
               <button
@@ -1563,6 +1556,8 @@ export function NotificationsClient({
               </button>
             ) : <span aria-hidden="true" />}
           </div>
+              </div>
+            </div>
           </div>
         </article>
 
