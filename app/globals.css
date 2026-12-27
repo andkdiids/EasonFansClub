@@ -12014,6 +12014,7 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 .notification-center .notification-meta :is(.notification-time,.notification-meta-actions .notification-inline-action,.notification-quick-reply,.notification-card-heart .notification-inline-action) {font-size:13px;line-height:17px;font-weight:600;}
 .notification-center .notification-meta .notification-time {font-variant-numeric:tabular-nums;position:relative;top:.5px;}
 .notification-center .notification-icon-action svg {display:block;width:20px;height:20px;position:relative;top:.8px;}
+.notification-center .notification-icon-action:not(.notification-clear-action) svg {width:24px;height:24px;top:1px;}
 .notification-center .notification-clear-action svg {position:relative;top:-.4px;}
 .notification-center .notification-card-heart svg {display:block;width:18px;height:18px;flex:none;position:relative;top:-.55px;}
 @media(max-width:360px) {
@@ -12034,5 +12035,6 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 @media(max-width:360px) {
   .notification-center .notification-card-heart .notification-inline-action {min-width:40px;}
   .notification-center .notification-meta {column-gap:1px;padding-inline-start:0;}
+  .notification-center .notification-meta .notification-time {font-family:Arial,sans-serif;font-variant-numeric:normal;letter-spacing:-.15px;}
   .notification-center .notification-meta-actions > :is(a,button) {padding-inline:1px;}
 }
