@@ -24,17 +24,33 @@ export function effectivePeriodRows(kind:PharmacyRankingKind,campaignId:string|n
 export function effectiveHistoricalRows(kind:PharmacyRankingKind){
  return Prisma.sql`SELECT ranked.userId,ranked.campaignId,ranked.finalRank,COALESCE(MAX(bands.points),0) points FROM (${effectivePeriodRows(kind,null,true)}) ranked LEFT JOIN JSON_TABLE(ranked.pointBands,'$[*]' COLUMNS (thresholdRank INT PATH '$.through',points INT PATH '$.points')) bands ON bands.thresholdRank>=ranked.finalRank GROUP BY ranked.userId,ranked.campaignId,ranked.finalRank`
 }
-/** Effective attempts are the sum of BLACK scores across completed periods,
- * even on Fortune total. Exact post-completion draws are excluded, and legacy
- * totals are identified independently of the league's points/eligibility. */
-export function effectiveHistoricalTotals(kind:PharmacyRankingKind){
- const own=effectiveHistoricalRows(kind),all=effectivePeriodRows('BLACK',null,true)
- return Prisma.sql`SELECT totals.userId,totals.points,RANK() OVER(ORDER BY totals.points DESC) AS \`rank\`,totals.listed,totals.bestRank,COALESCE(attempts.validDraws,0) validDraws,COALESCE(attempts.historicalActualPeriods,0) historicalActualPeriods,COALESCE(participation.participated,0) participated
- FROM (SELECT userId,SUM(points) points,COUNT(*) listed,MIN(finalRank) bestRank FROM (${own}) r GROUP BY userId) totals
- LEFT JOIN (SELECT userId,SUM(score) validDraws,SUM(historicalActual) historicalActualPeriods FROM (${all}) a GROUP BY userId) attempts ON attempts.userId=totals.userId
- LEFT JOIN (SELECT p.userId,COUNT(*) participated FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId WHERE rp.sealedAt IS NOT NULL GROUP BY p.userId) participation ON participation.userId=totals.userId`
-}
 
+/** Legacy corroboration is display-only and never mutates historical settlement. */
+export type HistoricalRecoveredTarget={campaignId:string;badgeIds:readonly string[]}
+export function recoveredHistoricalCollectionCondition(targets:readonly HistoricalRecoveredTarget[]){
+ const eligible=targets.filter(t=>t.badgeIds.length>0)
+ if(!eligible.length)return Prisma.sql`FALSE`
+ return Prisma.sql`(${Prisma.join(eligible.map(t=>Prisma.sql`(p.campaignId=${t.campaignId} AND JSON_CONTAINS(JSON_EXTRACT(p.state,'$.obtainedBadgeIds'),${JSON.stringify(t.badgeIds)}))`),' OR ')})`
+}
+export function recoveredHistoricalFortuneRows(targets:readonly HistoricalRecoveredTarget[],sealedOnly=true){
+ return Prisma.sql`SELECT p.userId,p.campaignId,p.actualDraws score,TRUE historicalActual,
+ RANK() OVER(PARTITION BY p.campaignId ORDER BY p.actualDraws ASC) finalRank
+ FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId
+ WHERE rp.targetEvidence='HISTORICAL_INCOMPLETE' AND rp.backfillComplete=TRUE
+ AND ${legacyActualEvidence} AND p.actualDraws>0 AND ${recoveredHistoricalCollectionCondition(targets)}
+ ${sealedOnly?Prisma.sql`AND rp.sealedAt IS NOT NULL`:Prisma.empty}`
+}
+/** Fortune compares completed editions first, then fewer total effective
+ * draws among equal editions. Black compares effective draws descending.
+ * Old settlement points remain private historical audit data, not ranking. */
+export function effectiveHistoricalTotals(kind:PharmacyRankingKind,recovered:readonly HistoricalRecoveredTarget[]=[]){
+ const official=Prisma.sql`SELECT userId,campaignId,score,historicalActual,finalRank FROM (${effectivePeriodRows(kind,null,true)}) official`
+ const own=kind==='FORTUNE'&&recovered.length?Prisma.sql`${official} UNION ALL ${recoveredHistoricalFortuneRows(recovered)}`:official
+ const order=kind==='FORTUNE'?Prisma.sql`totals.listed DESC,totals.validDraws ASC`:Prisma.sql`totals.validDraws DESC`
+ return Prisma.sql`SELECT totals.userId,0 points,RANK() OVER(ORDER BY ${order}) AS \`rank\`,totals.listed,totals.bestRank,totals.validDraws,totals.historicalActualPeriods,COALESCE(participation.participated,0) participated
+ FROM (SELECT userId,SUM(score) validDraws,SUM(historicalActual) historicalActualPeriods,COUNT(*) listed,MIN(finalRank) bestRank FROM (${own}) entries GROUP BY userId) totals
+ LEFT JOIN (SELECT p.userId,COUNT(*) participated FROM PharmacyRankingUserPeriod p JOIN PharmacyRankingPeriod rp ON rp.campaignId=p.campaignId WHERE rp.sealedAt IS NOT NULL AND p.actualDraws>0 GROUP BY p.userId) participation ON participation.userId=totals.userId`
+}
 
 /** Collection-first reference: actual distinct awards are evidence of progress,
  * not proof of an unknown historical target set. One-draw participants keep
