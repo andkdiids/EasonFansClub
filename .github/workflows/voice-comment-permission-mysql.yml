@@ -65,6 +65,7 @@ jobs:
     timeout-minutes: 15
     env:
       VOICE_COMMENT_BROWSER_QA: '1'
+      VOICE_COMMENT_COMPACT_QA: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +82,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Actual browser recording, lazy playback and music lease
-        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts
+        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts tests/voice-comment-compact-browser.test.ts
 
   voice-first-live:
     runs-on: ubuntu-latest

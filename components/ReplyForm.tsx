@@ -228,6 +228,7 @@ export function ReplyForm({
         <span className="text-sm font-black text-slate-700">{replyTo ? '楼中楼回复' : '回复帖子'}</span>
         <FriendMentionInput
           textareaRef={textareaRef}
+          rows={className.includes('post-reply-bottom-form') ? 3 : 5}
           value={content}
           mentions={mentions}
           onChange={setContent}
@@ -238,8 +239,7 @@ export function ReplyForm({
       </label>
       {allowImageAttachments&&!voiceState.ready&&!voiceState.busy ? <div className="mt-3"><DesktopImageDropHint active={imageDrop.active}/><ContentImageUploader gifUploadEndpoint={'/api/posts/'+encodeURIComponent(postId)+'/replies'} ref={imageUploaderRef} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : imageUrls.length ? <button type="button" onClick={() => setImageUrls([])}>移除已选择的图片</button> : null}
       {imageUploadState.blocked ? <p role="status" className="mt-2 text-sm font-bold text-amber-700">{imageUploadState.failedCount > 0 ? '图片上传失败，请重试或删除失败图片后再发布。' : '图片尚未上传完成。'}</p> : null}
-      <div className="relative mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="relative mt-3 flex min-w-0 flex-wrap items-center gap-2 reply-composer-toolbar">
           <button
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
@@ -252,9 +252,8 @@ export function ReplyForm({
             😊 表情
           </button>
           <VoiceCommentComposer ref={voiceRef} postId={postId} accountKey={mentionDraftScope?.viewerId} enabled={!isTopicRootComment||Boolean(replyTo)} nested={Boolean(replyTo)} hasText={Boolean(content.trim())} disabled={isSubmitting} blocked={Boolean(imageUrls.length||pendingSticker||imageUploadState.blocked)} onStateChange={setVoiceState}/>
-          <ReplyLengthCounter value={content} />
-        </div>
-        <button type="submit" disabled={isSubmitting || voiceState.busy || isOverLimit || imageUploadState.blocked} className="max-w-full shrink-0 whitespace-normal rounded-lg bg-brand-700 px-5 py-3 font-black text-white disabled:opacity-60">
+          <ReplyLengthCounter value={content} className="ml-auto" />
+        <button type="submit" disabled={isSubmitting || voiceState.busy || isOverLimit || imageUploadState.blocked} className="min-h-10 max-w-full shrink-0 whitespace-normal rounded-lg bg-brand-700 px-3 py-2 text-sm font-black text-white disabled:opacity-60">
           {isSubmitting ? '发布中...' : imageUploadState.failedCount > 0 ? '请处理失败图片' : imageUploadState.blocked ? '图片处理中…' : '发布回复'}
         </button>
         <StickerPicker
