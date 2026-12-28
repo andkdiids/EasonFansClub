@@ -1311,6 +1311,26 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     ['prisma/migrations/20261228013000_pharmacy_ranking_projection/migration.sql','3ae6601aeaa9814da35588c6504db3f659f115a4cc8c52277d966162fe99555a'],
     ['prisma/migrations/20261228023000_pharmacy_ranking_settlement/migration.sql','ab1baa77a89b06c629810d13e2254fba255cfca494196689a9ea72b599813c44'],
   ]) assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g,'\n')).digest('hex'),hash,'exact reviewed ranking DDL')
+  // Chameleon adds only the audited snapshot columns, index and two independent tables.
+  // Strip only these exact fields before comparing the existing voice block hash.
+  const chameleonFields=['chameleonEffectId String? @db.VarChar(40)','chameleonEffectVersion Int?',
+    'chameleonEffectName String? @db.VarChar(24)','chameleonSourceMs Int?','@@index([chameleonEffectId, attachedAt])']
+  const chameleonResource=comparableBlocks.get('VoiceCommentResource')!
+  for(const field of chameleonFields)assert.equal(chameleonResource.filter(value=>value===field).length,1)
+  comparableBlocks.set('VoiceCommentResource',chameleonResource.filter(value=>!chameleonFields.includes(value)))
+  assert.deepEqual(comparableBlocks.get('ChameleonVoiceConfig'),[
+    'id String @id','version Int @default(1)','policy Json','updatedById String?',
+    'createdAt DateTime @default(now())','updatedAt DateTime @updatedAt',
+  ])
+  assert.ok(comparableBlocks.delete('ChameleonVoiceConfig'))
+  assert.deepEqual(comparableBlocks.get('ChameleonVoiceProcessingEvent'),[
+    'id String @id @default(cuid())','ownerId String','requestKey String @db.VarChar(100)',
+    'effectId String @db.VarChar(40)','effectVersion Int','succeeded Boolean','processingMs Int',
+    'createdAt DateTime @default(now())','@@unique([ownerId, requestKey])','@@index([createdAt, effectId])',
+  ])
+  assert.ok(comparableBlocks.delete('ChameleonVoiceProcessingEvent'))
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261228193000_voice_chameleon/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'9873dc5de4b552b0599db37e1508a132fe63c3fbc0881acd83583814f695ae2e','exact reviewed additive Chameleon DDL')
+
   // Exactly reviewed voice-only additive schema; existing User and Reply add inverse relations only.
   for (const [model,addition] of [['User','VoicePermissionState VoicePermissionState?'],['User','VoiceActivityCheckpoints VoiceActivityCheckpoint[]'],['User','VoiceActivityExemptionApplications VoiceActivityExemptionApplication[]'],['Reply','VoiceCommentResource VoiceCommentResource?']] as const) {
     const fields=comparableBlocks.get(model)!
