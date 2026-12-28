@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getBadgeCollection } from '@/lib/badge-service'
+import { getNoTargetsSeriesProgress, getVisitorSeriesProgress } from '@/lib/badge-series-progress'
 import { parseUidParam } from '@/lib/uid'
 import { prisma } from '@/lib/prisma'
 import { resolveRequestAuth, unauthenticatedResponse } from '@/lib/security'
@@ -28,9 +29,16 @@ export async function GET(request: Request, context: RouteContext) {
   ])
   if (!series || !collection) return NextResponse.json({ message: '系列不存在' }, { status: 404 })
   const items = collection.items.filter((badge) => badge.series?.id === series.id)
-  const reward = items.find((badge) => badge.id === series.completionRewardBadgeId) || null
+  const completion = collection.isSelf ? collection.seriesCompletions?.find((entry) => entry.series.id === series.id) : undefined
   const visibleItems = items.filter((badge) => badge.status !== 'HIDDEN' || collection.isSelf)
-  const collected = visibleItems.filter((badge) => badge.status === 'OBTAINED').length
-  const total = visibleItems.length
-  return NextResponse.json({ series, collected, total, percentage: total ? Math.floor((collected / total) * 100) : 0, completed: total > 0 && collected === total, reward, items: visibleItems }, { headers: { 'Cache-Control': 'private, no-store' } })
+  // A hidden-only series must not be discoverable through a guessed identifier.
+  if (!completion && !visibleItems.length) return NextResponse.json({ message: '系列不存在' }, { status: 404 })
+  const reward = completion?.reward || visibleItems.find((badge) => badge.id === series.completionRewardBadgeId) || null
+  const progress = completion
+    ? { collected: completion.collected, total: completion.total, percentage: completion.percentage, completed: completion.completed, displayPercentage: completion.displayPercentage, completionState: completion.completionState }
+    : collection.isSelf
+      ? getNoTargetsSeriesProgress()
+      : getVisitorSeriesProgress(visibleItems.filter((badge) => badge.status === 'OBTAINED' && badge.id !== series.completionRewardBadgeId).length)
+  const safeSeries = { ...series, completionRewardBadgeId: reward && reward.status !== 'HIDDEN' ? reward.id : null }
+  return NextResponse.json({ series: safeSeries, ...progress, reward, items: visibleItems }, { headers: { 'Cache-Control': 'private, no-store' } })
 }

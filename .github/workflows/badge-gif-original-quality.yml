@@ -20,6 +20,11 @@ on:
       - 'tests/badge-museum-original-gif-browser.test.ts'
       - 'tests/badge-exhibition-performance-browser.test.ts'
       - 'tests/badge-museum-series-browser.test.ts'
+      - 'tests/badge-series-private.mysql.integration.ts'
+      - 'tests/badge-series-progress.test.ts'
+      - 'tests/badge-series-progress-browser.test.ts'
+      - 'app/api/users/me/badges/route.ts'
+      - 'app/api/badge-series/**'
       - '.github/workflows/badge-gif-original-quality.yml'
 
 permissions:
@@ -131,3 +136,11 @@ jobs:
         env:
           BADGE_MUSEUM_SERIES_QA: '1'
         run: pnpm exec tsx --test tests/badge-museum.test.ts tests/badge-museum-series-browser.test.ts
+      - name: Isolated actual Bearer collection and series privacy parity
+        env:
+          BADGE_SERIES_MYSQL_QA: '1'
+        run: pnpm exec tsx --test tests/badge-series-progress.test.ts tests/badge-series-private.mysql.integration.ts
+      - name: Actual Web collection and series progress privacy rendering
+        env:
+          BADGE_SERIES_BROWSER_QA: '1'
+        run: pnpm exec tsx --test tests/badge-series-progress-browser.test.ts
