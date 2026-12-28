@@ -47,13 +47,13 @@ test('real recording, client worker, retained effects, quick switching and final
   if(p==='/api/voice-comment/chameleon/event'){for await(const _ of req){void _}return json({ok:true})}
   if(p==='/api/voice-comment/upload'){
    const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const source=Buffer.concat(chunks)
-   uploadSelection={effectId:u.searchParams.get('effectId'),sourceMs:Number(u.searchParams.get('sourceMs'))};assert.equal(req.headers['content-type'],'audio/wav');assert.equal(uploadSelection.effectId,'alien');assert.equal(u.searchParams.get('effectVersion'),'1')
+   uploadSelection={effectId:u.searchParams.get('effectId'),sourceMs:Number(u.searchParams.get('sourceMs'))};assert.equal(req.headers['content-type'],'audio/wav');assert.equal(uploadSelection.effectId,'alien');assert.equal(u.searchParams.get('effectVersion'),'2')
    if(failUploadOnce){failUploadOnce=false;failedKey=u.searchParams.get("requestKey");return json({ok:false,code:"VOICE_UPLOAD_TEMPORARILY_UNAVAILABLE"},503)}
    if(failedKey){assert.equal(u.searchParams.get("requestKey"),failedKey);failedKey=null}
-   uploaded=await normalizeVoiceCommentAudio({bytes:source,declaredMime:'audio/wav',maxSeconds:15,maxBytes:2*1024*1024});assert.ok(Math.abs(uploaded.durationMs-Math.max(1000,uploadSelection.sourceMs/1.4))<=60);uploads++
+   uploaded=await normalizeVoiceCommentAudio({bytes:source,declaredMime:'audio/wav',maxSeconds:15,maxBytes:2*1024*1024});assert.ok(Math.abs(uploaded.durationMs-Math.max(1000,uploadSelection.sourceMs/1.7))<=60);uploads++
    return json({ok:true,data:{resourceId:'fixture-uploaded'}})
   }
-  if(p==='/fixture-commit'){for await(const _ of req){void _}assert.ok(uploaded);commits++;return json({resourceId:'fixture-uploaded',durationMs:uploaded.durationMs,waveform:uploaded.waveform,hasAudibleSignal:uploaded.hasAudibleSignal,effect:{id:'alien',name:'阿怪',version:1}})}
+  if(p==='/fixture-commit'){for await(const _ of req){void _}assert.ok(uploaded);commits++;return json({resourceId:'fixture-uploaded',durationMs:uploaded.durationMs,waveform:uploaded.waveform,hasAudibleSignal:uploaded.hasAudibleSignal,effect:{id:'alien',name:'阿怪',version:2}})}
   res.writeHead(404);res.end()
  }catch(error){console.error('chameleon-fixture',error instanceof Error?error.message:'unknown');res.writeHead(500);res.end()}})
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();server.close()})
@@ -93,7 +93,7 @@ test('real recording, client worker, retained effects, quick switching and final
    await page.screenshot({path:screenshots+'/permission-'+stage+'.png'});assert.equal(uploads,4);await ctx.close()
   }
  }finally{await browser.close()}
- const wk=await webkit.launch();try{const page=await wk.newPage();await page.goto(origin);await page.locator('#worker-check').click();await page.waitForFunction(()=>Boolean(document.querySelector('#result')?.textContent));const result=await page.locator('#result').textContent();console.log('WebKit actual worker output: '+result);assert.ok(result&&/^\d+$/.test(result)&&Math.abs(Number(result)-2000)<=3,'WebKit worker failed: '+result);await page.close()}finally{await wk.close()}
+ const wk=await webkit.launch();try{const page=await wk.newPage();await page.goto(origin);await page.locator('#worker-check').click();await page.waitForFunction(()=>Boolean(document.querySelector('#result')?.textContent));const result=await page.locator('#result').textContent();console.log('WebKit actual worker output: '+result);assert.ok(result&&/^\d+$/.test(result)&&Math.abs(Number(result)-Math.ceil(2800/1.7))<=3,'WebKit worker failed: '+result);await page.close()}finally{await wk.close()}
  assert.equal(uploads,4);assert.equal(commits,4);console.log('REAL_CHAMELEON_BROWSER_FINAL_WAV_WORKER_RACE_ORIGINAL_RESTORE=PASS')
 })
 test('actual admin Chameleon panel edits versioned params, auditions locally, displays stats', {skip:process.env.VOICE_CHAMELEON_BROWSER_QA!=='1',timeout:120_000},async t=>{
@@ -110,7 +110,7 @@ test('actual admin Chameleon panel edits versioned params, auditions locally, di
   if(p==='/'){res.writeHead(200,{'content-type':'text/html'});return res.end('<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>')}
   if(p==='/fixture.css'){res.writeHead(200,{'content-type':'text/css'});return res.end(css)}
   if(p==='/fixture.js'||p==='/lib/voice-chameleon-worker.ts'){res.writeHead(200,{'content-type':'application/javascript'});return res.end(p==='/fixture.js'?app.outputFiles[0].text:worker.outputFiles[0].text)}
-  if(p==='/api/admin/voice-comments/chameleon'&&req.method==='PATCH'){const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const body=JSON.parse(Buffer.concat(chunks).toString());assert.equal(body.expectedVersion,1);assert.equal(body.reason,'synthetic admin QA');assert.equal(body.policy.effects.find((x:{id:string})=>x.id==='alien').params.speed,1.35);saves++;return json({ok:true,data:{version:2,policy:{...body.policy,version:2}}})}
+  if(p==='/api/admin/voice-comments/chameleon'&&req.method==='PATCH'){const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const body=JSON.parse(Buffer.concat(chunks).toString());assert.equal(body.expectedVersion,1);assert.equal(body.reason,'synthetic admin QA');assert.equal(body.policy.effects.find((x:{id:string})=>x.id==='alien').params.speed,1.75);saves++;return json({ok:true,data:{version:2,policy:{...body.policy,version:2}}})}
   if(p==='/api/admin/voice-comments/chameleon')return json({ok:true,data:{version:1,policy:config},releaseReady:true})
   if(p.endsWith('/statistics'))return json({ok:true,data:{total:0,changed:0,original:0,changedUsers:0,rows:config.effects.map(e=>({id:e.id,name:e.name,count:0,users:0,share:0,unlocked:0,reports:0,confirmed:0,clientAttempts:0,clientSuccesses:0,clientFailures:0,clientSuccessRate:null,clientAverageProcessingMs:0}))}})
   res.writeHead(404);res.end()
@@ -121,7 +121,7 @@ test('actual admin Chameleon panel edits versioned params, auditions locally, di
   const page=await browser.newPage({viewport:{width:1280,height:900}});await page.goto('http://127.0.0.1:'+addr.port)
   await page.getByRole('heading',{name:'變色龍 · 音效管理'}).waitFor();await page.getByText('語音總數：0').waitFor()
   const details=page.locator('details').filter({has:page.locator('summary').filter({hasText:'阿怪'})});await details.locator('summary').click()
-  await details.getByText('處理速度',{exact:true}).locator('input').fill('1.35')
+  await details.getByText('處理速度',{exact:true}).locator('input').fill('1.75')
   await page.locator('input[type=file]').setInputFiles({name:'fixture.wav',mimeType:'audio/wav',buffer:syntheticWave(4000,400)})
   await details.getByRole('button',{name:'試聽 阿怪'}).click();await page.getByText('阿怪 試聽中').waitFor()
   await page.getByRole('button',{name:'停止試聽'}).click()

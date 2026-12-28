@@ -276,19 +276,19 @@ test('isolated MySQL/HTTP voice permission: existing actual growth facts, closed
  const returning=await readEffects(token);assert.equal(returning.historicalMaxSeconds,60);assert.equal(returning.seconds,15);assert.equal(returning.chameleon.effects.filter((e:{unlocked:boolean})=>e.unlocked).length,8)
  const alien=chameleonPolicy.effects.find(e=>e.id==='alien')!
  const event=(bearer:string,body:unknown)=>eventRoute.POST(new Request(origin+"/api/voice-comment/chameleon/event",{method:"POST",headers:{authorization:"Bearer "+bearer,"content-type":"application/json",origin},body:JSON.stringify(body)}))
- const telemetry={requestKey:"chameleon-event-"+randomUUID(),effectId:"alien",effectVersion:1,succeeded:true,processingMs:150}
+ const telemetry={requestKey:"chameleon-event-"+randomUUID(),effectId:"alien",effectVersion:2,succeeded:true,processingMs:150}
  assert.equal((await event(bToken,telemetry)).status,403);assert.equal((await event(token,telemetry)).status,200);assert.equal((await event(token,telemetry)).status,200)
  assert.equal((await event(token,{...telemetry,requestKey:"chameleon-event-"+randomUUID(),succeeded:false,processingMs:250})).status,200)
  assert.equal(await prisma.chameleonVoiceProcessingEvent.count(),2)
  const original=Float32Array.from({length:4*CHAMELEON_RATE},(_,i)=>.2*Math.sin(i*2*Math.PI*250/CHAMELEON_RATE))
  const converted=processChameleonPcm(original,alien.params,15),wav=Buffer.from(chameleonWav(converted.pcm))
- const choice={effectId:'alien',effectVersion:1,sourceMs:4000},chameleonInput={...input,ownerId:a.id,requestKey:'chameleon-'+randomUUID(),source:wav,chameleon:choice}
+ const choice={effectId:'alien',effectVersion:2,sourceMs:4000},chameleonInput={...input,ownerId:a.id,requestKey:'chameleon-'+randomUUID(),source:wav,chameleon:choice}
  const savedBefore=objects.size
  await assert.rejects(uploadVoiceComment({...chameleonInput,ownerId:b.id},storage),/CHAMELEON_EFFECT_UNAVAILABLE/)
- await assert.rejects(uploadVoiceComment({...chameleonInput,chameleon:{...choice,effectVersion:2}},storage),/CHAMELEON_EFFECT_UNAVAILABLE/)
+ await assert.rejects(uploadVoiceComment({...chameleonInput,chameleon:{...choice,effectVersion:1}},storage),/CHAMELEON_EFFECT_UNAVAILABLE/)
  await assert.rejects(uploadVoiceComment({...chameleonInput,chameleon:{...choice,sourceMs:16000}},storage),/CHAMELEON_SOURCE_DURATION_LIMIT/)
  assert.equal(objects.size,savedBefore,'rejections never write private bytes')
- const altered=await uploadVoiceComment(chameleonInput,storage);assert.deepEqual(altered.effect,{id:'alien',version:1,name:'阿怪'});assert.ok(Math.abs(altered.durationMs-4000/1.4)<65)
+ const altered=await uploadVoiceComment(chameleonInput,storage);assert.deepEqual(altered.effect,{id:'alien',version:2,name:'阿怪'});assert.ok(Math.abs(altered.durationMs-4000/1.7)<65)
  assert.deepEqual(await uploadVoiceComment(chameleonInput,storage),altered);assert.equal(objects.size,savedBefore+1)
  assert.equal((await send(bToken,{content:'',voiceResourceId:altered.resourceId})).status,404)
  const chameleonSent=await send(token,{content:'',voiceResourceId:altered.resourceId});assert.equal(chameleonSent.status,201,await chameleonSent.clone().text())
@@ -298,7 +298,7 @@ test('isolated MySQL/HTTP voice permission: existing actual growth facts, closed
  const notSent=await uploadVoiceComment({...chameleonInput,requestKey:'chameleon-pending-'+randomUUID()},storage)
  const revisedPolicy={...chameleonPolicy,effects:chameleonPolicy.effects.map(e=>e.id==='alien'?{...e,params:{...e.params,speed:1.35}}:e)}
  const updated=await adminPatch(revisedPolicy,actualConfig.data.version);assert.equal(updated.status,200,await updated.clone().text());const updatedConfig=(await updated.json()).data
- assert.equal(updatedConfig.policy.effects.find((e:{id:string})=>e.id==='alien').version,2)
+ assert.equal(updatedConfig.policy.effects.find((e:{id:string})=>e.id==='alien').version,3)
  assert.equal((await send(token,{content:'',voiceResourceId:notSent.resourceId})).status,403,'old unconsumed version cannot publish')
  assert.ok(await resolveVoicePlayback(altered.resourceId,otherViewer),'attached previous version remains accessible')
  const disabled=await adminPatch({...revisedPolicy,enabled:false},updatedConfig.version);assert.equal(disabled.status,200,await disabled.clone().text())
@@ -306,7 +306,7 @@ test('isolated MySQL/HTTP voice permission: existing actual growth facts, closed
  const afterDisable=await send(token,{content:'',voiceResourceId:notSent.resourceId});assert.equal(afterDisable.status,403)
  assert.equal((await readEffects(token)).chameleon.enabled,false)
  await submitVoiceReport(otherViewer,altered.resourceId,'OTHER','isolated Chameleon evidence')
- const effectCase=await prisma.voiceReportCase.findUniqueOrThrow({where:{resourceId:altered.resourceId},include:{Resource:true}});assert.equal(effectCase.Resource.chameleonEffectName,'阿怪');assert.equal(effectCase.Resource.chameleonEffectVersion,1)
+ const effectCase=await prisma.voiceReportCase.findUniqueOrThrow({where:{resourceId:altered.resourceId},include:{Resource:true}});assert.equal(effectCase.Resource.chameleonEffectName,'阿怪');assert.equal(effectCase.Resource.chameleonEffectVersion,2)
  assert.ok((await verify(reviewActor,effectCase.id)).length>0,'only final audio remains reviewable')
  const effectPreview=await decideVoiceReport(reviewActor,effectCase.id,'PREVIEW','synthetic effect confirmation',undefined,verify)
  assert.ok('previewToken' in effectPreview&&effectPreview.previewToken)
