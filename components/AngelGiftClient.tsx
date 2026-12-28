@@ -555,7 +555,11 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
   }, [pendingCampaignId, pendingUserId])
   const pendingDrawCount = campaign && status !== 'SCHEDULED' ? pendingDrawCounts[campaign.id] : undefined
 
-  function cacheAndApplyCampaignPage(campaignId: string, page: PharmacyPageData) {
+  function cacheAndApplyCampaignPage(campaignId: string, page: PharmacyPageData, preserveHistory = false) {
+    const cached = campaignDataCacheRef.current.get(campaignId)
+    if (preserveHistory && cached?.user?.id === page.user?.id && cached) {
+      page = { ...page, history: cached.history, historyHasMore: cached.historyHasMore }
+    }
     const balance = page.user?.balance
     if (balance !== undefined) {
       for (const [cachedId, cachedPage] of campaignDataCacheRef.current) {
@@ -583,13 +587,13 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
     setPendingDrawCounts((current) => ({ ...current, [pendingCampaignId]: stored.drawCount }))
   }, [pendingCampaignId, pendingUserId])
 
-  async function reloadPage(campaignId: string) {
+  async function reloadPage(campaignId: string, preserveHistory = false) {
     const query = `?campaignId=${encodeURIComponent(campaignId)}`
     const response = await fetch(`/api/angel-gift${query}`, { cache: 'no-store' })
     const payload = await response.json().catch(() => null) as { ok?: boolean; data?: PharmacyPageData; message?: string }
     if (!response.ok || !payload.ok || !payload.data) throw new Error(errorMessage(payload, '药房信息暂时无法刷新'))
     if (payload.data.campaign?.id !== campaignId || payload.data.user?.id !== data.user?.id) throw new Error('返回的主题或账号与当前选择不一致')
-    cacheAndApplyCampaignPage(campaignId, payload.data)
+    cacheAndApplyCampaignPage(campaignId, payload.data, preserveHistory)
     return payload.data
   }
 
@@ -876,10 +880,10 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
       // A historical round may no longer be selectable. Refresh the viewed
       // round, not the historical page, so balances and all inventory update.
       if (campaignId !== selectedId || payload.data?.page?.campaign?.id !== campaignId) {
-        try { await reloadPage(selectedCampaignIdRef.current || selectedId) } catch (refreshError) { console.error('[angel-gift.recycle-all.refresh]', refreshError) }
+        try { await reloadPage(selectedCampaignIdRef.current || selectedId, campaignId !== selectedId) } catch (refreshError) { console.error('[angel-gift.recycle-all.refresh]', refreshError) }
       }
       if (selectedCampaignIdRef.current === selectedId) {
-        setHistoryPage(1)
+        if (campaignId === selectedId) setHistoryPage(1)
         setRecycleSuccess(payload.data?.recycledCount
           ? `已回收 ${payload.data.recycledCount} 枚余药，共获得 ${formatFee(payload.data.rewardAmount || 0)} 挂号费`
           : '暂无可回收余药')

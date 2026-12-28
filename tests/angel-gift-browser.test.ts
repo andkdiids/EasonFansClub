@@ -309,6 +309,7 @@ test('public cabinet count and all outstanding rounds use original round-bound r
             assert.ok(r.request().postDataJSON().idempotencyKey)
             return r.fulfill({json:{ok:true,data:{recycledCount:4,rewardAmount:26,page:null}}})
           }
+          if(path==='/api/angel-gift/history')return r.fulfill({json:{ok:true,data:{items:[{kind:'DRAW',id:'history-keep',createdAt:when,drawCost:7,result:'旧页验收记录'}],hasMore:false}}})
           if(path==='/api/angel-gift'&&r.request().method()==='GET'){
             assert.equal(new URL(r.request().url()).searchParams.get('campaignId'),'round')
             return r.fulfill({json:{ok:true,data:refreshed}})
@@ -329,6 +330,8 @@ test('public cabinet count and all outstanding rounds use original round-bound r
         assert.match(await closed.innerText(),/主题结束后不再回收余药/)
         assert.equal(await closed.getByRole('button').count(),0)
         assert.equal(await page.locator('.angel-gift-recycle-all').first().getByRole('button').isDisabled(),true)
+        await page.getByRole('button',{name:'加载更多记录'}).click()
+        await page.getByText('旧页验收记录',{exact:true}).waitFor()
         await history.getByRole('button',{name:'一键回收'}).click()
         assert.match(await page.getByRole('dialog').innerText(),/历期药柜[\s\S]*4 枚余药[\s\S]*26 挂号费/)
         await page.getByRole('button',{name:'暂不回收'}).click()
@@ -338,6 +341,7 @@ test('public cabinet count and all outstanding rounds use original round-bound r
         await page.getByText('已回收 4 枚余药，共获得 26 挂号费').waitFor()
         assert.match(await total.innerText(),/5/)
         assert.equal(posted,1)
+        assert.equal(await page.getByText('旧页验收记录',{exact:true}).count(),1)
         assert.equal(await history.getByRole('button').isDisabled(),true)
         const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)
         assert.ok(overflow<=1)
