@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.47",
+  "versionCode": 60,
+  "mobileCommit": "8c8ee403266358b5d1695bc8b192a386e22ae580",
+  "builtSource": "8c8ee403266358b5d1695bc8b192a386e22ae580",
+  "sha256": "994DF6BAF4E31A50ADF9F2681971ECFB0CA0C62B78A1C10EB1CC06709CD67EAB",
+  "size": 185744124,
+  "sourceFile": "ECFC-1.0.0-beta.47-angel-gift-8c8ee40.apk",
+  "releaseNotes": [
+    "天使的禮物恢復唱片池自動輪播，操作時暫停。",
+    "開盒與收盒時，唱片隨托盤移動，透明盒蓋獨立翻轉。",
+    "調整唱片機懸浮位置及取出唱片的流程。",
+    "試聽時不再要求麥克風權限，聲紋直接跟隨播放音訊。",
+    "恢復抽獎時的唱片池轉動及勳章揭曉動畫。",
+    "Beta.47 内测版本"
+  ],
+  "rollback": {
+    "sha256": "A98042BE6B288535749A9C4E700B2E778AD61D53FC8AF57CE48C9A9D0C334720",
+    "size": 185740028,
+    "versionCode": 59,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.46-internal-code59-fa41d15612de76357260ddcfdaeb049e5ccc6a55-run51966793068-attempt1.apk"
+  }
+}
