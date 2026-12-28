@@ -6,7 +6,7 @@ import {beginVoiceMedia} from '@/lib/voice-media-session'
 type Row={id:string;name:string;count:number;users:number;share:number;unlocked:number;reports:number;confirmed:number;clientAttempts:number;clientSuccesses:number;clientFailures:number;clientSuccessRate:number|null;clientAverageProcessingMs:number}
 type Stats={total:number;original:number;changed:number;changedUsers:number;rows:Row[]}
 const fields:{key:Exclude<keyof ChameleonParams,'keepDuration'|'dynamicSpeed'>;label:string;min:number;max:number;step:number}[]=[
- {key:'speed',label:'處理速度',min:.8,max:1.5,step:.01},{key:'pitch',label:'音高（半音）',min:-8,max:10,step:.1},{key:'formant',label:'共振峰調整',min:-.35,max:.35,step:.01},{key:'dynamicDepth',label:'速度波動幅度',min:0,max:.035,step:.001},
+ {key:'speed',label:'處理速度',min:.8,max:1.8,step:.01},{key:'pitch',label:'音高（半音）',min:-8,max:10,step:.1},{key:'formant',label:'共振峰調整',min:-.35,max:.35,step:.01},{key:'dynamicDepth',label:'速度波動幅度',min:0,max:.035,step:.001},
  {key:'ringHz',label:'電子調制（Hz）',min:0,max:160,step:1},{key:'ringMix',label:'調制混合',min:0,max:.65,step:.01},{key:'lowHz',label:'低通（Hz）',min:2000,max:10000,step:100},{key:'highHz',label:'高通（Hz）',min:30,max:350,step:5},
  {key:'delayMs',label:'回聲（ms）',min:0,max:280,step:1},{key:'delayMix',label:'回聲混合',min:0,max:.32,step:.01},{key:'reverbMix',label:'混響',min:0,max:.32,step:.01},{key:'saturation',label:'飽和',min:0,max:.4,step:.01},{key:'noise',label:'復古底噪',min:0,max:.002,step:.0001}]
 const input='min-w-0 w-full rounded border bg-transparent p-1.5 text-sm',button='rounded border px-3 py-1.5 text-sm'

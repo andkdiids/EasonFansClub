@@ -21,11 +21,16 @@ test('fixed default catalog, permanent effects, current send permission and conf
  assert.equal(chameleonCanSelect(policy,'time-rewind',1,{seconds:0,historicalMaxSeconds:60,adminExempt:true}),false)
  assert.equal(chameleonCanSelect(policy,'time-rewind',2,{seconds:60,historicalMaxSeconds:60,adminExempt:true}),false)
  assert.equal(chameleonCanSelect({...policy,enabled:false},'alien',1,{seconds:30,historicalMaxSeconds:30,adminExempt:false}),false)
- const bad=structuredClone(policy);bad.effects[4].params.speed=100
+ assert.equal(effect('alien').params.speed,1.70);assert.equal(effect('little-child').params.speed,1.30)
+ assert.equal(effect('alien').version,2);assert.equal(effect('little-child').version,2)
+ assert.equal(chameleonCanSelect(policy,'alien',1,{seconds:30,historicalMaxSeconds:30,adminExempt:false}),false)
+ assert.equal(chameleonCanSelect(policy,'alien',2,{seconds:30,historicalMaxSeconds:30,adminExempt:false}),true)
+ const bad=structuredClone(policy);bad.effects[4].params.speed=1.81
  assert.throws(()=>parseChameleonPolicy(bad),/INVALID/)
 })
 test('speed is rendered into the actual WAV, cap original and output independently, slow never truncates',()=>{
- assert.equal(planChameleonLength(14*rate,15,effect('alien').params).samples,10*rate)
+ assert.equal(planChameleonLength(14*rate,15,effect('alien').params).samples,Math.round(14*rate/1.7))
+ assert.equal(planChameleonLength(13*rate,15,effect('little-child').params).samples,10*rate)
  const slow=planChameleonLength(15*rate,15,effect('superman').params)
  assert.equal(slow.samples,15*rate);assert.equal(slow.effectiveSpeed,1)
  assert.throws(()=>planChameleonLength(16*rate,15,effect('alien').params),/SOURCE_DURATION/)
