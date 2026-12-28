@@ -58,23 +58,26 @@ export function VoiceCommentPlayer({voice,canReport=false,evidenceUrl}:{voice:Vo
  function seek(next:number){positionRef.current=next;setPosition(next);if(audioRef.current&&Number.isFinite(audioRef.current.duration))audioRef.current.currentTime=Math.min(next/1000,Math.max(0,audioRef.current.duration-.05))}
  function cycleRate(){const next=rate===1?1.5:rate===1.5?2:1;setRate(next);rateRef.current=next;if(audioRef.current)audioRef.current.playbackRate=next}
  const pct=position/voice.durationMs
+ // Bin consecutive real waveform samples; preserve actual peaks without synthesizing bars.
+ const barCount=seconds(voice.durationMs)<=15?24:seconds(voice.durationMs)<=30?32:40
+ const displayWaveform=Array.from({length:barCount},(_,index)=>Math.max(...voice.waveform.slice(Math.floor(index*voice.waveform.length/barCount),Math.floor((index+1)*voice.waveform.length/barCount))))
  async function submitReport(){
   if(!reason||reportBusy)return
   setReportBusy(true);setReportResult('');const controller=new AbortController();reportRequest.current=controller
   try{const response=await fetch('/api/voice-comment/report/'+encodeURIComponent(voice.resourceId),{method:'POST',credentials:'same-origin',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({reason,description})});if(!response.ok)throw Error();setReportResult('已收到你的舉報，醫務部將進行審核。');setReportOpen(false)}catch{if(!controller.signal.aborted)setReportResult('舉報提交失敗，請稍後重試。')}finally{if(mounted.current)setReportBusy(false)}
  }
- return <div className="voice-comment-player mt-2 w-fit max-w-full" data-resource-id={voice.resourceId}>
-  <div className="flex min-w-0 items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" style={{width:Math.min(285,155+seconds(voice.durationMs)*2.2)}}>
-   <button type="button" aria-label={playing?'暫停語音':'播放語音'} onClick={()=>void toggle()} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-current disabled:opacity-60">
-    {loading?<span className="text-xs">•••</span>:playing?<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>:<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4 2l10 6-10 6z"/></svg>}
+ return <div className="voice-comment-player w-fit max-w-full" data-resource-id={voice.resourceId}>
+  <div className={`voice-comment-strip${playing?' is-playing':''}`} style={{width:Math.min(260,Math.max(150,139+seconds(voice.durationMs)*1.6)+(canReport?26:0))}}>
+   <button type="button" aria-label={playing?'暫停語音':'播放語音'} aria-busy={loading} onClick={()=>void toggle()} className="voice-comment-play">
+    {loading?<span className="text-[10px]">•••</span>:playing?<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2.5h3.6v11H3zM9.4 2.5H13v11H9.4z"/></svg>:<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 2.8 12.8 8 5 13.2Z"/></svg>}
    </button>
-   <label className="relative flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-px overflow-hidden" aria-label="語音播放進度">
-    {voice.waveform.filter((_,i)=>i%2===0).map((value,index)=><i key={index} aria-hidden="true" className={index/40<=pct?'bg-brand-600 dark:bg-brand-300':'bg-slate-400 dark:bg-slate-500'} style={{height:Math.max(3,Math.round(value/255*28)),flex:'1 1 0',minWidth:1,borderRadius:1}}/>)}
+   <label className="voice-comment-waveform" aria-label="語音播放進度">
+    {displayWaveform.map((value,index)=><i key={index} aria-hidden="true" className={pct>0&&index/displayWaveform.length<pct?'is-played':undefined} style={{height:Math.max(2,Math.round(value/255*16))}}/>)}
     <input type="range" min="0" max={voice.durationMs} step="100" value={Math.round(position)} onChange={e=>seek(Number(e.target.value))} className="absolute inset-0 h-full w-full opacity-0" aria-label="拖動語音播放進度"/>
    </label>
-   <span className="shrink-0 text-xs tabular-nums">{seconds(playing?voice.durationMs-position:voice.durationMs)}″</span>
-   <button type="button" onClick={cycleRate} className="shrink-0 rounded px-1 py-2 text-xs font-semibold" aria-label={'倍速 '+rate}>{rate}x</button>
-   {canReport?<button type="button" onClick={()=>setReportOpen(v=>!v)} aria-label="舉報語音" className="shrink-0 rounded px-1 py-2 text-sm">⋯</button>:null}
+   <span className="voice-comment-time">{seconds(playing?voice.durationMs-position:voice.durationMs)}″</span>
+   <button type="button" onClick={cycleRate} className="voice-comment-rate" aria-label={'倍速 '+rate}>{rate}x</button>
+   {canReport?<button type="button" onClick={()=>setReportOpen(v=>!v)} aria-label="舉報語音" className="voice-comment-report">⋯</button>:null}
   </div>
   {error?<p className="mt-1 text-xs text-red-600" role="alert">{error}</p>:null}
   {reportOpen?<div className="mt-1 space-y-2 rounded-md border border-slate-200 bg-white p-2 text-sm dark:border-slate-700 dark:bg-slate-800">
