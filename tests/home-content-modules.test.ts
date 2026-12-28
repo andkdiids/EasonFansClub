@@ -213,7 +213,7 @@ test('new homepage modules keep compact responsive and theme-token based styles'
   assert.match(css, /\.home-checkin-stats \.stat-prescription[\s\S]*align-items: flex-start/)
 })
 
-test('desktop homepage activity and daily music share one independent column; secondary panels stay natural height', () => {
+test('homepage activity follows the door; entertainment and music share the first secondary row', () => {
   const surface = read('components/HomeLayoutSurface.tsx')
   const css = read('app/globals.css')
   const entertainmentIndex = surface.indexOf('{renderEntertainmentPanel()}')
@@ -221,10 +221,10 @@ test('desktop homepage activity and daily music share one independent column; se
   const activityIndex = surface.indexOf('{renderActivityCenterPanel()}')
 
   assert.ok(entertainmentIndex >= 0)
-  assert.ok(activityIndex < musicIndex && musicIndex < entertainmentIndex)
-  assert.match(surface, /device === 'desktop' \? <div className="home-activity-stack">[\s\S]*renderActivityCenterPanel\(\)[\s\S]*renderDailyMusicPanel\(\)/)
-  assert.match(surface, /device === 'mobile' \? renderDailyMusicPanel\(\) : null/)
-  assert.match(surface, /device === 'mobile' \? renderActivityCenterPanel\(\) : null/)
+  assert.ok(surface.indexOf('{renderAnywhereDoorPanel()}') < activityIndex && activityIndex < entertainmentIndex && entertainmentIndex < musicIndex)
+  assert.match(surface, /<div className="home-door-activity-stack">[\s\S]*renderAnywhereDoorPanel\(\)[\s\S]*renderActivityCenterPanel\(\)/)
+  assert.match(css, /grid-template-areas:"entertainment music" "market market"/)
+  assert.match(css, /grid-template-areas:"entertainment" "music" "market"/)
   assert.match(css, /\.home-mobile-status-overview \{\s*grid-template-columns:repeat\(4,minmax\(0,1fr\)\) !important;/)
   assert.match(css, /\.home-salon-panel \.home-salon-thumb > img \{[\s\S]*object-fit:contain;/)
   assert.match(css, /\.community-home \.home-secondary-columns \{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\); \}/)

@@ -580,11 +580,10 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         </div>
 
         <div className="home-primary-columns home-first-row-panels">
-          {device === 'desktop' ? <div className="home-activity-stack">
+          <div className="home-door-activity-stack">
+            {renderAnywhereDoorPanel()}
             {renderActivityCenterPanel()}
-            {renderDailyMusicPanel()}
-          </div> : null}
-          {renderAnywhereDoorPanel()}
+          </div>
           {renderSalonPanel()}
         </div>
         </div>
@@ -592,8 +591,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         <div className="home-secondary-content">
         <div className="home-secondary-columns">
           {renderEntertainmentPanel()}
-          {device === 'mobile' ? renderDailyMusicPanel() : null}
-          {device === 'mobile' ? renderActivityCenterPanel() : null}
+          {renderDailyMusicPanel()}
           <HomeMarketRecommendations viewerScope={viewerScope} />
         </div>
 
