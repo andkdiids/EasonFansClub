@@ -214,7 +214,7 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const browserOptions={headless:true,viewport:{width:390,height:844},serviceWorkers:'block' as const,ignoreHTTPSErrors:engine===webkit}
     const context=await engine.launchPersistentContext(profileDir,browserOptions);browserContext=context
     await context.route('**/*',route=>{const target=new URL(route.request().url());return target.origin===origin?route.continue():route.abort()})
-    const page=await context.newPage()
+    let page=await context.newPage()
     if(supportOnly){
       // Pre-deployment cookie format: legacy signed claims with no sessionNonce.
       const issued=Date.now()-60_000
@@ -318,12 +318,21 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const login=await call(page,'/api/auth/login',{method:'POST',body:{identifierType:'email',identifier:a.email,password}})
     assert.equal(login.status,200)
     assert.equal(login.body?.user?.id,a.id)
-    assert.notEqual((await context.cookies()).find(c=>c.name===authCookieName)?.value,expiredAdmin)
+    const replacementCookie=(await context.cookies()).find(c=>c.name===authCookieName)
+    assert.ok(replacementCookie?.httpOnly&&replacementCookie.value&&replacementCookie.value!==expiredAdmin)
     // Direct fixture POST bypasses LoginForm's window.location.replace.
     // The old document must reject the replacement JWT, even for the same UID,
-    // until a genuine new navigation pins the verified login version.
+    // until a genuine new document pins the verified login version.
     const replaced=await call(page,'/api/auth/me')
     assert.equal(replaced.status,409)
+    // The old account boundary may concurrently replace its location with
+    // /settings/accounts. Do not race that retirement with a second goto.
+    // Close only the retired fixture document; preserve the same browser
+    // context and its real replacement HttpOnly cookie for the fresh document.
+    await page.close()
+    page=await context.newPage()
+    assert.equal((await context.cookies()).find(c=>c.name===authCookieName)?.value,replacementCookie.value)
+    assert.equal(await db.webAccountContainer.count(),0)
     await page.goto(origin+'/settings',{waitUntil:'domcontentloaded',timeout:120000})
     await waitIdentity(page,a.id)
     const legacyPerformance=await measureIdentity(page,a.id)
