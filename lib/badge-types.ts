@@ -37,12 +37,19 @@ export type BadgeShowcaseItemView = {
   badge: BadgeView
 }
 
-export type BadgeSeriesCompletionView = {
-  series: BadgeSeriesView
+export type BadgeSeriesProgressView = {
   collected: number
   total: number
+  /** Legacy numeric display, capped below 100 for undisclosed incomplete series. */
   percentage: number
   completed: boolean
+  /** null means an exact visible percentage cannot be displayed. */
+  displayPercentage?: number | null
+  completionState?: 'COMPLETE' | 'INCOMPLETE' | 'INCOMPLETE_UNDISCLOSED' | 'VISITOR_VISIBLE_ONLY' | 'NO_TARGETS'
+}
+
+export type BadgeSeriesCompletionView = BadgeSeriesProgressView & {
+  series: BadgeSeriesView
   reward: BadgeView | null
 }
 

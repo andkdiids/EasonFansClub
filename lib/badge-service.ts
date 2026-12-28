@@ -20,6 +20,7 @@ import { completeTask } from '@/lib/growth-tasks/service'
 import { getShanghaiDateKey } from '@/lib/checkin'
 import { resolveBadgeVisibility } from '@/lib/badge-visibility'
 import { getMuseumSeriesProgress } from '@/lib/badge-museum'
+import { getCollectionSeriesProgress } from '@/lib/badge-series-progress'
 
 const BADGE_SELECT = {
   id: true,
@@ -479,9 +480,8 @@ async function buildSeriesCompletionViews(
     },
   })
   return seriesRows.flatMap((series) => {
-    const candidates = badges.filter((badge) => badge.seriesId === series.id && badge.countsTowardSeriesCompletion && badge.isEnabled && badge.isActive && (badge.visibility !== 'SECRET' || ownedIds.has(badge.id)))
-    if (!candidates.length) return []
-    const collected = candidates.filter((badge) => ownedIds.has(badge.id)).length
+    const progress = getCollectionSeriesProgress(badges, series.id, ownedIds, series.CompletionRewardBadge?.id)
+    if (!progress) return []
     const rewardBadge = series.CompletionRewardBadge
     let reward: BadgeView | null = null
     if (rewardBadge) {
@@ -490,15 +490,7 @@ async function buildSeriesCompletionViews(
       else if (rewardBadge.visibility === 'PUBLIC') reward = { ...publicBadge(rewardBadge), status: 'NOT_OBTAINED', obtainedAt: null, isEquipped: false, progress: null }
       else if (rewardBadge.visibility === 'HIDDEN') reward = hiddenBadgeView(rewardBadge)
     }
-    const total = candidates.length
-    return [{
-      series: seriesView({ ...series, id: series.id }),
-      collected,
-      total,
-      percentage: Math.floor((collected / total) * 100),
-      completed: collected === total,
-      reward,
-    }]
+    return [{ series: seriesView({ ...series, id: series.id }), ...progress, reward }]
   })
 }
 

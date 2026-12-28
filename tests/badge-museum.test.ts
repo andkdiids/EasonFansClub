@@ -97,7 +97,9 @@ test('mini showcase prefers explicit slots and otherwise falls back to owned hig
 
 test('museum service filters SECRET and redacts unearned HIDDEN before the client', () => {
   const service = read('lib/badge-service.ts')
-  assert.match(service, /badge\.visibility !== 'SECRET' \|\| ownedIds\.has\(badge\.id\)/)
+  assert.ok(service.includes("if (badge.visibility === 'SECRET') return []"))
+  assert.ok(service.includes('getCollectionSeriesProgress(badges, series.id, ownedIds, series.CompletionRewardBadge?.id)'))
+  assert.ok(read('lib/badge-series-progress.ts').includes('getMuseumSeriesProgress(badges, seriesId, ownedIds, completionRewardBadgeId)'))
   assert.match(service, /if \(badge\.visibility === 'HIDDEN'\) return \[hiddenBadgeView\(badge\)\]/)
   assert.match(service, /if \(viewerId\) await addProgressToUnownedBadges/)
 })
