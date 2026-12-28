@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react'
 import {DEFAULT_VOICE_COMMENT_POLICY,parseVoiceCommentPolicy,type VoiceCommentPolicy} from '@/lib/voice-comment-config'
 import {voiceRequestKey} from '@/components/VoiceCommentPlayer'
 import {SafeAvatar} from '@/components/SafeAvatar'
+import {ChameleonAdminPanel} from './ChameleonAdminPanel'
 const button='rounded-md border border-slate-200 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-slate-700',primary='rounded-md bg-brand-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50',field='min-w-0 rounded-md border border-slate-200 bg-transparent px-2 py-1.5 text-sm dark:border-slate-700'
 const formatDate=(value:string|null|undefined)=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—'
 const number=(value:unknown)=>typeof value==='number'?value.toLocaleString('zh-CN'):'—'
@@ -67,5 +68,5 @@ function StatsPanel(){
 }
 export function VoiceAdminManager({superAdmin,canReview,initialTab='restrictions'}:{superAdmin:boolean;canReview:boolean;initialTab?:string}){
  const [tab,setTab]=useState(initialTab)
- return <div className="space-y-3"><nav className="flex flex-wrap gap-2">{[['restrictions','語音小黑屋'],['config','語音評論配置'],['statistics','語音評論統計'],['exemptions','語音故障豁免']].map(([v,label])=><button key={v} className={button+(tab===v?' bg-brand-700 text-white':'')} onClick={()=>setTab(v)}>{label}</button>)}{canReview?<Link href="/admin/voice-comments/reports" className={button}>語音舉報</Link>:null}</nav>{tab==='config'?<ConfigPanel/>:tab==='statistics'?<StatsPanel/>:tab==='exemptions'?<ExemptionPanel superAdmin={superAdmin}/>:<RestrictionPanel superAdmin={superAdmin}/>}</div>
+ return <div className="space-y-3"><nav className="flex flex-wrap gap-2">{[['chameleon','變色龍'],['restrictions','語音小黑屋'],['config','語音評論配置'],['statistics','語音評論統計'],['exemptions','語音故障豁免']].map(([v,label])=><button key={v} className={button+(tab===v?' bg-brand-700 text-white':'')} onClick={()=>setTab(v)}>{label}</button>)}{canReview?<Link href="/admin/voice-comments/reports" className={button}>語音舉報</Link>:null}</nav>{tab==='chameleon'?<ChameleonAdminPanel/>:tab==='config'?<ConfigPanel/>:tab==='statistics'?<StatsPanel/>:tab==='exemptions'?<ExemptionPanel superAdmin={superAdmin}/>:<RestrictionPanel superAdmin={superAdmin}/>}</div>
 }

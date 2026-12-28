@@ -1,5 +1,6 @@
 import { attachPreparedVoice,isVoiceIdentifier,prepareVoiceAttachment,voiceMetadataForVisibleReplies,VoiceResourceError,type VoiceMetadata } from '@/lib/voice-comment-resource'
 import { VoicePermissionError } from '@/lib/voice-comment-permission'
+import {ChameleonError} from '@/lib/voice-chameleon-server'
 import { uploadScopedContentGif } from '@/lib/scoped-dynamic-content-server'
 import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { rejectInvalidRequestOrigin } from '@/lib/security'
@@ -446,7 +447,7 @@ export async function POST(request: Request, { params }: Params) {
     }
     return { createdReply, topicSubmission, floorNumber, voice:prepared?.voice??null, rewardPoints: communityReward.commenterRewardPoints, weeklyMilestoneRewards: weeklyMilestones.rewards, points: weeklyMilestones.balance, notificationRecipientIds: [...requestedMentions.map((mention) => mention.userId), ...(replyRecipientId !== user.id && !allowedMentionIds.has(replyRecipientId) ? [replyRecipientId] : [])] }
   }, { ...(voiceResourceId ? { isolationLevel: 'ReadCommitted' as const } : {}), timeout: 15_000, maxWait: 5_000 }).catch((error: unknown) => {
-    if(error instanceof VoiceResourceError||error instanceof VoicePermissionError)return {voiceError:error.code,voiceStatus:error.status}
+    if(error instanceof VoiceResourceError||error instanceof VoicePermissionError||error instanceof ChameleonError)return {voiceError:error.code,voiceStatus:error.status}
     if (isStickerSendUnavailable(error)) return { stickerUnavailable: true as const }
     throw error
   })

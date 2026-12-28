@@ -2,7 +2,11 @@
 import {forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react'
 import {beginVoiceMedia} from '@/lib/voice-media-session'
 import {voiceRequestKey} from '@/components/VoiceCommentPlayer'
-type Permission={historyEvidence?:string;syncing?:boolean;enabled:boolean;seconds:0|15|30|45|60;registeredDays:number;historicalLongestCheckin:number;historicalMaxSeconds:number;dailyTaskStreak:number;taskStreakExact:boolean;longQualificationSeconds:number;adminExempt:boolean;firstAdvancedDays:number;nestedReplyEnabled:boolean;textWithVoiceEnabled:boolean;advancedActive:boolean;unrepairedDays:number;recoveryRequired:number;recoveryProgress:number;recoveryRemaining:number;penalty:{permanent:boolean;startsAt:string|null;endsAt:string|null;effectiveViolationCount:number;reason:string|null}|null;globallyBlocked:boolean;stages:{seconds:number;registrationDays:number;checkinDays:number}[]}
+import {CHAMELEON_RATE,type ChameleonEffect} from '@/lib/voice-chameleon-policy'
+import {decodeChameleonPcm} from '@/lib/voice-chameleon-client'
+import {VoiceChameleonIcon,VoiceChameleonLock} from '@/components/VoiceChameleonIcon'
+type AvailableEffect=ChameleonEffect&{unlocked:boolean}
+type Permission={chameleon?:{enabled:boolean;effects:AvailableEffect[]};historyEvidence?:string;syncing?:boolean;enabled:boolean;seconds:0|15|30|45|60;registeredDays:number;historicalLongestCheckin:number;historicalMaxSeconds:number;dailyTaskStreak:number;taskStreakExact:boolean;longQualificationSeconds:number;adminExempt:boolean;firstAdvancedDays:number;nestedReplyEnabled:boolean;textWithVoiceEnabled:boolean;advancedActive:boolean;unrepairedDays:number;recoveryRequired:number;recoveryProgress:number;recoveryRemaining:number;penalty:{permanent:boolean;startsAt:string|null;endsAt:string|null;effectiveViolationCount:number;reason:string|null}|null;globallyBlocked:boolean;stages:{seconds:number;registrationDays:number;checkinDays:number}[]}
 export type VoiceDraftState={ready:boolean;busy:boolean;open:boolean}
 export type VoiceCommentComposerHandle={prepareForSend:()=>Promise<string|undefined>;clear:()=>void}
 type Props={postId:string;enabled?:boolean;accountKey?:string;disabled?:boolean;blocked?:boolean;nested?:boolean;hasText?:boolean;onStateChange:(state:VoiceDraftState)=>void}
@@ -24,6 +28,9 @@ async function loadPermission(scope:string,force=false){
 }
 function errorText(code:unknown){
  switch(code){
+  case 'CHAMELEON_EFFECT_UNAVAILABLE':return '音效設定或權限已變更，請重新選擇或使用原聲。'
+  case 'CHAMELEON_SOURCE_DURATION_LIMIT':case 'CHAMELEON_OUTPUT_DURATION_MISMATCH':return '變聲時長不符合目前權限，請重新選擇音效。'
+  case 'CHAMELEON_FORMAT_INVALID':return '目前無法發送此變聲格式，可使用原聲。'
   case 'VOICE_COMMENT_NOT_PERMITTED':return '目前沒有語音發布權限，請查看成長條件或處罰狀態。'
   case 'VOICE_COMMENT_DURATION_LIMIT':case 'VOICE_AUDIO_DURATION_LIMIT':return '錄音超過目前可用時長，請重新錄製。'
   case 'VOICE_AUDIO_TOO_SHORT':return '語音不足1秒，請重新錄製。'
@@ -37,6 +44,8 @@ function errorText(code:unknown){
 export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(function VoiceCommentComposer({postId,enabled=true,accountKey,disabled=false,blocked=false,nested=false,hasText=false,onStateChange},ref){
  const [permission,setPermission]=useState<Permission|null>(null),[open,setOpen]=useState(false),[permissionError,setPermissionError]=useState(''),[status,setStatus]=useState<'idle'|'requesting'|'recording'|'preview'|'uploading'>('idle')
  const [elapsed,setElapsed]=useState(0),[wave,setWave]=useState<number[]>([]),[previewPlaying,setPreviewPlaying]=useState(false),[error,setError]=useState('')
+ const [effectsOpen,setEffectsOpen]=useState(false),[selectedEffect,setSelectedEffect]=useState("original"),[processing,setProcessing]=useState(false),[effectNotice,setEffectNotice]=useState("")
+ const rawOriginal=useRef<Blob|null>(null),originalWave=useRef<number[]>([]),originalElapsed=useRef(0),decodedPCM=useRef<Float32Array|null>(null),effectChoice=useRef<{effectId:string;effectVersion:number;sourceMs:number}|null>(null),effectWorker=useRef<Worker|null>(null),effectGeneration=useRef(0),processingRef=useRef(false)
  const generation=useRef(0),mounted=useRef(false),retired=useRef(false),media=useRef<MediaStream|null>(null),recorder=useRef<MediaRecorder|null>(null),context=useRef<AudioContext|null>(null),captureLease=useRef<Lease|null>(null),previewLease=useRef<Lease|null>(null),previewAudio=useRef<HTMLAudioElement|null>(null),previewUrl=useRef<string|null>(null),frame=useRef(0),timer=useRef<ReturnType<typeof setTimeout>|null>(null),samples=useRef<number[]>([]),started=useRef(0),blob=useRef<Blob|null>(null),key=useRef(''),uploaded=useRef<string|null>(null),uploadRequest=useRef<AbortController|null>(null)
  function stopSampling(){if(frame.current)cancelAnimationFrame(frame.current);frame.current=0;if(timer.current)clearTimeout(timer.current);timer.current=null}
  function releaseMic(resume:boolean){
@@ -45,7 +54,11 @@ export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(f
   const lease=captureLease.current;captureLease.current=null;lease?.release(resume)
  }
  function stopPreview(resume=true){const audio=previewAudio.current;previewAudio.current=null;if(audio){audio.onended=null;audio.onerror=null;audio.onpause=null;audio.pause();audio.removeAttribute('src');audio.load()}const lease=previewLease.current;previewLease.current=null;lease?.release(resume);if(mounted.current)setPreviewPlaying(false)}
+ function cancelEffect(){effectGeneration.current++;effectWorker.current?.terminate();effectWorker.current=null;processingRef.current=false;if(mounted.current)setProcessing(false)}
+ function replacePreview(next:Blob,peaks:number[],duration:number){stopPreview();if(previewUrl.current)URL.revokeObjectURL(previewUrl.current);previewUrl.current=URL.createObjectURL(next);blob.current=next;key.current=voiceRequestKey();uploaded.current=null;setWave(peaks);setElapsed(duration)}
  function clear(resume=true){
+  cancelEffect();rawOriginal.current=null;decodedPCM.current=null;effectChoice.current=null;originalWave.current=[];originalElapsed.current=0
+  if(mounted.current){setEffectsOpen(false);setSelectedEffect("original");setEffectNotice("")}
   generation.current++;uploadRequest.current?.abort();uploadRequest.current=null
   const r=recorder.current;recorder.current=null
   if(r&&r.state!=='inactive'){r.onstop=null;r.ondataavailable=null;r.onerror=null;try{r.stop()}catch{}}
@@ -63,13 +76,13 @@ export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(f
   setPermission(null);setPermissionError('');setOpen(false)
   if(enabled)requestPermission()
   const retire=()=>{retired.current=true;cached=null;clearRef.current(false);setOpen(false);setPermission(null)}
-  const hidden=()=>{if(document.hidden&&recorder.current?.state==='recording')try{recorder.current.stop()}catch{clearRef.current(false)}}
+  const hidden=()=>{if(document.hidden){stopPreview(true);cancelEffect();if(recorder.current?.state==='recording')try{recorder.current.stop()}catch{clearRef.current(false)}}}
   window.addEventListener('ecfc:account-view-invalidated',retire);document.addEventListener('visibilitychange',hidden)
   return()=>{mounted.current=false;window.removeEventListener('ecfc:account-view-invalidated',retire);document.removeEventListener('visibilitychange',hidden);clearRef.current(false)}
  // Permission source is scoped to the existing comment document/account.
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[postId,enabled,accountKey])
- useEffect(()=>{onStateChange({ready:status==='preview'||status==='uploading',busy:status==='requesting'||status==='recording'||status==='uploading',open})},[status,open,onStateChange])
+ useEffect(()=>{onStateChange({ready:!processing&&(status==='preview'||status==='uploading'),busy:processing||status==='requesting'||status==='recording'||status==='uploading',open})},[status,open,processing,onStateChange])
  async function start(){
   if(!permission?.seconds||blocked||disabled||retired.current)return
   if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined'){setError('目前裝置不支持錄音，仍可正常發送文字評論。');return}
@@ -100,6 +113,7 @@ export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(f
     blob.current=out;key.current=voiceRequestKey();uploaded.current=null
     previewUrl.current=URL.createObjectURL(out)
     const actual=samples.current;const peaks=Array.from({length:40},(_,i)=>{const from=Math.floor(i*actual.length/40),to=Math.max(from+1,Math.floor((i+1)*actual.length/40));return Math.max(0,...actual.slice(from,to))})
+    rawOriginal.current=out;originalWave.current=peaks;originalElapsed.current=duration;decodedPCM.current=null;effectChoice.current=null;setSelectedEffect("original");setEffectsOpen(false)
     setWave(peaks);setElapsed(duration);setStatus('preview')
     if(actual.length&&Math.max(...actual)<.025)setError('暫未檢測到明顯聲音，可先試聽確認。')
    }
@@ -116,13 +130,34 @@ export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(f
   }catch(err){if(g!==generation.current)return;clear();setError(err instanceof DOMException&&err.name==='NotAllowedError'?'麥克風權限被拒絕，請在瀏覽器或裝置設定中開啟後重試。':'無法開始錄音，請檢查裝置及權限。')}
  }
  function finish(){const r=recorder.current;if(r?.state==='recording')try{r.stop()}catch{clear();setError('錄音未能正常完成。')}}
+ async function chooseEffect(effect:AvailableEffect){
+  setEffectNotice("");if(!rawOriginal.current||!permission?.seconds||retired.current||uploadRequest.current)return
+  if(!effect.unlocked){setEffectNotice("解鎖"+effect.unlockSeconds+"秒語音權限後即可使用。");return}
+  cancelEffect();stopPreview();const raw=rawOriginal.current,g=generation.current,t=effectGeneration.current,max=permission.seconds
+  if(effect.id==="original"){effectChoice.current=null;setSelectedEffect("original");replacePreview(raw,originalWave.current,originalElapsed.current);return}
+  processingRef.current=true;setProcessing(true);const begin=performance.now(),requestKey=voiceRequestKey()
+  const stillCurrent=()=>g===generation.current&&t===effectGeneration.current&&mounted.current&&!retired.current
+  const telemetry=(succeeded:boolean)=>{void fetch("/api/voice-comment/chameleon/event",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({requestKey,effectId:effect.id,effectVersion:effect.version,succeeded,processingMs:Math.min(120000,Math.max(0,Math.round(performance.now()-begin)))})}).catch(()=>{})}
+  const failed=(unsupported=false)=>{if(!stillCurrent())return;cancelEffect();setEffectNotice(unsupported?"此裝置暫不支援變聲，可繼續使用原聲。":"變聲暫時失敗，可重試或使用原聲。");telemetry(false)}
+  try{
+   const pcm=decodedPCM.current??await decodeChameleonPcm(raw,max);if(!stillCurrent())return;decodedPCM.current=pcm
+   const worker=new Worker(new URL("../lib/voice-chameleon-worker.ts",import.meta.url));effectWorker.current=worker
+   worker.onerror=()=>failed()
+   worker.onmessage=(event)=>{if(!stillCurrent())return;const result=event.data;if(result?.id!==t||!result.ok||!(result.wav instanceof ArrayBuffer)||!Array.isArray(result.waveform)||!Number.isInteger(result.durationMs)||result.durationMs<1000||result.durationMs>max*1000){failed();return}
+    const next=new Blob([result.wav],{type:"audio/wav"});effectChoice.current={effectId:effect.id,effectVersion:effect.version,sourceMs:Math.ceil(pcm.length*1000/CHAMELEON_RATE)};setSelectedEffect(effect.id);replacePreview(next,result.waveform,result.durationMs);cancelEffect();telemetry(true)
+   }
+   const copy=pcm.slice().buffer;worker.postMessage({id:t,pcm:copy,params:effect.params,maxSeconds:max},[copy])
+  }catch(error){failed(error instanceof Error&&error.message==="CHAMELEON_UNSUPPORTED")}
+ }
  async function preview(){
+  if(processingRef.current)return
   if(previewPlaying){stopPreview();return}
   if(!previewUrl.current||retired.current)return
   try{const audio=new Audio(previewUrl.current);const lease=beginVoiceMedia(()=>stopPreview(false));previewLease.current=lease;previewAudio.current=audio;audio.onended=()=>stopPreview();audio.onpause=()=>stopPreview();audio.onerror=()=>{stopPreview();setError('無法試聽，請重新錄製。')};await audio.play();if(previewAudio.current===audio&&lease.isCurrent())setPreviewPlaying(true)}
   catch{stopPreview();setError('無法試聽，請重試。')}
  }
  useImperativeHandle(ref,()=>({clear:()=>{clear();setOpen(false)},prepareForSend:async()=>{
+  if(processingRef.current)throw Error("變聲處理中，請稍候。")
   if(!blob.current){if(status==='requesting'||status==='recording')throw Error('請先完成錄音');return undefined}
   if(retired.current)throw Error('帳號已切換，請重新錄製。')
   if(hasText&&permission&&!permission.textWithVoiceEnabled)throw Error('目前不支持文字與語音組合。')
@@ -130,7 +165,8 @@ export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(f
   if(status==='uploading'||uploadRequest.current)throw Error('語音正在上傳')
   stopPreview();setStatus('uploading');const g=generation.current,controller=new AbortController();uploadRequest.current=controller
   try{
-   const response=await fetch('/api/voice-comment/upload?postId='+encodeURIComponent(postId)+'&requestKey='+encodeURIComponent(key.current),{method:'POST',credentials:'same-origin',headers:{'Content-Type':blob.current.type},body:blob.current,signal:controller.signal})
+   const choice=effectChoice.current,params=new URLSearchParams({postId,requestKey:key.current,...(choice?{effectId:choice.effectId,effectVersion:String(choice.effectVersion),sourceMs:String(choice.sourceMs)}:{})})
+   const response=await fetch('/api/voice-comment/upload?'+params.toString(),{method:'POST',credentials:'same-origin',headers:{'Content-Type':blob.current.type},body:blob.current,signal:controller.signal})
    const data=await response.json().catch(()=>null)
    if(!response.ok||!data?.ok||typeof data.data?.resourceId!=='string')throw Error(errorText(data?.code))
    if(g!==generation.current||retired.current)throw Error('帳號已切換，請重新錄製。')
@@ -155,10 +191,13 @@ export const VoiceCommentComposer=forwardRef<VoiceCommentComposerHandle,Props>(f
      {status==='requesting'?<span>正在等待麥克風授權…</span>:null}
      {status==='recording'?<button type="button" onClick={finish} className="min-h-10 rounded-md bg-brand-700 px-3 text-white">完成錄音</button>:null}
      {status==='preview'?<><button type="button" onClick={()=>void preview()} className="min-h-10 rounded-md border px-3">{previewPlaying?'暫停試聽':'試聽'}</button><button type="button" onClick={()=>{clear();void start()}} className="min-h-10 rounded-md border px-3">重新錄製</button></>:null}
+     {status==="preview"&&permission.chameleon?.enabled?<button type="button" onClick={()=>{if(effectsOpen){cancelEffect();stopPreview();setEffectNotice("")}setEffectsOpen(v=>!v)}} aria-expanded={effectsOpen} aria-label="變色龍" className="min-h-9 rounded-md border px-2 text-xs font-semibold"><span aria-hidden="true" className="mr-1">⌁</span>變色龍{selectedEffect!=="original"? " · "+permission.chameleon.effects.find(e=>e.id===selectedEffect)?.name:""}</button>:null}
      {status==='uploading'?<span>語音上傳中…</span>:null}
      {status!=='uploading'?<button type="button" onClick={()=>clear()} className="min-h-10 rounded-md border px-3">{status==='preview'?'刪除':'取消'}</button>:null}
      {status==='preview'?<span className="hidden text-slate-500 dark:text-slate-300 md:inline">確認後發布</span>:null}
-    </div>:null}</>:null}
+    </div>:null}
+    {status==="preview"&&effectsOpen&&permission.chameleon?.enabled?<div className="space-y-1.5 rounded border border-slate-200 p-1.5 dark:border-slate-700" aria-label="變色龍音效"><div className="grid grid-cols-4 gap-1">{permission.chameleon.effects.map(effect=><button type="button" key={effect.id} aria-pressed={selectedEffect===effect.id} onClick={()=>void chooseEffect(effect)} className={"relative flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded border px-0.5 py-1 text-[10px] leading-tight "+(selectedEffect===effect.id?"border-brand-500 bg-brand-50 text-brand-700 dark:bg-slate-700 dark:text-brand-200":"border-transparent hover:border-slate-300")+(effect.unlocked?"":" opacity-50")}><VoiceChameleonIcon icon={effect.icon}/><span className="w-full truncate text-center">{effect.name}</span>{!effect.unlocked?<span aria-label="尚未解鎖" className="absolute right-1 top-1"><VoiceChameleonLock/></span>:null}</button>)}</div>{processing?<span role="status" className="text-xs opacity-70">變聲處理中…</span>:null}{effectNotice?<p role="status" className="text-xs opacity-80">{effectNotice}</p>:null}</div>:null}
+    </>:null}
    {error?<p className="text-xs text-red-600" role="status">{error}</p>:null}
   </div>:null}
  </>

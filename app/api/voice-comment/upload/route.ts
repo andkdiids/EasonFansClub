@@ -3,6 +3,8 @@ import { requireRequestUser,rejectInvalidRequestOrigin,enforceApiRateLimit } fro
 import { acquireVoiceUploadSlot,isVoiceIdentifier,readVoiceBody,uploadVoiceComment,voiceUploadPermission,VoiceResourceError } from '@/lib/voice-comment-resource'
 import { VoicePermissionError } from '@/lib/voice-comment-permission'
 import { VoiceAudioError } from '@/lib/voice-comment-audio'
+import {chameleonInputLimit,parseChameleonSelection,requireChameleonSelection,ChameleonError} from '@/lib/voice-chameleon-server'
+import {prisma} from '@/lib/prisma'
 export const dynamic='force-dynamic'
 export const runtime='nodejs'
 const headers={'Cache-Control':'private, no-store, max-age=0',Vary:'Cookie, Authorization'}
@@ -19,11 +21,13 @@ export async function POST(request:Request){
  try{
   release=acquireVoiceUploadSlot(ownerId)
   const permission=await voiceUploadPermission(ownerId)
-  const source=await readVoiceBody(request,permission.audioMaxBytes)
-  const data=await uploadVoiceComment({ownerId,postId,requestKey,mime,source})
+  const chameleon=parseChameleonSelection(url.searchParams)
+  if(chameleon)await requireChameleonSelection(prisma,chameleon,permission)
+  const source=await readVoiceBody(request,chameleonInputLimit(permission,chameleon,mime))
+  const data=await uploadVoiceComment({ownerId,postId,requestKey,mime,source,chameleon})
   return NextResponse.json({ok:true,data},{headers})
  }catch(error){
-  if(error instanceof VoiceResourceError||error instanceof VoicePermissionError||error instanceof VoiceAudioError)return response(error.code,error.status)
+  if(error instanceof VoiceResourceError||error instanceof VoicePermissionError||error instanceof VoiceAudioError||error instanceof ChameleonError)return response(error.code,error.status)
   console.error('[voice-comment.upload]',{name:error instanceof Error?error.name:'UNKNOWN'})
   return response('VOICE_UPLOAD_TEMPORARILY_UNAVAILABLE',503)
  }finally{release?.()}

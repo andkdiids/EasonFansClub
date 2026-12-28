@@ -9149,6 +9149,10 @@ model VoiceCommentResource {
   attachedAt            DateTime?
   expiresAt             DateTime?
   publicRevokedAt        DateTime?
+  chameleonEffectId     String?          @db.VarChar(40)
+  chameleonEffectVersion Int?
+  chameleonEffectName   String?          @db.VarChar(24)
+  chameleonSourceMs     Int?
   transcriptionStatus   String           @default("DISABLED") @db.VarChar(24)
   transcriptionVersion  Int              @default(1)
   transcriptionText     String?          @db.Text
@@ -9165,6 +9169,7 @@ model VoiceCommentResource {
   @@index([postId, state])
   @@index([state, expiresAt])
   @@index([transcriptionStatus, updatedAt])
+  @@index([chameleonEffectId, attachedAt])
 }
 
 // One review work order per actual resource, independent from the existing post review queue.
@@ -9354,4 +9359,30 @@ model VoiceUploadAttempt {
 
   @@index([resourceId, state])
   @@index([state, leaseExpiresAt, storageDeletedAt])
+}
+
+// Independent changeable catalog. Published effects retain immutable resource snapshots.
+model ChameleonVoiceConfig {
+  id          String   @id
+  version     Int      @default(1)
+  policy      Json
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Explicit client processing telemetry is separate from authoritative published totals.
+// No source audio, comment text, browser identifiers or error strings are stored.
+model ChameleonVoiceProcessingEvent {
+  id            String   @id @default(cuid())
+  ownerId       String
+  requestKey    String   @db.VarChar(100)
+  effectId      String   @db.VarChar(40)
+  effectVersion Int
+  succeeded     Boolean
+  processingMs  Int
+  createdAt     DateTime @default(now())
+
+  @@unique([ownerId, requestKey])
+  @@index([createdAt, effectId])
 }

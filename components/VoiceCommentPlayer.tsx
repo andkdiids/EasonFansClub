@@ -2,11 +2,12 @@
 import {useEffect,useRef,useState} from 'react'
 import {beginVoiceMedia} from '@/lib/voice-media-session'
 import {pinCurrentDocumentAudioURL} from '@/lib/web-account-media-view'
-export type VoiceCommentView={resourceId:string;durationMs:number;waveform:number[];hasAudibleSignal:boolean}
+export type VoiceCommentView={resourceId:string;durationMs:number;waveform:number[];hasAudibleSignal:boolean;effect?:{id:string;version:number;name:string}}
 export function parseVoiceComment(value:unknown):VoiceCommentView|null{
  if(!value||typeof value!=='object')return null
  const v=value as Partial<VoiceCommentView>
- return typeof v.resourceId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v.resourceId)&&Number.isSafeInteger(v.durationMs)&&v.durationMs!>=1000&&v.durationMs!<=60_000&&Array.isArray(v.waveform)&&v.waveform.length===80&&v.waveform.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?{resourceId:v.resourceId,durationMs:v.durationMs!,waveform:v.waveform,hasAudibleSignal:Boolean(v.hasAudibleSignal)}:null
+ const e=v.effect,effect=e&&typeof e.id==="string"&&/^[a-z0-9-]{1,40}$/.test(e.id)&&e.id!=="original"&&Number.isSafeInteger(e.version)&&e.version>0&&typeof e.name==="string"&&e.name.length>0&&e.name.length<=12?{id:e.id,version:e.version,name:e.name}:undefined
+ return typeof v.resourceId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v.resourceId)&&Number.isSafeInteger(v.durationMs)&&v.durationMs!>=1000&&v.durationMs!<=60_000&&Array.isArray(v.waveform)&&v.waveform.length===80&&v.waveform.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?{resourceId:v.resourceId,durationMs:v.durationMs!,waveform:v.waveform,hasAudibleSignal:Boolean(v.hasAudibleSignal),...(effect?{effect}:{})}:null
 }
 export function voiceRequestKey(){
  const bytes=new Uint8Array(16);window.crypto.getRandomValues(bytes)
@@ -67,7 +68,7 @@ export function VoiceCommentPlayer({voice,canReport=false,evidenceUrl}:{voice:Vo
   try{const response=await fetch('/api/voice-comment/report/'+encodeURIComponent(voice.resourceId),{method:'POST',credentials:'same-origin',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({reason,description})});if(!response.ok)throw Error();setReportResult('已收到你的舉報，醫務部將進行審核。');setReportOpen(false)}catch{if(!controller.signal.aborted)setReportResult('舉報提交失敗，請稍後重試。')}finally{if(mounted.current)setReportBusy(false)}
  }
  return <div className="voice-comment-player w-fit max-w-full" data-resource-id={voice.resourceId}>
-  <div className={`voice-comment-strip${playing?' is-playing':''}`} style={{width:Math.min(260,Math.max(150,139+seconds(voice.durationMs)*1.6)+(canReport?26:0))}}>
+  <div className={`voice-comment-strip${playing?' is-playing':''}`} style={{width:Math.min(260,Math.max(150,139+seconds(voice.durationMs)*1.6)+(canReport?26:0)+(voice.effect?42:0))}}>
    <button type="button" aria-label={playing?'暫停語音':'播放語音'} aria-busy={loading} onClick={()=>void toggle()} className="voice-comment-play">
     {loading?<span className="text-[10px]">•••</span>:playing?<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2.5h3.6v11H3zM9.4 2.5H13v11H9.4z"/></svg>:<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 2.8 12.8 8 5 13.2Z"/></svg>}
    </button>
@@ -76,6 +77,7 @@ export function VoiceCommentPlayer({voice,canReport=false,evidenceUrl}:{voice:Vo
     <input type="range" min="0" max={voice.durationMs} step="100" value={Math.round(position)} onChange={e=>seek(Number(e.target.value))} className="absolute inset-0 h-full w-full opacity-0" aria-label="拖動語音播放進度"/>
    </label>
    <span className="voice-comment-time">{seconds(playing?voice.durationMs-position:voice.durationMs)}″</span>
+   {voice.effect?<span className="max-w-12 shrink-0 truncate rounded bg-slate-200 px-1 py-0.5 text-[9px] leading-none text-slate-600 dark:bg-slate-700 dark:text-slate-300" title={voice.effect.name}>{voice.effect.name}</span>:null}
    <button type="button" onClick={cycleRate} className="voice-comment-rate" aria-label={'倍速 '+rate}>{rate}x</button>
    {canReport?<button type="button" onClick={()=>setReportOpen(v=>!v)} aria-label="舉報語音" className="voice-comment-report">⋯</button>:null}
   </div>
