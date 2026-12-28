@@ -11875,13 +11875,63 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .community-home .home-first-row .home-salon-panel .home-salon-copy { height:34px; min-height:34px; overflow:hidden; }
   .community-home .home-first-row .home-salon-panel .home-salon-copy strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
   .community-home .home-secondary-columns { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .community-home .home-secondary-columns > .home-market-recommendations { grid-column:auto; }
+  .community-home .home-secondary-columns > .home-market-recommendations { grid-column:1/-1; }
 }
 @media(min-width:1200px) {
   .community-home .home-market-recommendations .home-market-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
 }
 @media(max-width:1199px) and (min-width:340px) { .home-market-recommendations .home-market-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 @media(max-width:767px) { .home-market-recommendations .home-market-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* Keep the same semantic module order across viewport and device detection:
+   the door/activity pair is one independent stack; entertainment and music
+   always share one explicit row, with the market below. */
+.community-home .home-first-row .home-door-activity-stack {
+  display:flex; flex-direction:column; gap:16px; min-width:0; align-self:start;
+}
+.community-home .home-door-activity-stack > .community-panel {
+  display:flex; flex-direction:column; min-width:0; height:auto; min-height:0; width:100%; margin:0; padding-inline:14px;
+  border:1px solid var(--border); background:var(--surface); border-radius:0; box-shadow:none; box-sizing:border-box;
+}
+.community-home .home-door-activity-stack > .community-panel > header { height:44px; flex:0 0 44px; padding:0; }
+.community-home .home-door-activity-stack .home-spotlight-carousel { flex:none; }
+.community-home .home-door-activity-stack .home-activity-grid {
+  grid-template-columns:minmax(0,1fr); gap:8px; padding:8px 0;
+}
+.community-home .home-door-activity-stack .home-activity-card {
+  display:grid; grid-template-columns:58px minmax(0,1fr); gap:8px; padding:7px; min-width:0; width:100%; align-items:center;
+}
+.community-home .home-door-activity-stack .home-activity-copy { min-width:0; overflow:hidden; }
+.community-home .home-door-activity-stack .home-activity-title { overflow:hidden; text-overflow:ellipsis; }
+.community-home .home-secondary-columns {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-areas:"entertainment music" "market market";
+  align-items:stretch;
+}
+.community-home .home-secondary-columns > .home-entertainment-panel { grid-area:entertainment; min-height:0; }
+.community-home .home-secondary-columns > .home-daily-music-panel { grid-area:music; min-height:0; }
+.community-home .home-secondary-columns > .home-market-recommendations { grid-area:market; }
+.community-home .home-secondary-columns > .home-daily-music-panel > header h2 { white-space:normal; overflow:visible; line-height:1.2; }
+.community-home .home-secondary-columns > .home-daily-music-panel .home-daily-music { align-content:center; }
+@media(min-width:768px) {
+  .community-home .home-secondary-columns > .home-daily-music-panel .home-daily-music { grid-template-columns:92px minmax(0,1fr) auto; }
+  .community-home .home-secondary-columns > .home-daily-music-panel .home-daily-music-cover { width:92px; }
+}
+@media(min-width:1000px) {
+  .community-home .home-first-row { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media(min-width:768px) and (max-width:999px) {
+  .community-home .home-first-row > .home-primary-columns > .home-salon-panel { grid-column:1/-1; }
+}
+@media(max-width:767px) {
+  .community-home .home-first-row .home-door-activity-stack { gap:12px; }
+  .community-home .home-secondary-columns > :is(.home-entertainment-panel,.home-daily-music-panel) > header { gap:4px; }
+  .community-home .home-secondary-columns > :is(.home-entertainment-panel,.home-daily-music-panel) > header h2 { font-size:13px; white-space:normal; overflow:visible; line-height:1.2; }
+  .community-home .home-secondary-columns > :is(.home-entertainment-panel,.home-daily-music-panel) > header .home-module-entry { font-size:10px; padding-inline:6px; flex-shrink:0; }
+}
+@media(max-width:339px) {
+  .community-home .home-secondary-columns { grid-template-columns:minmax(0,1fr); grid-template-areas:"entertainment" "music" "market"; }
+}
 
 /* Notification center V3 centered rows: begin */
 .notification-center .notification-list-item { align-items:center; }

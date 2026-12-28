@@ -27,7 +27,7 @@ const landscape='<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="24
 async function geometry(page:Page){
   return page.evaluate(()=>{
     const read=(sel:string)=>{const r=document.querySelector(sel)!.getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y+scrollY),width:Math.round(r.width),height:Math.round(r.height)}}
-    return {stats:read('.home-first-row-data'),today:read('.home-today-panel'),activity:read('.home-activities-section'),door:read('.home-anywhere-door-section'),salon:read('.home-salon-panel'),music:read('.home-daily-music-panel'),market:read('.home-market-recommendations'),overflow:document.documentElement.scrollWidth-innerWidth}
+    return {stats:read('.home-first-row-data'),today:read('.home-today-panel'),activity:read('.home-activities-section'),door:read('.home-anywhere-door-section'),salon:read('.home-salon-panel'),music:read('.home-daily-music-panel'),entertainment:read('.home-entertainment-panel'),market:read('.home-market-recommendations'),overflow:document.documentElement.scrollWidth-innerWidth}
   })
 }
 
@@ -46,6 +46,7 @@ test('actual home columns stay compact with independent salon height and origina
         if(route.request().method()!=='GET')writes++
         const path=new URL(route.request().url()).pathname
         if(path==='/api/home/market-recommendations'){marketReads++;return route.fulfill({json:{items}})}
+        if(path==='/api/home/entertainment-ranking')return route.fulfill({json:{entertainmentRanking:{status:'ready',periodType:'THIS_WEEK',timezone:'Asia/Shanghai',rangeKey:'this-week',periodKey:'fixture',modes:['想听','粤语残片','防不胜防','听听 · 简单','听听 · 进阶','听听 · 困难','听听 · 专家'].map((name,i)=>({key:'mode-'+i,gameKey:'game-'+i,gameName:name,mode:null,modeLabel:null,status:'ready',score:2700+i*700,user:{uid:8000+i,username:'fixture-'+i,nickname:'测试玩家'+i,displayName:'测试玩家'+i,avatarUrl:null}}))}}})
         if(path==='/api/home')return route.fulfill({json:{
           activities:[{id:'activity-1',title:'合成活动报名',coverUrl:null,bannerUrl:null,locationName:'合成地点',startsAt:date,endsAt:null,statusLabel:'报名中'}],
           anywhereDoor:{id:'door-1',title:'随意门合成图片',authorUsername:'fixture',href:'/anywhere-door/door-1',publishedAt:date,media:[{id:'door-media',type:'IMAGE',url:'/photo.svg',thumbnailUrl:'/photo.svg',width:360,height:360,sortOrder:0}],mediaCount:1},
@@ -65,10 +66,23 @@ test('actual home columns stay compact with independent salon height and origina
       await page.addScriptTag({content:bundle.js})
       await page.getByText('合成历史事件').waitFor()
       await page.locator('.home-market-product-link').nth(3).waitFor()
+      await page.locator('.home-entertainment-mode-score').nth(6).waitFor()
       assert.equal(await page.locator('.home-activities-section').count(),1)
       assert.equal(await page.locator('.home-today-panel').count(),1)
       const before=await geometry(page)
       assert.equal(before.overflow,0)
+      assert.equal(before.activity.x,before.door.x)
+      assert.equal(before.activity.width,before.door.width)
+      assert.ok(before.activity.y>=before.door.y+before.door.height&&before.activity.y-before.door.y-before.door.height<=20)
+      if(width>=340){
+        assert.equal(before.music.y,before.entertainment.y)
+        assert.ok(before.music.x>before.entertainment.x)
+        assert.ok(Math.abs(before.music.width-before.entertainment.width)<=1)
+        assert.ok(before.market.y>=Math.max(before.music.y+before.music.height,before.entertainment.y+before.entertainment.height))
+      }else{
+        assert.equal(before.music.x,before.entertainment.x)
+        assert.ok(before.music.y>=before.entertainment.y+before.entertainment.height)
+      }
       if(width>=768){
         assert.equal(before.stats.x,before.today.x)
         assert.equal(before.stats.width,before.today.width)
@@ -77,11 +91,7 @@ test('actual home columns stay compact with independent salon height and origina
         const cells=await page.locator('.home-first-row-data > :is(div,a)').evaluateAll(els=>els.map(el=>({y:el.getBoundingClientRect().y,x:el.getBoundingClientRect().x,height:el.getBoundingClientRect().height,overflow:el.scrollWidth>el.clientWidth+1})))
         assert.equal(cells.length,4)
         assert.ok(cells.every((cell,i)=>Math.abs(cell.y-cells[0].y)<1&&!cell.overflow&&cell.height<=before.stats.height&&(i===0||cell.x>cells[i-1].x)))
-        assert.equal(before.activity.y,before.stats.y)
-        assert.equal(before.music.x,before.activity.x)
-        assert.equal(before.music.width,before.activity.width)
-        assert.ok(before.music.y>=before.activity.y+before.activity.height+8&&before.music.y<=before.activity.y+before.activity.height+20)
-        if(width>=1200){assert.equal(before.door.y,before.stats.y);assert.equal(before.salon.y,before.stats.y);assert.ok(before.stats.x<before.activity.x&&before.activity.x<before.door.x&&before.door.x<before.salon.x)}
+        if(width>=1000){assert.equal(before.door.y,before.stats.y);assert.equal(before.salon.y,before.stats.y);assert.ok(before.stats.x<before.door.x&&before.door.x<before.salon.x)}
         const thumb=page.locator('.home-salon-panel .home-salon-thumb')
         const thumbBefore=await thumb.boundingBox()
         assert.ok(thumbBefore&&thumbBefore.height<=209)
@@ -101,7 +111,7 @@ test('actual home columns stay compact with independent salon height and origina
       }else{
         assert.equal(before.stats.height,98)
         assert.equal(before.door.x,before.stats.x)
-        assert.ok(before.activity.y>=before.salon.y+before.salon.height)
+        assert.ok(before.salon.y>=before.activity.y+before.activity.height)
       }
       assert.equal(await page.locator('.home-market-product-link').count(),4)
       assert.deepEqual(await page.locator('.home-market-product-link').evaluateAll(els=>els.map(el=>el.getAttribute('href'))),items.map(item=>'/market/avatar-frames/'+item.id))
