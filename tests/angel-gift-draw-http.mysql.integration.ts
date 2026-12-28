@@ -452,6 +452,19 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.deepEqual([unknownBlack.body.data.my.rank,unknownBlack.body.data.my.score,unknownBlack.body.data.my.complete,unknownBlack.body.data.my.historicalActual],[1,1,null,true])
   const unknownFortune=await rankGet(a.token,'kind=FORTUNE&campaignId='+unknownRound.id)
   assert.equal(unknownFortune.body.data.my.rank,null);assert.equal(unknownFortune.body.data.my.rankReason,'HISTORICAL_INCOMPLETE');assert.equal(unknownFortune.body.data.reference,true);assert.equal(unknownFortune.body.data.rows.length,0);assert.equal(unknownFortune.body.data.my.referenceRank,1)
+  // An ended duplicate with no committed draws must be omitted from the public
+  // selector. Older direct links fall back to a genuine archive; source remains.
+  const emptyArchive=await prisma.pharmacyCampaign.create({data:{title:'HTTP empty duplicate historical campaign',status:'ENDED',drawCost:7,...window}})
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:emptyArchive.id}}),0)
+  for(const kind of ['FORTUNE','BLACK']){
+    const emptyLink=await rankGet(a.token,'kind='+kind+'&campaignId='+emptyArchive.id)
+    assert.equal(emptyLink.status,200)
+    assert.ok(emptyLink.body.data.current?.id!==emptyArchive.id)
+    assert.ok(!emptyLink.body.data.periods.some((p:{id:string})=>p.id===emptyArchive.id))
+    assert.ok(emptyLink.body.data.periods.some((p:{id:string})=>p.id===fallbackRound.id))
+    assert.ok(emptyLink.body.data.periods.some((p:{id:string})=>p.id===unknownRound.id),'real source draw remains visible even if the Fortune reference cohort has no multi-draw candidates')
+  }
+  assert.equal(await prisma.pharmacyCampaign.count({where:{id:emptyArchive.id}}),1)
   // Unknown archived target set: real distinct reward acquisition, not one lucky draw,
   // controls the reference cohort. A high draw count with fewer badges never wins Fortune.
   const [firstOnly,repeatOnly,collector]=await Promise.all([seed(),seed(),seed()])

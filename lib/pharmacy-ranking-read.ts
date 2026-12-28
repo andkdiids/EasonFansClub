@@ -28,6 +28,21 @@ async function visibleCampaigns(){
   return resolvePharmacyCampaigns(campaigns)
 }
 
+/** Ended campaigns with no committed draw are not selectable public archives.
+ * Check the indexed source, not an asynchronous projection, and cache only
+ * this shared non-personal eligibility. Never delete or rewrite the campaign. */
+async function publicRankingCampaigns(){
+  const selection=await visibleCampaigns()
+  const ids=selection.endedCampaigns.map(c=>c.id).sort()
+  if(!ids.length)return {selection,visible:selection}
+  const populated=await sharedRankingCache('archive-periods:'+ids.join(','),async()=>{
+    const rows=await prisma.$queryRaw<{id:string}[]>(Prisma.sql`SELECT c.id FROM PharmacyCampaign c WHERE c.id IN (${Prisma.join(ids)}) AND EXISTS (SELECT 1 FROM PharmacyDraw d WHERE d.campaignId=c.id)`)
+    return new Set(rows.map(r=>r.id))
+  })
+  const ended=new Set(ids)
+  return {selection,visible:resolvePharmacyCampaigns(selection.campaigns.filter(c=>!ended.has(c.id)||populated.has(c.id)))}
+}
+
 type PeriodRow={userId:string;score:number;finalRank:number|bigint;collected:number;complete:boolean|number|null;achievedAt:Date;historicalActual:boolean|number}
 type SummaryRow={actual:bigint|number;participants:bigint|number;complete:bigint|number}
 async function sharedStats(campaignId:string|null){
@@ -71,10 +86,11 @@ function knownCollection(state:ReturnType<typeof readPharmacyRankingState>|null,
 }
 const rowRank=(row:PeriodRow|null)=>row?number(row.finalRank):null
 export async function readRankingBoard(userId:string,input:{campaignId:string|null;kind:PharmacyRankingKind;page:number}){
-  const selection=await visibleCampaigns(),selected=selectPharmacyCampaign(selection,input.campaignId)
-  if(input.campaignId&&!selected)return null
+  const {selection,visible}=await publicRankingCampaigns()
+  if(input.campaignId&&!selectPharmacyCampaign(selection,input.campaignId))return null
+  const selected=selectPharmacyCampaign(visible,input.campaignId)??(input.campaignId?visible.endedCampaigns[0]??selectPharmacyCampaign(visible):null)
   const myUser=(await visibleUsers([userId])).get(userId)??{uid:null,nickname:'我的排名',avatarUrl:null}
-  const periods=selection.campaigns.map(c=>({id:c.id,title:c.title,coverUrl:publicImageUrl(c.visualUrl),startsAt:c.startsAt,endsAt:c.endsAt,status:effectivePharmacyCampaignStatus(c)}))
+  const periods=visible.campaigns.map(c=>({id:c.id,title:c.title,coverUrl:publicImageUrl(c.visualUrl),startsAt:c.startsAt,endsAt:c.endsAt,status:effectivePharmacyCampaignStatus(c)}))
   if(!selected)return {periods,current:null,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,rows:[],total:0,my:null,stats:await sharedStats(null)}
   const campaignId=selected.id
   const [period,mine,actual]=await Promise.all([
