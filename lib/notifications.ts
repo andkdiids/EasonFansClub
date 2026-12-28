@@ -11,6 +11,7 @@ import { effectiveSystemNotificationOrder, effectiveSystemNotificationWhere } fr
 import { Prisma, type NotificationType, type SystemNotificationType } from '@prisma/client'
 import { getReviewNotificationTarget, parseNotificationReplyTarget, type NotificationReplyTarget } from '@/lib/notification-target'
 import { resolveReplyLikeTargetId } from '@/lib/reply-like'
+import { VOICE_REPORT_AGGREGATE_KEY } from '@/lib/voice-comment-notification-keys'
 import { getPostReviewProjectionScope, postReviewVisibilityWhere, postReviewVisibilitySql, POST_REVIEW_AGGREGATE_KEY, isPostReviewAggregationActive, markPostReviewAggregateRead } from '@/lib/post-review-aggregate'
 import { compareNotificationOrder } from '@/lib/notification-order'
 import { clampPaginationPage } from '@/lib/pagination'
@@ -132,8 +133,12 @@ export function getNotificationCategory(type: string, link?: string | null, key?
  * Keeping this in one place prevents the list, summary and read endpoints from
  * slowly drifting apart again.
  */
+function voiceAggregateVisibilitySql(){return process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'?Prisma.sql`AND (COALESCE(n.\`key\`, '') <> ${VOICE_REPORT_AGGREGATE_KEY} OR n.completedAt IS NULL)`:Prisma.empty}
+
 export function getNotificationVisibilityFilter(userId: string, extra: Prisma.NotificationWhereInput = {}): Prisma.NotificationWhereInput {
-  return { recipientId: userId, ...extra }
+  if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1')return { recipientId: userId, ...extra }
+  const and=extra.AND?Array.isArray(extra.AND)?extra.AND:[extra.AND]:[]
+  return { recipientId: userId, ...extra, AND:[...and,{OR:[{key:null},{key:{not:VOICE_REPORT_AGGREGATE_KEY}},{completedAt:null}]}] }
 }
 
 export function getUnreadNotificationWhere(userId: string, extra: Prisma.NotificationWhereInput = {}): Prisma.NotificationWhereInput {
@@ -574,6 +579,7 @@ async function loadUnreadSummary(userId: string, canReview: boolean, projection:
       WHERE n.recipientId = ${userId}
         AND n.readAt IS NULL
         ${postReviewVisibilitySql(projection)}
+        ${voiceAggregateVisibilitySql()}
     `,
     getUnreadSystemCategoryCounts(userId, now),
     getDirectMessageUnreadCount(userId),
@@ -732,6 +738,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         WHERE n.recipientId = ${userId}
           ${personalCategorySql}
           ${postReviewVisibilitySql(projection)}
+          ${voiceAggregateVisibilitySql()}
           ${unreadPersonalSql}
         UNION ALL
         SELECT CAST(sn.id AS CHAR(191)) AS id, 'system' AS source,

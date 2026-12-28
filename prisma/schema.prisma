@@ -5098,6 +5098,8 @@ model Reply {
   Report                  Report[]
   TopicActivitySubmission TopicActivitySubmission?
 
+  VoiceCommentResource VoiceCommentResource?
+
   @@unique([postId, floorNumber], map: "Reply_postId_floorNumber_key")
   @@index([authorId, createdAt])
   @@index([isDeleted])
@@ -5904,6 +5906,10 @@ model User {
   CantoneseSpeechAssessments                             CantonesePronunciationAssessment[] @relation("CantoneseSpeechAssessmentUser")
   CantoneseLessonProgress                                CantoneseLessonProgress[]
   CantoneseQuestionProgress                               CantoneseLearnerQuestionProgress[]
+
+  VoicePermissionState VoicePermissionState?
+  VoiceActivityCheckpoints VoiceActivityCheckpoint[]
+  VoiceActivityExemptionApplications VoiceActivityExemptionApplication[]
 
   @@index([createdAt])
   @@index([email])
@@ -9061,4 +9067,291 @@ model PostReviewQueueEvent {
 
   @@index([processedAt, id], map: "PostReviewQueueEvent_pending_idx")
   @@index([postId, id], map: "PostReviewQueueEvent_post_idx")
+}
+
+
+model VoiceCommentConfig {
+  id          String    @id
+  enabled     Boolean   @default(false)
+  activatedAt DateTime?
+  policy      Json
+  version     Int       @default(1)
+  updatedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// A durable, derived, account-bound entitlement; immutable growth facts stay in their existing tables.
+model VoicePermissionState {
+  userId                    String    @id
+  registeredDays            Int       @default(0)
+  historicalLongestCheckin  Int       @default(0)
+  longQualificationSeconds  Int       @default(0)
+  longQualificationStage    Int       @default(0)
+  highestUnlockedSeconds    Int       @default(0)
+  currentSeconds            Int       @default(0)
+  currentTaskStreak          Int       @default(0)
+  taskStreakExact            Boolean   @default(false)
+  advancedEverEarned         Boolean   @default(false)
+  finalizedEverEarned        Boolean   @default(false)
+  finalizedActive            Boolean   @default(false)
+  finalizedUnrepairedDays    Int       @default(0)
+  finalizedRecoveryProgress  Int       @default(0)
+  advancedActive             Boolean   @default(false)
+  unrepairedDays             Int       @default(0)
+  recoveryProgress           Int       @default(0)
+  lastProcessedDay           String?   @db.Char(10)
+  historyEvidence            String    @default("UNVERIFIED") @db.VarChar(24)
+  sourceCheckinCount         Int       @default(0)
+  sourceCheckinLatest         DateTime?
+  policyVersion              Int       @default(1)
+  effectiveViolationCount   Int       @default(0)
+  counterEpoch               Int       @default(1)
+  restrictionOrdinal         Int       @default(0)
+  penaltyStartsAt            DateTime?
+  penaltyEndsAt              DateTime?
+  penaltyPermanent           Boolean   @default(false)
+  version                    Int       @default(1)
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+  User                       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([currentSeconds, advancedActive])
+  @@index([penaltyPermanent, penaltyEndsAt])
+  @@index([historyEvidence, updatedAt])
+}
+
+// The storage key never represents a public URL. Attach only after server decode and duration validation.
+// Relations to existing replies are nullable so legal evidence survives source deletion.
+model VoiceCommentResource {
+  id                   String           @id @default(cuid())
+  ownerId              String
+  postId               String
+  replyId              String?          @unique
+  originalReplyId       String?
+  clientRequestKey      String           @db.VarChar(100)
+  sourceSha256         String?          @db.Char(64)
+  sourceMime           String?          @db.VarChar(100)
+  sourceBytes          Int?
+  currentAttemptId     String?
+  attachPayloadHash    String?          @db.Char(64)
+  hasText              Boolean?
+  hasAudibleSignal     Boolean?
+  state                 String           @default("STAGED") @db.VarChar(24)
+  storageKey            String?          @unique @db.VarChar(191)
+  sha256                String?          @db.Char(64)
+  durationMs            Int?
+  fileSize              Int?
+  mimeType              String?          @db.VarChar(100)
+  codec                 String?          @db.VarChar(32)
+  waveform              Json?
+  verifiedAt            DateTime?
+  attachedAt            DateTime?
+  expiresAt             DateTime?
+  publicRevokedAt        DateTime?
+  transcriptionStatus   String           @default("DISABLED") @db.VarChar(24)
+  transcriptionVersion  Int              @default(1)
+  transcriptionText     String?          @db.Text
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  Reply                 Reply?           @relation(fields: [replyId], references: [id], onDelete: SetNull)
+  ReportCase            VoiceReportCase?
+  PlaybackEvents        VoicePlaybackEvent[]
+  TranscriptionAttempts VoiceTranscriptionAttempt[]
+  UploadAttempts        VoiceUploadAttempt[]
+
+  @@unique([ownerId, clientRequestKey])
+  @@index([ownerId, state, createdAt])
+  @@index([postId, state])
+  @@index([state, expiresAt])
+  @@index([transcriptionStatus, updatedAt])
+}
+
+// One review work order per actual resource, independent from the existing post review queue.
+model VoiceReportCase {
+  id                    String                  @id @default(cuid())
+  resourceId            String                  @unique
+  originalReplyId       String
+  originalPostId        String
+  subjectUserId         String
+  subjectUid            Int?
+  status                String                  @default("PENDING") @db.VarChar(24)
+  reportCount           Int                     @default(0)
+  temporarilyHiddenAt  DateTime?
+  temporaryHideActorId  String?
+  decisionAt            DateTime?
+  moderatorId           String?
+  decisionReason        String?                 @db.Text
+  evidenceStorageKey    String?                 @db.VarChar(191)
+  evidenceSha256        String                  @db.Char(64)
+  evidenceContext       Json?
+  evidenceExpiresAt     DateTime?
+  evidencePurgedAt      DateTime?
+  firstReportedAt       DateTime                @default(now())
+  lastReportedAt        DateTime                @default(now())
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+  Resource              VoiceCommentResource    @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  Reports               VoiceReport[]
+  RestrictionEvents     VoiceRestrictionEvent[]
+
+  @@index([status, lastReportedAt])
+  @@index([subjectUserId, status])
+  @@index([evidenceExpiresAt, evidencePurgedAt])
+}
+
+model VoiceReport {
+  id          String          @id @default(cuid())
+  caseId      String
+  reporterId  String
+  reasonCode  String          @db.VarChar(32)
+  description String?         @db.Text
+  createdAt   DateTime        @default(now())
+  Case        VoiceReportCase @relation(fields: [caseId], references: [id], onDelete: Restrict)
+
+  @@unique([caseId, reporterId])
+  @@index([reporterId, createdAt])
+  @@index([caseId, createdAt])
+}
+
+// Append-only effective events. The immutable ordinal serializes concurrent confirmations, releases,
+// reset epochs and reversals. A single case can have at most one CONFIRM event and one REVERSE event.
+model VoiceRestrictionEvent {
+  id                 String           @id @default(cuid())
+  userId             String
+  caseId             String?
+  resourceId         String?
+  relatedEventId     String?
+  kind               String           @db.VarChar(24)
+  ordinal            Int
+  counterEpoch       Int
+  effectiveCount     Int
+  permanent          Boolean          @default(false)
+  penaltyStartsAt    DateTime?
+  penaltyEndsAt      DateTime?
+  actorId            String
+  reason             String           @db.Text
+  beforeState        Json
+  afterState         Json
+  createdAt          DateTime         @default(now())
+  Case               VoiceReportCase? @relation(fields: [caseId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, ordinal])
+  @@unique([caseId, kind])
+  @@unique([relatedEventId, kind])
+  @@index([userId, counterEpoch, kind])
+  @@index([resourceId, kind])
+}
+
+// Voice-only outage exemptions never write original task completions or rewards.
+model VoiceActivityExemption {
+  id          String    @id @default(cuid())
+  dateKey     String    @db.Char(10)
+  scopeKey    String    @db.VarChar(191)
+  userId      String?
+  reason      String    @db.Text
+  operatorId  String
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+  revokeReason String?  @db.Text
+
+  applications VoiceActivityExemptionApplication[]
+
+  @@unique([dateKey, scopeKey])
+  @@index([userId, dateKey, revokedAt])
+}
+
+// Closed, voice-only activity snapshots make a later outage exemption replayable without rewriting original task facts.
+model VoiceActivityCheckpoint {
+  userId           String
+  dayKey           String @db.Char(10)
+  ruleHash         String @db.Char(64)
+  everEarned       Boolean
+  active           Boolean
+  unrepairedDays   Int
+  recoveryProgress Int
+  updatedAt        DateTime @updatedAt
+  User             User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, dayKey])
+}
+
+// Immutable outcome of applying a specific outage to one account. A pending replay is not a success.
+model VoiceActivityExemptionApplication {
+  exemptionId   String
+  userId        String
+  status        String @db.VarChar(24)
+  reason        String? @db.VarChar(80)
+  evaluatedAt   DateTime @default(now())
+  Exemption     VoiceActivityExemption @relation(fields: [exemptionId], references: [id], onDelete: Restrict)
+  User          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([exemptionId, userId])
+  @@index([userId, status])
+}
+
+// Idempotency keys survive retries, workers and account switches.
+model VoiceNoticeOutbox {
+  id            String    @id @default(cuid())
+  dedupeKey     String    @unique @db.VarChar(191)
+  recipientId   String
+  eventType     String    @db.VarChar(48)
+  payload       Json
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  processedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([processedAt, nextAttemptAt])
+  @@index([recipientId, createdAt])
+}
+
+model VoicePlaybackEvent {
+  id           String               @id @default(cuid())
+  dedupeKey    String               @unique @db.VarChar(191)
+  resourceId   String
+  listenerId   String?
+  createdAt    DateTime             @default(now())
+  Resource     VoiceCommentResource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt, resourceId])
+  @@index([resourceId, createdAt])
+}
+
+model VoiceTranscriptionAttempt {
+  id          String               @id @default(cuid())
+  resourceId  String
+  version     Int
+  attempt     Int
+  status      String               @db.VarChar(24)
+  createdAt   DateTime             @default(now())
+  finishedAt  DateTime?
+  errorCode   String?              @db.VarChar(80)
+  Resource    VoiceCommentResource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+
+  @@unique([resourceId, version, attempt])
+  @@index([createdAt, status])
+}
+
+
+model VoiceUploadAttempt {
+  id              String               @id @default(cuid())
+  resourceId      String
+  leaseToken      String               @unique @db.VarChar(64)
+  storageKey      String               @unique @db.VarChar(191)
+  state           String               @default("PROCESSING") @db.VarChar(24)
+  sourceSha256    String               @db.Char(64)
+  verifiedSha256  String?              @db.Char(64)
+  verifiedBytes   Int?
+  leaseExpiresAt  DateTime
+  errorCode       String?              @db.VarChar(80)
+  finishedAt      DateTime?
+  storageDeletedAt DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  Resource        VoiceCommentResource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+
+  @@index([resourceId, state])
+  @@index([state, leaseExpiresAt, storageDeletedAt])
 }

@@ -10,6 +10,7 @@ import { CommentSectionBoundary } from '@/components/CommentSectionBoundary'
 import { RichPostContent, type PostMusicReferenceDisplay } from '@/components/posts/RichPostContent'
 import { PostMediaCarousel } from '@/components/PostMediaCarousel'
 import { LikeAvatars } from '@/components/LikeAvatars'
+import { voiceMetadataForVisibleReplies } from '@/lib/voice-comment-resource'
 import { PostRepliesSection } from '@/components/PostRepliesSection'
 import { topicReviewCountsFromGroups, topicVisibleReplyAuthor, type TopicReviewCounts } from '@/lib/topic-review-filter'
 import { TopicActivityFormParticipation } from '@/components/activities/TopicActivityFormParticipation'
@@ -687,6 +688,7 @@ async function loadPostReplies(
         ...childRows.filter((reply) => includedViewerRootIds.has(reply.id)),
       ].map(withFloorNumber)
     const visibleRows = [...rows, ...myRows]
+    const voiceByReply=await voiceMetadataForVisibleReplies(tx,postId,visibleRows.map(row=>row.id),viewerId)
     const submissions = visibleRows.flatMap((reply) => reply.TopicActivitySubmission && reply.TopicActivitySubmission.activityId === topicActivityId ? [reply.TopicActivitySubmission] : [])
     const submissionUserIds = [...new Set(submissions.map((item) => item.userId))]
     const countedUsers = topicActivityId && submissionUserIds.length
@@ -716,6 +718,7 @@ async function loadPostReplies(
       void _submission
       return {
         ...serialized,
+        ...(voiceByReply.has(reply.id)?{voice:voiceByReply.get(reply.id)}:{}),
         ...(visible ? {
           topicActivitySubmission: {
             id: submission.id,

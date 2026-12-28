@@ -14,7 +14,7 @@ test('showcase editor has its own viewport-limited scroll surface and reply open
   assert.match(css,/\.badge-showcase-list\s*\{[^}]*min-height:0;[^}]*overflow-y:auto/)
   const notifications=readFileSync('app/notifications/NotificationsClient.tsx','utf8')
   assert.doesNotMatch(notifications,/if \(replyingKey !== itemKey\) void markRead\(item\)/)
-  assert.match(notifications,/if \(accountRetiredRef\.current\) return\s*if \(!response\.ok\) throw new Error\(data\.message[^\n]*\)\s*setReplyDrafts[^\n]*\s*replyingKeyRef\.current = null\s*setReplyingKey\(null\)[\s\S]*?await markRead\(item\)/)
+  assert.match(notifications,/if \(accountRetiredRef\.current\) return\s*if \(!response\.ok\) throw new Error\(getReplyErrorMessage\(response\.status,data\)\)\s*setReplyDrafts[^\n]*\s*replyingKeyRef\.current = null\s*setReplyingKey\(null\)[\s\S]*?await markRead\(item\)/)
 })
 
 test('40 earned badges: portaled editor scrolls to last card and saves on PC and mobile', {skip:!QA, timeout:90000},async()=>{

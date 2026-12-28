@@ -1,5 +1,6 @@
 'use client'
 
+import { registerVoiceMusicBridge,retireVoiceMedia,voiceMusicUserAction,type VoiceMusicBridge } from '@/lib/voice-media-session'
 import { pinCurrentDocumentAudioURL } from '@/lib/web-account-media-view'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { usePathname } from 'next/navigation'
@@ -283,6 +284,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
   const listeningSyncRef = useRef<Promise<void> | null>(null)
   const listeningAuthRequestRef = useRef<Promise<string | null> | null>(null)
   const resolveListeningUserRef = useRef<() => Promise<string | null>>(async () => null)
+  const voiceBridgeRef=useRef<VoiceMusicBridge>({suspend:()=>undefined})
   const playTrackRef = useRef<(nextTrack: MusicPreviewTrack, queue?: MusicPreviewTrack[]) => Promise<void>>(async () => undefined)
   const flushListeningRef = useRef<(discard?: boolean) => void>(() => undefined)
   const beginListeningRef = useRef<(audio: HTMLAudioElement) => void>(() => undefined)
@@ -756,6 +758,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
   }
 
   function stop(resetTrack = false) {
+    voiceMusicUserAction(false)
     prepareGenerationRef.current += 1
     clearLoadingTimeout()
     flushListeningSegment(true)
@@ -863,9 +866,11 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
         if (currentTrack) logPlaybackState('audio-error', currentTrack, audio, { error: mediaError })
       }
       const onPauseAll = () => {
+        voiceMusicUserAction(true)
         if (audio === audioRef.current) audio.pause()
       }
       const retireAccountView = () => {
+        retireVoiceMedia()
         if (audio !== audioRef.current) return
         prepareGenerationRef.current += 1
         clearLoadingTimeout()
@@ -1062,6 +1067,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
   }
 
   async function playTrack(nextTrack: MusicPreviewTrack, queue = queueRef.current) {
+    voiceMusicUserAction(true)
     const audio = audioRef.current
     if (!audio) return
 
@@ -1157,6 +1163,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
   }
 
   function seek(nextSeconds: number) {
+    voiceMusicUserAction(false)
     const audio = audioRef.current
     if (!audio || ownedMediaObserverRef.current?.owns(audio) || !Number.isFinite(nextSeconds)) return
     flushListeningSegment(true)
@@ -1188,6 +1195,19 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
   }
 
   playTrackRef.current = playTrack
+  voiceBridgeRef.current={suspend:()=>{
+    const audio=audioRef.current,trackAtStart=trackRef.current
+    if(audio&&ownedMediaObserverRef.current?.owns(audio))return undefined
+    prepareGenerationRef.current+=1;clearLoadingTimeout();setLoading(false)
+    if(!audio||audio.paused||audio.ended||!trackAtStart||!audio.currentSrc)return null
+    const source=audio.currentSrc
+    audio.pause()
+    return {resume:async stillCurrent=>{
+      if(!stillCurrent()||audio!==audioRef.current||audio.currentSrc!==source||trackRef.current?.id!==trackAtStart.id||audio.ended||!audio.paused)return
+      await playTrackRef.current(trackAtStart,queueRef.current)
+    }}
+  }}
+  useEffect(()=>registerVoiceMusicBridge({suspend:()=>voiceBridgeRef.current.suspend()},1),[])
 
   const value: PlayerContextValue = {
     track,
@@ -1218,7 +1238,7 @@ export function MusicPlayerProvider({ children, ownedMediaObserver,onLegacyResol
     reportAudioAnalysisMode,
     prepareTrack,
     playTrack,
-    pause: () => {const audio=audioRef.current;if(audio&&!ownedMediaObserverRef.current?.owns(audio))audio.pause()},
+    pause: () => {voiceMusicUserAction(false);const audio=audioRef.current;if(audio&&!ownedMediaObserverRef.current?.owns(audio))audio.pause()},
     eject: () => {if(!audioRef.current||!ownedMediaObserverRef.current?.owns(audioRef.current))stop(true)},
     toggleMuted: () => {
       const nextMuted = !muted

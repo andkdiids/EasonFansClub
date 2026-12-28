@@ -399,7 +399,7 @@ export async function claimGrowthTask(userId: string, taskCode: GrowthTaskCode, 
   })
 }
 
-export async function completedGrowthTaskDates(tx: GrowthTransaction, userId: string, weekKey: string, now = new Date(), before?: Date) {
+export async function completedGrowthTaskDates(tx: GrowthTransaction, userId: string, weekKey: string, now = new Date(), before?: Date, options: { includeLaunchGrace?: boolean } = {}) {
   const todayTasks = getTodayTasks()
   const todayTaskCodes = todayTasks.map((task) => task.code)
   const actionTaskCodes = todayTasks.filter((task) => task.surface === 'action').map((task) => task.code)
@@ -440,7 +440,7 @@ export async function completedGrowthTaskDates(tx: GrowthTransaction, userId: st
     prescriptionDateKeys: prescriptions.map((row) => row.dateKey),
     commentRewardCountsByDate,
     actionProgressCountsByDate,
-  })
+  }, undefined, options)
 }
 
 export type WeeklyMilestoneReward = Readonly<{

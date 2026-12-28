@@ -1,7 +1,8 @@
 'use client'
 
+import { VoiceCommentComposer,type VoiceCommentComposerHandle,type VoiceDraftState } from '@/components/VoiceCommentComposer'
 import { useRef, useState, type KeyboardEvent } from 'react'
-import { ContentImageUploader } from '@/components/ContentImageUploader'
+import { ContentImageUploader,type ContentImageUploadState } from '@/components/ContentImageUploader'
 import { EmojiPicker } from '@/components/EmojiPicker'
 import { FriendMentionInput, type MentionDraft } from '@/components/FriendMentionInput'
 import { StickerPicker, type PickerSticker } from '@/components/StickerPicker'
@@ -16,6 +17,7 @@ export type NotificationReplyPayload = {
   mentions: MentionDraft[]
   imageUrls: string[]
   stickerId?: string
+  voiceResourceId?:string
 }
 
 export function NotificationReplyComposer({
@@ -24,6 +26,7 @@ export function NotificationReplyComposer({
   maxLength = REPLY_MAX_LENGTH,
   rich = false,
   postId,
+  parentId,
   submitting = false,
   disabled = false,
   onDraftChange,
@@ -36,6 +39,7 @@ export function NotificationReplyComposer({
   /** Post replies use the same mention/image/sticker controls as the detail page. */
   rich?: boolean
   postId?: string
+  parentId?:string|null
   submitting?: boolean
   disabled?: boolean
   onDraftChange?: (content: string) => void
@@ -43,6 +47,9 @@ export function NotificationReplyComposer({
   onSubmit: (payload: NotificationReplyPayload) => Promise<void> | void
 }>) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const voiceRef=useRef<VoiceCommentComposerHandle>(null)
+  const [voiceState,setVoiceState]=useState<VoiceDraftState>({ready:false,busy:false,open:false})
+  const [imageUploadState,setImageUploadState]=useState<ContentImageUploadState>({pendingCount:0,failedCount:0,blocked:false})
   const [content, setContent] = useState(initialContent)
   const [mentions, setMentions] = useState<MentionDraft[]>([])
   const [imageUrls, setImageUrls] = useState<string[]>([])
@@ -53,7 +60,7 @@ export function NotificationReplyComposer({
   const isDesktop = useIsDesktopMediaQuery()
   const length = getReplyLengthMetrics(content, maxLength)
   const isOverLimit = length.exceededBy > 0
-  const canSubmitShortcut = !isDisabled && !isOverLimit && (content.trim().length > 0 || imageUrls.length > 0 || Boolean(pendingSticker))
+  const canSubmitShortcut = !isDisabled && !voiceState.busy && !isOverLimit && (voiceState.ready||content.trim().length > 0 || imageUrls.length > 0 || Boolean(pendingSticker))
 
   function updateContent(next: string) {
     setContent(next)
@@ -74,22 +81,21 @@ export function NotificationReplyComposer({
   }
 
   async function submit() {
-    if (isDisabled) return
+    if (isDisabled||voiceState.busy) return
     if (isOverLimit) {
       setError(replyTooLongMessage(length))
       return
     }
-    if (!content.trim() && imageUrls.length === 0 && !pendingSticker) {
+    if(!voiceState.ready&&!content.trim() && imageUrls.length === 0 && !pendingSticker) {
       setError('回复内容不能为空')
       return
     }
+    if(voiceState.ready&&(imageUrls.length||pendingSticker)){setError('語音暫不支持同時添加圖片或表情。');return}
     setError('')
-    await onSubmit({
-      content,
-      mentions,
-      imageUrls,
-      stickerId: pendingSticker?.id,
-    })
+    try{const voiceResourceId=rich&&postId?await voiceRef.current?.prepareForSend():undefined
+      if(voiceState.ready&&!voiceResourceId){setError('語音尚未完成上傳，請重試。');return}
+      await onSubmit({content,mentions,imageUrls,stickerId:pendingSticker?.id,voiceResourceId})
+    }catch(error){setError(error instanceof Error?error.message:'語音發送失敗，請稍後重試。')}
   }
 
   return (
@@ -135,14 +141,15 @@ export function NotificationReplyComposer({
         />
       )}
 
-      {rich ? <div className="mt-2 min-w-0 max-w-full"><ContentImageUploader gifUploadEndpoint={postId?'/api/posts/'+encodeURIComponent(postId)+'/replies':undefined} value={imageUrls} onChange={setImageUrls} /></div> : null}
+      {rich&&!voiceState.ready&&!voiceState.busy ? <div className="mt-2 min-w-0 max-w-full"><ContentImageUploader gifUploadEndpoint={postId?'/api/posts/'+encodeURIComponent(postId)+'/replies':undefined} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : null}
 
       <div className="relative mt-2 flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className={'flex min-w-0 items-center gap-2'+(voiceState.open?' w-full flex-wrap':'')}>
           {rich ? (
             <button
               type="button"
               onPointerDown={(event) => event.stopPropagation()}
+              disabled={voiceState.ready||voiceState.busy}
               onClick={() => setPickerOpen((value) => !value)}
               className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-1 rounded-sm border border-sky-100 px-2.5 text-xs font-black text-slate-600 hover:bg-sky-50"
               aria-label="选择表情包"
@@ -159,13 +166,14 @@ export function NotificationReplyComposer({
               triggerLabel="选择 Emoji 表情"
             />
           )}
+          {rich&&postId?<VoiceCommentComposer ref={voiceRef} postId={postId} nested={Boolean(parentId)} hasText={Boolean(content.trim())} disabled={isDisabled} blocked={Boolean(imageUrls.length||pendingSticker||imageUploadState.blocked)} onStateChange={setVoiceState}/>:null}
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <ReplyLengthCounter value={content} maxLength={maxLength} />
           <button type="button" onClick={onCancel} className="min-h-9 rounded-sm border border-sky-100 px-3 text-xs font-black text-slate-600">取消</button>
           <button
             type="button"
-            disabled={isDisabled || isOverLimit}
+            disabled={isDisabled || voiceState.busy || isOverLimit}
             onClick={() => void submit()}
             className="min-h-9 max-w-full rounded-sm bg-brand-950 px-3 text-xs font-black text-white disabled:opacity-50"
           >
@@ -174,7 +182,7 @@ export function NotificationReplyComposer({
         </div>
         {rich ? (
           <StickerPicker
-            open={pickerOpen}
+            open={pickerOpen&&!voiceState.ready&&!voiceState.busy}
             onClose={() => setPickerOpen(false)}
             onSelectSticker={(sticker) => {
               setPendingSticker(sticker)

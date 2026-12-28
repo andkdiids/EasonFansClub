@@ -26,6 +26,7 @@ export default async function AdminPage() {
   const permissionSet = await getAdminPermissionSet(currentUser)
   const superAdmin = isSuperAdmin(currentUser)
   const canViewRoute = (href: string) => {
+    if(href.startsWith('/admin/voice-comments')&&process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1')return false
     if (superAdmin) return true
     const permission = permissionForRoute(routeFromHref(href))
     return Boolean(permission && permissionSet.has(permission))

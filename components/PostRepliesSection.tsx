@@ -8,6 +8,7 @@ import { IpRegionLabel } from '@/components/IpRegionLabel'
 import { ImageViewer } from '@/components/ImageViewer'
 import { LikeAvatars, type LikeAvatarUser } from '@/components/LikeAvatars'
 import { MentionText, type ReplyMentionView } from '@/components/MentionText'
+import { VoiceCommentPlayer,parseVoiceComment,type VoiceCommentView } from '@/components/VoiceCommentPlayer'
 import { ReplyForm } from '@/components/ReplyForm'
 import { PostReplyBottomSheet } from '@/components/PostReplyBottomSheet'
 import { SafeAvatar } from '@/components/SafeAvatar'
@@ -57,6 +58,7 @@ type ReplyItem = {
   createdAt: Date | string
   ipRegion?: string | null
   stickerId?: string | null
+  voice?:VoiceCommentView|null
   stickerUrl?: string | null
   mentions: ReplyMentionView[]
   topicActivitySubmission?: TopicActivityV2TaskSubmission & { alreadyCounted: boolean; formSubmissionCount?: number; canViewPrivate?: boolean }
@@ -127,6 +129,7 @@ function normalizeReply(value: unknown): ReplyItem | null {
   return {
     id: reply.id,
     content: reply.content,
+    voice:parseVoiceComment(reply.voice),
     parentId: typeof reply.parentId === 'string' ? reply.parentId : null,
     floorNumber: typeof reply.floorNumber === 'number' && Number.isInteger(reply.floorNumber) && reply.floorNumber > 0 ? reply.floorNumber : null,
     likeCount: Number(reply.likeCount) || 0,
@@ -834,10 +837,11 @@ export function PostRepliesSection({
               <span className="font-bold text-slate-400">{formatDate(new Date(reply.createdAt))}</span>
               <IpRegionLabel ipRegion={reply.ipRegion} />
             </div>
-            <p className="post-reply-body mt-1 min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-6 text-slate-700">
+            {(!reply.voice||replyBody.text||replyToName)?<p className="post-reply-body mt-1 min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-6 text-slate-700">
               {replyToName ? <span className="font-black text-brand-700">回复 @{replyToName}：</span> : null}
               <MentionText text={replyBody.text} mentions={reply.mentions} />
-            </p>
+            </p>:null}
+            {reply.voice?<VoiceCommentPlayer voice={reply.voice} canReport={Boolean(currentUserId&&currentUserId!==reply.author.id)}/>:null}
             {reply.stickerUrl ? (
               <div className="mt-1">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -923,9 +927,10 @@ export function PostRepliesSection({
             <span>{reply.parentId === null && reply.floorNumber !== null ? `${reply.floorNumber}楼 · ` : ''}{formatDate(new Date(reply.createdAt))}</span>
             <IpRegionLabel ipRegion={reply.ipRegion} />
           </div>
-          <p className="post-reply-body min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-7 text-slate-700">
+          {(!reply.voice||replyBody.text)?<p className="post-reply-body min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] leading-7 text-slate-700">
             <MentionText text={replyBody.text} mentions={reply.mentions} />
-          </p>
+          </p>:null}
+          {reply.voice?<VoiceCommentPlayer voice={reply.voice} canReport={Boolean(currentUserId&&currentUserId!==reply.author.id)}/>:null}
           {reply.stickerUrl ? (
             <div className="mt-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}

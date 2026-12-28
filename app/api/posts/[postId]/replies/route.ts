@@ -1,3 +1,5 @@
+import { attachPreparedVoice,isVoiceIdentifier,prepareVoiceAttachment,voiceMetadataForVisibleReplies,VoiceResourceError,type VoiceMetadata } from '@/lib/voice-comment-resource'
+import { VoicePermissionError } from '@/lib/voice-comment-permission'
 import { uploadScopedContentGif } from '@/lib/scoped-dynamic-content-server'
 import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { rejectInvalidRequestOrigin } from '@/lib/security'
@@ -86,7 +88,7 @@ const replySelect = {
 
 type ReplyRecord = Prisma.ReplyGetPayload<{ select: typeof replySelect }>
 
-function serializeReply(reply: ReplyRecord, likedIds: Set<string>) {
+function serializeReply(reply: ReplyRecord, likedIds: Set<string>, voice?:VoiceMetadata) {
   const author = reply.User
   return {
     id: reply.id,
@@ -98,6 +100,7 @@ function serializeReply(reply: ReplyRecord, likedIds: Set<string>) {
     isPinned: reply.isPinned,
     likeCount: reply.likeCount,
     liked: likedIds.has(reply.id),
+    ...(voice?{voice}:{}),
     stickerUrl: publicImageUrl(historicalStickerUrl(reply.sticker)),
     author: author.Profile
       ? {
@@ -193,10 +196,11 @@ export async function GET(request: Request, { params }: Params) {
   const likedIds = viewer && allReplies.length
     ? new Set((await prisma.replyLike.findMany({ where: { userId: viewer.id, replyId: { in: allReplies.map((reply) => reply.id) } }, select: { replyId: true } })).map((like) => like.replyId))
     : new Set<string>()
+  const voiceByReply=await voiceMetadataForVisibleReplies(prisma,postId,allReplies.map(row=>row.id),viewer?.id)
   const childrenByParent = new Map<string, SerializedReply[]>()
   for (const child of children) {
     const list = childrenByParent.get(child.parentId || '') || []
-    list.push(serializeReply(child, likedIds))
+    list.push(serializeReply(child, likedIds,voiceByReply.get(child.id)))
     childrenByParent.set(child.parentId || '', list)
   }
   const topicSubmissions = topicActivity && allReplies.length
@@ -244,7 +248,7 @@ export async function GET(request: Request, { params }: Params) {
       })()
     : null
   const serializeRoot = (reply: ReplyRecord) => {
-    const serialized = serializeReply(reply, likedIds)
+    const serialized = serializeReply(reply, likedIds,voiceByReply.get(reply.id))
     const submission = topicSubmissionByComment.get(reply.id)
     const canViewPrivate = viewer?.id === reply.authorId || canReviewTopicActivity
     const visibleToViewer = submission && (canViewPrivate || Boolean(submission.rewardEntryId))
@@ -303,6 +307,10 @@ export async function POST(request: Request, { params }: Params) {
   }
   const body = await request.json().catch(() => null)
   if(!validateScopedDynamicReferences(body,{kind:'reply',ownerId:user.id,postId}))return NextResponse.json({code:'DYNAMIC_MEDIA_SCOPE_INVALID',message:'动态图片不属于当前帖子或账号，请重新上传'},{status:400})
+  const rawVoiceId=body?.voiceResourceId
+  const voiceResourceId=isVoiceIdentifier(rawVoiceId)?rawVoiceId:null
+  if(rawVoiceId!=null&&!voiceResourceId)return NextResponse.json({code:'VOICE_RESOURCE_INVALID'},{status:400})
+  if(voiceResourceId){const origin=rejectInvalidRequestOrigin(request);if(origin)return origin;if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1')return NextResponse.json({code:'VOICE_COMMENT_DISABLED'},{status:404})}
   const stickerId = body?.stickerId ? String(body.stickerId).trim() : ''
   if (stickerId && !(await isStickerVisible(stickerId, user.id))) return NextResponse.json({ message: '该表情不可用或已被隐藏' }, { status: 400 })
 
@@ -310,6 +318,7 @@ export async function POST(request: Request, { params }: Params) {
   if (textLength.exceededBy > 0) return NextResponse.json({ ok: false, ...replyTooLongPayload(textLength) }, { status: 400 })
   const textContent = textLength.content
   const imageUrls = parseContentImageUrls(body?.imageUrls)
+  if(voiceResourceId&&(imageUrls.length||stickerId||textContent.includes('[[content-image:')))return NextResponse.json({code:'VOICE_COMMENT_VARIANT_DISABLED'},{status:400})
   const content = appendContentImages(textContent, imageUrls)
   if ((await checkBannedWords(content)).blocked) return NextResponse.json({ error: CONTENT_CONTAINS_BANNED_WORD, message: BANNED_WORD_MESSAGE }, { status: 400 })
   const parentId = sanitizeText(body?.parentId, 80)
@@ -317,7 +326,7 @@ export async function POST(request: Request, { params }: Params) {
   if ('error' in parsedMentions) return NextResponse.json({ message: parsedMentions.error }, { status: 400 })
   const requestedMentions = parsedMentions.mentions
   const minimumError = replyMinimumContentError(textContent, imageUrls.length, Boolean(stickerId))
-  if (minimumError) return NextResponse.json({ message: minimumError, errors: { content: '回复太短了' } }, { status: 400 })
+  if (minimumError&&!voiceResourceId) return NextResponse.json({ message: minimumError, errors: { content: '回复太短了' } }, { status: 400 })
 
   // Read the canonical Activity before the public-post filter so a cancelled
   // activity returns its controlled lifecycle code instead of an ambiguous
@@ -407,14 +416,21 @@ export async function POST(request: Request, { params }: Params) {
       const eligibility = await resolveTopicActivityCommentEligibilityInTransaction(tx, { activity: lockedTopicActivity, userId: user.id, now })
       if (!eligibility.canComment) return { gateError: topicActivityCommentGateErrorCode(eligibility.blockReason)! as string }
     }
-    const duplicateReply = await tx.reply.findFirst({ where: { postId, authorId: user.id, parentId: parentId || null, content, stickerId: stickerId || null, isDeleted: false, createdAt: { gte: new Date(Date.now() - 8_000) } }, select: { id: true } })
-    if (duplicateReply) return { duplicateReplyId: duplicateReply.id }
+    // Form/submission roots have their own eligibility and evidence schema.
+    if(voiceResourceId&&!parentId&&lockedTopicActivity)throw new VoiceResourceError('VOICE_TOPIC_SUBMISSION_UNSUPPORTED',403)
+    const prepared=voiceResourceId?await prepareVoiceAttachment(tx,{ownerId:user.id,postId,resourceId:voiceResourceId,parentId:parentId||null,text:textContent,mentions:requestedMentions},now):null
+    if(prepared&&'replayedReplyId' in prepared){const replay=await tx.reply.findUniqueOrThrow({where:{id:prepared.replayedReplyId},select:replySelect});return {voiceReplay:serializeReply(replay,new Set()),voice:prepared.voice}}
+    if(!voiceResourceId){
+      const duplicateReply = await tx.reply.findFirst({ where: { postId, authorId: user.id, parentId: parentId || null, content, stickerId: stickerId || null, isDeleted: false, ...(process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'?{VoiceCommentResource:null}:{}), createdAt: { gte: new Date(Date.now() - 8_000) } }, select: { id: true } })
+      if (duplicateReply) return { duplicateReplyId: duplicateReply.id }
+    }
     await assertStickerUsableInWrite(tx, user.id, stickerId)
     const floorNumber = parentId ? null : await allocatePostCommentFloor(tx, postId)
     const createdReply = await tx.reply.create({
       data: { postId, authorId: user.id, content, stickerId: stickerId || null, parentId: parentId || null, floorNumber },
       include: { User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, level: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true } } }, }, sticker: { select: historicalStickerSelect } },
     })
+    if(prepared&&'resourceId' in prepared)await attachPreparedVoice(tx,prepared,createdReply.id,now)
     const topicSubmission = !parentId
       ? await createTopicSubmissionForCommentInTransaction(tx, { postId, commentId: createdReply.id, userId: user.id, isAdmin: isActivityAdmin, now })
       : null
@@ -428,12 +444,15 @@ export async function POST(request: Request, { params }: Params) {
       await completeTask(tx, { userId: user.id, taskCode: 'FIRST_COMMENT', periodKey: 'ALL', sourceEventId: createdReply.id })
       await completeTask(tx, { userId: post.authorId, taskCode: 'FIRST_RECEIVED_COMMENT', periodKey: 'ALL', sourceEventId: createdReply.id })
     }
-    return { createdReply, topicSubmission, floorNumber, rewardPoints: communityReward.commenterRewardPoints, weeklyMilestoneRewards: weeklyMilestones.rewards, points: weeklyMilestones.balance, notificationRecipientIds: [...requestedMentions.map((mention) => mention.userId), ...(replyRecipientId !== user.id && !allowedMentionIds.has(replyRecipientId) ? [replyRecipientId] : [])] }
+    return { createdReply, topicSubmission, floorNumber, voice:prepared?.voice??null, rewardPoints: communityReward.commenterRewardPoints, weeklyMilestoneRewards: weeklyMilestones.rewards, points: weeklyMilestones.balance, notificationRecipientIds: [...requestedMentions.map((mention) => mention.userId), ...(replyRecipientId !== user.id && !allowedMentionIds.has(replyRecipientId) ? [replyRecipientId] : [])] }
   }, { timeout: 15_000, maxWait: 5_000 }).catch((error: unknown) => {
+    if(error instanceof VoiceResourceError||error instanceof VoicePermissionError)return {voiceError:error.code,voiceStatus:error.status}
     if (isStickerSendUnavailable(error)) return { stickerUnavailable: true as const }
     throw error
   })
 
+  if('voiceError' in reply)return NextResponse.json({code:reply.voiceError},{status:reply.voiceStatus})
+  if('voiceReplay' in reply)return NextResponse.json({success:true,replayed:true,reply:{...reply.voiceReplay,voice:reply.voice},rewardPoints:0,weeklyMilestoneRewards:[]},{status:200})
   if ('stickerUnavailable' in reply) return NextResponse.json({ code: 'STICKER_UNAVAILABLE', message: '该表情已不可发送，请刷新表情列表。' }, { status: 409 })
   if ('gateError' in reply) {
     const messages: Record<string, string> = {
@@ -492,6 +511,7 @@ export async function POST(request: Request, { params }: Params) {
         return [{ id: `${createdReply.id}:${friend.id}`, startIndex: mention.startIndex, endIndex: mention.endIndex, user: { id: friend.id, uid: friend.uid, name: getPublicUserDisplayName(friend) } }]
       }),
       ...(topicSubmission ? { topicActivitySubmission: topicSubmission } : {}),
+      ...(reply.voice?{voice:reply.voice}:{}),
     },
     rewardPoints,
     weeklyMilestoneRewards,

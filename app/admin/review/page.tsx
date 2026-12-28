@@ -9,6 +9,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function AdminReviewCenterPage({ searchParams }: { searchParams: Promise<{ type?: string | string[]; status?: string | string[]; targetId?: string | string[]; sourceId?: string | string[]; reviewId?: string | string[]; focus?: string | string[] }> }) {
   const admin = await requireAdminPage('/admin/review')
+  const canViewVoiceReports=process.env.VOICE_COMMENT_RUNTIME_ENABLED==='1'&&await hasAdminPermission(admin,'voice_review')
   const canViewVideoQueue = await hasAdminPermission(admin, 'post_manage')
   const canEditVideoSettings = await hasAdminPermission(admin, 'site_config_manage')
   const params = await searchParams
@@ -21,6 +22,7 @@ export default async function AdminReviewCenterPage({ searchParams }: { searchPa
   return <>
     {canEditVideoSettings && <PostVideoSettingsPanel />}
     {canViewVideoQueue && <Link href="/admin/review/videos" prefetch={false} className="mb-3 inline-block rounded border border-sky-200 px-3 py-2 text-sm font-semibold text-brand-700">视频处理记录</Link>}
+    {canViewVoiceReports?<Link href="/admin/voice-comments/reports" prefetch={false} className="mb-3 inline-block rounded border border-sky-200 px-3 py-2 text-sm font-semibold text-brand-700">語音舉報</Link>:null}
     <ReviewCenter initialType={rawType || 'ALL'} initialStatus={parseReviewStatus(rawStatus)} initialTargetId={rawTargetId || rawSourceId || rawReviewId || rawFocus || ''} />
   </>
 }
