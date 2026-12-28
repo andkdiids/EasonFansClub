@@ -507,8 +507,10 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
   const recycleBusy = Object.values(recycleBusyByCampaign).some(Boolean)
   const duplicateArchive = data.duplicateArchive ?? []
   const allDuplicateTotal = data.duplicate.total + duplicateArchive.reduce((total, round) => total + round.total, 0)
-  const publicCabinet = (campaign?.collection.visibleBadges ?? []).filter(badge => !badge.isHidden && !badge.isReward && badge.visibility === 'PUBLIC')
-  const publicOwnedCount = publicCabinet.filter(badge => badge.isOwned).length
+  // Hidden members only enter this viewer-specific list after their own reveal.
+  // Count revealed hidden members, but not the separate collection reward.
+  const revealedCabinet = (campaign?.collection.visibleBadges ?? []).filter(badge => !badge.isReward && (badge.isHidden || badge.visibility === 'PUBLIC'))
+  const revealedOwnedCount = revealedCabinet.filter(badge => badge.isOwned).length
   const confirmedArchiveRound = duplicateArchive.find(round => round.campaignId === recycleAllConfirm)
   const confirmRecycleData = recycleAllConfirm === campaign?.id ? data.duplicate : confirmedArchiveRound
   const canRecycle = Boolean(user && campaign?.duplicateRecycleEnabled && required && data.duplicate.total >= required && !recycleBusy)
@@ -1091,7 +1093,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
 
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
-          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div><strong aria-label="公开勋章收集进度">{publicOwnedCount} <em>/ {publicCabinet.length}</em></strong></div>
+          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div><strong aria-label="勋章收集进度">{revealedOwnedCount} <em>/ {revealedCabinet.length}</em></strong></div>
           <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} loadedBadgeId={loaded?.disc.badgeId} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
         </section>
 
