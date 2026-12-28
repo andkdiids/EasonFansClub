@@ -14,6 +14,7 @@ test('Web ingress does not mix identities when admitted requests overlap a switc
   const wait = new Promise<void>((ok) => { release = ok })
   const handler = withWebAccountIngress(async (req, res) => {
     if (req.url === '/api/slow') { entered(); await wait }
+    if (req.url?.startsWith('/api/studio/frame-assets/')) { res.end(req.url+'|'+(getWebAccountRequestActor()?.userId??'ordinary')); return }
     res.end(getWebAccountRequestActor()?.userId ?? 'ordinary')
   }, async (value) => value === 'test-fixture' ? current : null, () => true)
   const server = createServer((req, res) => { void handler(req, res) })
@@ -28,6 +29,13 @@ test('Web ingress does not mix identities when admitted requests overlap a switc
     const old = request('/api/slow', 1, 'POST')
     await inside
     current = b
+    const frame='/api/studio/frame-assets/fixture-frame'
+    const pinned=frame+'?ecfcAccountView=container&ecfcAccountGeneration=2'
+    assert.equal((await request(frame)).status,409)
+    assert.equal(await (await request(pinned)).text(),frame+'|fixture-b')
+    assert.equal((await request(frame+'?ecfcAccountView=container&ecfcAccountGeneration=1')).status,409)
+    assert.equal((await request(pinned,undefined,'POST')).status,409)
+    assert.equal((await request('/api/studio/frame-assets?ecfcAccountView=container&ecfcAccountGeneration=2')).status,409)
     assert.equal((await request('/api/write', 1, 'POST')).status, 409)
     assert.equal((await request('/api/private')).status, 409)
     assert.equal((await request('/api/private', 2, 'GET', undefined, { 'x-ecfc-account-container': 'other' })).status, 409)
