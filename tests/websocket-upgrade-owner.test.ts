@@ -48,7 +48,7 @@ test('real Next HTTP warmup and upgrade middleware must not race the application
     let cleanupNative: (() => Promise<void>) | undefined
     if (process.env.WEBSOCKET_OWNER_MYSQL_QA === '1') {
       const db = new URL(process.env.DATABASE_URL || '')
-      assert.deepEqual([db.protocol, db.hostname, db.port, db.pathname], ['mysql:', '127.0.0.1', '33389', '/ecfc_anywhere_native_qa'])
+      assert.deepEqual([db.protocol, db.hostname, db.port, db.pathname], ['mysql:', '127.0.0.1', '33440', '/ecfc_websocket_owner_qa'])
       process.env.MOBILE_ACCESS_TOKEN_SECRET = randomBytes(48).toString('hex')
       process.env.JWT_SECRET = randomBytes(48).toString('hex')
       const { prisma } = await import('../lib/prisma')
