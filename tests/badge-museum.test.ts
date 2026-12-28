@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { chunkMuseumShelves, orderMuseumBadges, selectMiniShowcase } from '@/lib/badge-museum'
+import { chunkMuseumShelves, getMuseumSeriesProgress, orderMuseumBadges, selectMiniShowcase } from '@/lib/badge-museum'
 import type { BadgeView, EquippedBadgeView } from '@/lib/badge-types'
 
 const read = (path: string) => readFileSync(path, 'utf8')
@@ -123,4 +123,24 @@ test('museum and mini showcase are connected to the requested routes and profile
   assert.match(read('components/layout/MobileNavigation.tsx'), /const menuItems = resolvedFeatures\.filter\([^\n]*item\.showInCenter/)
   assert.match(read('components/layout/MobileNavigation.tsx'), /menuItems\.map\(/)
   assert.match(read('lib/site-config.ts'), /勋章展览馆.*\/badges/)
+})
+
+test('museum completion includes unrevealed required SECRET/HIDDEN badges without exposing their count or identity', () => {
+  const required = (id: string, visibility = 'PUBLIC', overrides = {}) => ({
+    id, visibility, seriesId: 'series-a', isEnabled: true, isActive: true, countsTowardSeriesCompletion: true, ...overrides,
+  })
+  const publicBadges = Array.from({ length: 10 }, (_, i) => required('public-' + i))
+  const secret = required('unrevealed-id', 'SECRET')
+  const hidden = required('hidden-id', 'HIDDEN')
+  const ownedPublic = new Set(publicBadges.map(b => b.id))
+  const expected = { collected: 10, total: 10, percentage: null, completed: false }
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, secret], 'series-a', ownedPublic), expected)
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, secret, hidden], 'series-a', ownedPublic), expected)
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, secret, hidden], 'series-a', new Set([...ownedPublic, secret.id])), { collected: 11, total: 11, percentage: null, completed: false })
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, secret, hidden], 'series-a', new Set([...ownedPublic, secret.id, hidden.id])), { collected: 12, total: 12, percentage: 100, completed: true })
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, secret], 'series-a', new Set(['public-0'])), { collected: 1, total: 10, percentage: 10, completed: false })
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, secret], 'series-a', new Set()), { collected: 0, total: 10, percentage: 0, completed: false })
+  assert.deepEqual(getMuseumSeriesProgress([...publicBadges, required('disabled','SECRET',{isEnabled:false}),required('inactive','SECRET',{isActive:false}),required('excluded','SECRET',{countsTowardSeriesCompletion:false}),required('reward','SECRET'),required('other','SECRET',{seriesId:'elsewhere'})], 'series-a', ownedPublic, 'reward'), { collected: 10, total: 10, percentage: 100, completed: true })
+  assert.equal(getMuseumSeriesProgress([secret, hidden], 'series-a', new Set()), null)
+  assert.equal(JSON.stringify(expected).includes('unrevealed-id'), false)
 })

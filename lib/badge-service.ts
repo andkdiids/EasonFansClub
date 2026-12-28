@@ -19,6 +19,7 @@ import { resolveZodiacBadgeGrantEligibility, type ZodiacGrantHistoryRecord } fro
 import { completeTask } from '@/lib/growth-tasks/service'
 import { getShanghaiDateKey } from '@/lib/checkin'
 import { resolveBadgeVisibility } from '@/lib/badge-visibility'
+import { getMuseumSeriesProgress } from '@/lib/badge-museum'
 
 const BADGE_SELECT = {
   id: true,
@@ -868,15 +869,8 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
     : []
   const itemByBadgeId = new Map(items.map((item) => [item.id, item]))
   const series = seriesRows.flatMap((row) => {
-    const candidates = visibleBadges.filter((badge) => (
-      badge.seriesId === row.id
-      && badge.isEnabled
-      && badge.isActive
-      && badge.countsTowardSeriesCompletion
-      && (badge.visibility !== 'HIDDEN' || ownedIds.has(badge.id))
-    ))
-    if (!candidates.length) return []
-    const collected = candidates.filter((badge) => ownedIds.has(badge.id)).length
+    const progress = getMuseumSeriesProgress(allBadges, row.id, ownedIds, row.CompletionRewardBadge?.id)
+    if (!progress) return []
     const rewardBadge = row.CompletionRewardBadge
     let reward: BadgeView | null = null
     if (rewardBadge) {
@@ -892,13 +886,9 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
       }
       else if (rewardBadge.visibility === 'HIDDEN') reward = hiddenBadgeView(rewardBadge)
     }
-    const total = candidates.length
     return [{
       series: seriesView(row),
-      collected,
-      total,
-      percentage: total ? Math.floor((collected / total) * 100) : 0,
-      completed: total > 0 && collected === total,
+      ...progress,
       reward,
     }]
   })

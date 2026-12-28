@@ -158,7 +158,8 @@ export type BadgeGallerySeriesView = {
   series: BadgeSeriesView
   collected: number
   total: number
-  percentage: number
+  /** Null when visible members are complete but the exact remaining progress is private. */
+  percentage: number | null
   completed: boolean
   reward: BadgeView | null
 }
