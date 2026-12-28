@@ -82,3 +82,37 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Actual browser recording, lazy playback and music lease
         run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts
+
+  voice-first-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: voice-isolated-ci
+          MYSQL_DATABASE: ecfc_voice_permission_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33439:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:voice-isolated-ci@127.0.0.1:33439/ecfc_voice_permission_qa?connection_limit=20&pool_timeout=15
+      VOICE_PERMISSION_MYSQL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - name: First activation and Beijing midnight under actual HTTP and worker traffic
+        run: pnpm exec tsx --test tests/voice-comment-first-live.mysql.integration.ts
