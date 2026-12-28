@@ -298,7 +298,7 @@ function DrawConfirmationModal({ drawCount, campaignComplete, cost, onCancel, on
   )
 }
 
-function RecycleAllConfirmationModal({ recyclableCount, recyclableTypeCount, rewardAmount, onCancel, onConfirm }: { recyclableCount: number; recyclableTypeCount: number; rewardAmount: number; onCancel: () => void; onConfirm: () => void }) {
+function RecycleAllConfirmationModal({ recyclableCount, recyclableTypeCount, rewardAmount, campaignTitle, onCancel, onConfirm }: { recyclableCount: number; recyclableTypeCount: number; rewardAmount: number; campaignTitle?: string; onCancel: () => void; onConfirm: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -330,7 +330,7 @@ function RecycleAllConfirmationModal({ recyclableCount, recyclableTypeCount, rew
     <div className="angel-gift-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel() }}>
       <div ref={dialogRef} className="angel-gift-result-modal angel-gift-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="angel-gift-recycle-confirm-title" aria-describedby="angel-gift-recycle-confirm-copy">
         <h2 id="angel-gift-recycle-confirm-title">确认一键回收</h2>
-        <p id="angel-gift-recycle-confirm-copy" className="angel-gift-confirm-copy">将回收本期全部 {recyclableCount} 枚余药，涉及 {recyclableTypeCount} 种勋章，共获得 {formatFee(rewardAmount)} 挂号费。</p>
+        <p id="angel-gift-recycle-confirm-copy" className="angel-gift-confirm-copy">{campaignTitle ? <>将回收「{campaignTitle}」全部 {recyclableCount} 枚余药，涉及 {recyclableTypeCount} 种勋章，共获得 {formatFee(rewardAmount)} 挂号费。</> : <>将回收本期全部 {recyclableCount} 枚余药，涉及 {recyclableTypeCount} 种勋章，共获得 {formatFee(rewardAmount)} 挂号费。</>}</p>
         <div className="angel-gift-modal-actions"><button ref={cancelRef} type="button" className="angel-gift-button secondary" onClick={onCancel}>暂不回收</button><button type="button" className="angel-gift-button primary" onClick={onConfirm}>确认全部回收</button></div>
       </div>
     </div>
@@ -410,7 +410,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
     {gestures.drag ? <div ref={gestures.ghost} className={cdStyles.deckGhost} data-deck-ghost="" aria-hidden="true"><CdDeckDisc prize={gestures.drag.disc} /></div> : null}
   </> : null
   const [recycleBusyByCampaign, setRecycleBusyByCampaign] = useState<Record<string, boolean>>({})
-  const [recycleAllConfirm, setRecycleAllConfirm] = useState(false)
+  const [recycleAllConfirm, setRecycleAllConfirm] = useState<string | null>(null)
   const [recycleSuccess, setRecycleSuccess] = useState('')
   const [historyBusy, setHistoryBusy] = useState(false)
   const [historyPage, setHistoryPage] = useState(1)
@@ -504,7 +504,13 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
   const pendingCampaignId = campaign?.status === 'SCHEDULED' ? undefined : campaign?.id
   const pendingUserId = user?.id
   const required = data.duplicate.required
-  const recycleBusy = Boolean(campaign && recycleBusyByCampaign[campaign.id])
+  const recycleBusy = Object.values(recycleBusyByCampaign).some(Boolean)
+  const duplicateArchive = data.duplicateArchive ?? []
+  const allDuplicateTotal = data.duplicate.total + duplicateArchive.reduce((total, round) => total + round.total, 0)
+  const publicCabinet = (campaign?.collection.visibleBadges ?? []).filter(badge => !badge.isHidden && !badge.isReward && badge.visibility === 'PUBLIC')
+  const publicOwnedCount = publicCabinet.filter(badge => badge.isOwned).length
+  const confirmedArchiveRound = duplicateArchive.find(round => round.campaignId === recycleAllConfirm)
+  const confirmRecycleData = recycleAllConfirm === campaign?.id ? data.duplicate : confirmedArchiveRound
   const canRecycle = Boolean(user && campaign?.duplicateRecycleEnabled && required && data.duplicate.total >= required && !recycleBusy)
   const canRecycleAll = Boolean(user && campaign?.duplicateRecycleEnabled && data.duplicate.recyclableCount > 0 && !recycleBusy)
   const status = campaign?.status || null
@@ -549,7 +555,11 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
   }, [pendingCampaignId, pendingUserId])
   const pendingDrawCount = campaign && status !== 'SCHEDULED' ? pendingDrawCounts[campaign.id] : undefined
 
-  function cacheAndApplyCampaignPage(campaignId: string, page: PharmacyPageData) {
+  function cacheAndApplyCampaignPage(campaignId: string, page: PharmacyPageData, preserveHistory = false) {
+    const cached = campaignDataCacheRef.current.get(campaignId)
+    if (preserveHistory && cached?.user?.id === page.user?.id && cached) {
+      page = { ...page, history: cached.history, historyHasMore: cached.historyHasMore }
+    }
     const balance = page.user?.balance
     if (balance !== undefined) {
       for (const [cachedId, cachedPage] of campaignDataCacheRef.current) {
@@ -577,18 +587,18 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
     setPendingDrawCounts((current) => ({ ...current, [pendingCampaignId]: stored.drawCount }))
   }, [pendingCampaignId, pendingUserId])
 
-  async function reloadPage(campaignId: string) {
+  async function reloadPage(campaignId: string, preserveHistory = false) {
     const query = `?campaignId=${encodeURIComponent(campaignId)}`
     const response = await fetch(`/api/angel-gift${query}`, { cache: 'no-store' })
     const payload = await response.json().catch(() => null) as { ok?: boolean; data?: PharmacyPageData; message?: string }
     if (!response.ok || !payload.ok || !payload.data) throw new Error(errorMessage(payload, '药房信息暂时无法刷新'))
-    if (payload.data.campaign?.id !== campaignId) throw new Error('返回的主题与当前选择不一致')
-    cacheAndApplyCampaignPage(campaignId, payload.data)
+    if (payload.data.campaign?.id !== campaignId || payload.data.user?.id !== data.user?.id) throw new Error('返回的主题或账号与当前选择不一致')
+    cacheAndApplyCampaignPage(campaignId, payload.data, preserveHistory)
     return payload.data
   }
 
   async function selectCampaign(campaignId: string) {
-    if (!campaignId || campaignId === selectedCampaignIdRef.current || campaignIsDrawing || drawInFlightByCampaignRef.current.size) return
+    if (!campaignId || campaignId === selectedCampaignIdRef.current || campaignIsDrawing || drawInFlightByCampaignRef.current.size || recycleBusy) return
     selectedCampaignIdRef.current = campaignId
     setSelectedCampaignId(campaignId)
     setError('')
@@ -598,7 +608,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
     setDrawConfirmation(null)
     setDrawConfirmationSubmitting(false)
     setCdPreview(null)
-    setRecycleAllConfirm(false)
+    setRecycleAllConfirm(null)
     setRecycleSuccess('')
     const requestId = ++selectionRequestRef.current
     setCampaignLoading(true)
@@ -849,9 +859,11 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
     }
   }
 
-  async function recycleAll() {
-    if (!campaign || !canRecycleAll) return
-    const campaignId = campaign.id
+  async function recycleAll(campaignId: string) {
+    if (!campaign || !user || recycleBusy || campaignIsDrawing || drawInFlightByCampaignRef.current.size) return
+    const selectedId = campaign.id
+    const historical = duplicateArchive.find(round => round.campaignId === campaignId)
+    if (campaignId === selectedId ? !canRecycleAll : !historical?.recycleEnabled || !historical.recyclableCount) return
     setRecycleBusyByCampaign((current) => ({ ...current, [campaignId]: true }))
     setError('')
     setRecycleSuccess('')
@@ -863,16 +875,21 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
       const payload = await response.json().catch(() => null) as { ok?: boolean; data?: { page?: PharmacyPageData | null; recycledCount?: number; rewardAmount?: number }; message?: string }
       if (!response.ok || !payload.ok) throw new Error(errorMessage(payload, '余药回收暂时无法完成'))
       recycleAllKeysByCampaignRef.current.delete(campaignId)
+      if (payload.data?.page?.user?.id && payload.data.page.user.id !== user.id) throw new Error('账号已切换，请刷新页面')
       if (payload.data?.page?.campaign?.id === campaignId) cacheAndApplyCampaignPage(campaignId, payload.data.page)
-      else { try { await reloadPage(campaignId) } catch (refreshError) { console.error('[angel-gift.recycle-all.refresh]', refreshError) } }
-      if (selectedCampaignIdRef.current === campaignId) {
-        setHistoryPage(1)
+      // A historical round may no longer be selectable. Refresh the viewed
+      // round, not the historical page, so balances and all inventory update.
+      if (campaignId !== selectedId || payload.data?.page?.campaign?.id !== campaignId) {
+        try { await reloadPage(selectedCampaignIdRef.current || selectedId, campaignId !== selectedId) } catch (refreshError) { console.error('[angel-gift.recycle-all.refresh]', refreshError) }
+      }
+      if (selectedCampaignIdRef.current === selectedId) {
+        if (campaignId === selectedId) setHistoryPage(1)
         setRecycleSuccess(payload.data?.recycledCount
           ? `已回收 ${payload.data.recycledCount} 枚余药，共获得 ${formatFee(payload.data.rewardAmount || 0)} 挂号费`
           : '暂无可回收余药')
       }
     } catch (caught) {
-      if (selectedCampaignIdRef.current === campaignId) setError(caught instanceof Error ? caught.message : '余药回收暂时无法完成')
+      if (selectedCampaignIdRef.current === selectedId) setError(caught instanceof Error ? caught.message : '余药回收暂时无法完成')
     } finally {
       setRecycleBusyByCampaign((current) => { const next = { ...current }; delete next[campaignId]; return next })
     }
@@ -916,7 +933,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
   }
 
   function canRequestDraw(drawCount: PharmacyDrawCount) {
-    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || campaignIsDrawing || drawInFlightByCampaignRef.current.has(campaign.id)) return false
+    if (!campaign || status === 'SCHEDULED' || !user || campaignLoading || campaignIsDrawing || recycleBusy || drawInFlightByCampaignRef.current.has(campaign.id)) return false
     if (pendingDrawCount !== undefined) return pendingDrawCount === drawCount
     return status === 'ACTIVE' && campaign.prizePoolValid && !isLimitReached && availableDraws >= drawCount
   }
@@ -1074,12 +1091,18 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
 
         </div><div className={styles.aside}>
         <section className="angel-gift-panel" aria-labelledby="angel-gift-cabinet-title">
-          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div></div>
+          <div className="angel-gift-panel-heading"><div><h2 id="angel-gift-cabinet-title">本期药柜</h2></div><strong aria-label="公开勋章收集进度">{publicOwnedCount} <em>/ {publicCabinet.length}</em></strong></div>
           <AngelGiftCdCabinet key={campaign.id} theme={cdTheme} title={campaign.title} prizes={cdCabinet} onDetails={setCdPreview} deck={deck} loadedBadgeId={loaded?.disc.badgeId} borrowedId={cdPreview?.cabinet ? cdPreview.prize.id : undefined} />
         </section>
 
         </div></div><div className={styles.details}>
-        <section className="angel-gift-panel angel-gift-duplicate-panel" aria-labelledby="angel-gift-duplicate-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-duplicate-title">余药</h2></div><strong>{data.duplicate.total} <em>/ {required || '—'}</em></strong></div><p>{campaign.duplicateRecycleEnabled && required ? data.duplicate.total < required ? `还差 ${required - data.duplicate.total} 份` : `已集齐 ${required} 份，可以回收。` : '本期未开启余药回收。'}</p>{data.duplicate.byBadge.length ? <div className="angel-gift-duplicate-items">{data.duplicate.byBadge.map((entry) => <span key={entry.badgeId} aria-label={entry.badgeName}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}×{entry.quantity}</span>)}</div> : null}<div className="angel-gift-recycle-all"><p>{data.duplicate.recyclableCount > 0 ? `共 ${data.duplicate.recyclableCount} 枚可回收 · 可获得 ${formatFee(data.duplicate.recyclableReward)} 挂号费` : '暂无可回收余药'}</p><button type="button" className="angel-gift-button primary" disabled={!canRecycleAll} onClick={() => setRecycleAllConfirm(true)}>{recycleBusy ? '回收中…' : '一键回收'}</button></div>{recycleSuccess ? <p className="angel-gift-recycle-success" role="status">{recycleSuccess}</p> : null}<button type="button" className="angel-gift-button secondary" disabled={!canRecycle} onClick={() => void recycle()}>{recycleBusy ? '回收中…' : required ? '回收余药' : '暂不回收'}</button></section>
+        <section className="angel-gift-panel angel-gift-duplicate-panel" aria-labelledby="angel-gift-duplicate-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-duplicate-title">余药</h2></div><strong aria-label="全部未回收余药">{allDuplicateTotal} <em>枚</em></strong></div><p><strong>本期 {data.duplicate.total}{required ? ' / ' + required : ' 枚'}</strong> · {campaign.duplicateRecycleEnabled && required ? data.duplicate.total < required ? `还差 ${required - data.duplicate.total} 份` : `已集齐 ${required} 份，可以回收。` : '本期未开启余药回收。'}</p>{data.duplicate.byBadge.length ? <div className="angel-gift-duplicate-items">{data.duplicate.byBadge.map((entry) => <span key={entry.badgeId} aria-label={entry.badgeName}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}×{entry.quantity}</span>)}</div> : null}<div className="angel-gift-recycle-all"><p>{data.duplicate.recyclableCount > 0 ? `共 ${data.duplicate.recyclableCount} 枚可回收 · 可获得 ${formatFee(data.duplicate.recyclableReward)} 挂号费` : '暂无可回收余药'}</p><button type="button" className="angel-gift-button primary" disabled={!canRecycleAll} onClick={() => setRecycleAllConfirm(campaign.id)}>{recycleBusy ? '回收中…' : '一键回收'}</button></div>{recycleSuccess ? <p className="angel-gift-recycle-success" role="status">{recycleSuccess}</p> : null}<button type="button" className="angel-gift-button secondary" disabled={!canRecycle} onClick={() => void recycle()}>{recycleBusy ? '回收中…' : required ? '回收余药' : '暂不回收'}</button>
+          {duplicateArchive.map(round => <div key={round.campaignId} className="angel-gift-duplicate-round">
+            <div className="angel-gift-duplicate-round-title"><strong>{round.title}</strong><span>{round.total} 枚</span></div>
+            <div className="angel-gift-duplicate-items">{round.byBadge.map(entry => <span key={entry.badgeId} aria-label={entry.badgeName}>{entry.imageUrl ? <Image src={entry.imageUrl} alt="" width={22} height={22} unoptimized /> : null}×{entry.quantity}</span>)}</div>
+            <div className="angel-gift-recycle-all"><p>{round.recycleEnabled ? round.recyclableCount > 0 ? `共 ${round.recyclableCount} 枚可回收 · 可获得 ${formatFee(round.recyclableReward)} 挂号费` : `还差 ${Math.max(0, (round.required ?? 0) - round.total)} 份` : round.unavailableReason}</p>{round.recycleEnabled ? <button type="button" className="angel-gift-button primary" disabled={!user || recycleBusy || campaignIsDrawing || !round.recyclableCount} onClick={() => setRecycleAllConfirm(round.campaignId)}>一键回收</button> : null}</div>
+          </div>)}
+        </section>
 
         {data.isAuthenticated ? <section className="angel-gift-panel angel-gift-history-panel" aria-labelledby="angel-gift-history-title"><div className="angel-gift-panel-heading"><div><h2 id="angel-gift-history-title">执药记录</h2></div></div>{data.history.length ? <div className="angel-gift-history-list">{data.history.map((item) => <div className="angel-gift-history-row" key={`${item.kind}-${item.id}`}><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time><span>{item.kind === 'DRAW' ? `−${item.drawCost || 0} 挂号费` : `余药 ×${item.quantity || 0}`}</span><strong aria-label={item.badgeName || undefined}>{item.badgeName ? (('isHiddenBadge' in item && item.isHiddenBadge === true) ? (item.isDuplicate ? '隐藏款 · 余药' : '隐藏款已收藏') : item.isDuplicate ? '余药' : '勋章已收录') : item.result || '—'}</strong>{item.kind === 'RECYCLE' ? <em>+{item.rewardAmount || 0} 挂号费</em> : null}</div>)}</div> : <p className="angel-gift-empty">还没有本期执药记录。</p>}{data.historyHasMore ? <button type="button" className="angel-gift-more-button" disabled={historyBusy} onClick={() => void loadMoreHistory()}>{historyBusy ? '加载中…' : '加载更多记录'}</button> : null}</section> : null}
       </div></> : campaignLoading ? <p className="angel-gift-campaign-loading" role="status" aria-live="polite">正在加载所选主题的奖池与参与记录…</p> : <>{upcomingPreview}<section className="angel-gift-empty-state"><h2>药房尚未开出本期处方</h2><p>当前暂无正在进行的主题，待开始主题仅作为下期预告展示。</p></section></>}
@@ -1087,7 +1110,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
       {cdPreview ? <CdPrizeDetails selection={cdPreview} reduced={reducedMotion}
         onClose={() => { gestures.cancel(); setCdPreview(null) }} deck={deck} overlay={deckSurface} loadedBadgeId={loaded?.disc.badgeId} /> : result && !phase ? null : deckSurface}
       {drawConfirmation ? <DrawConfirmationModal drawCount={drawConfirmation} campaignComplete={campaignComplete} cost={campaign?.drawCost || 0} onCancel={cancelDrawConfirmation} onConfirm={confirmDraw} /> : null}
-      {recycleAllConfirm ? <RecycleAllConfirmationModal recyclableCount={data.duplicate.recyclableCount} recyclableTypeCount={data.duplicate.recyclableTypeCount} rewardAmount={data.duplicate.recyclableReward} onCancel={() => setRecycleAllConfirm(false)} onConfirm={() => { setRecycleAllConfirm(false); void recycleAll() }} /> : null}
+      {recycleAllConfirm && confirmRecycleData ? <RecycleAllConfirmationModal recyclableCount={confirmRecycleData.recyclableCount} recyclableTypeCount={confirmRecycleData.recyclableTypeCount} rewardAmount={confirmRecycleData.recyclableReward} campaignTitle={confirmedArchiveRound?.title} onCancel={() => setRecycleAllConfirm(null)} onConfirm={() => { const target = recycleAllConfirm; setRecycleAllConfirm(null); void recycleAll(target) }} /> : null}
 
       {awardHost && awardId && cdDraw?.[0] ? createPortal(<CdPrizeArt prize={cdDraw[0]} play />, awardHost, awardId) : null}
       {result && campaign && cdDraw && !phase ? <ResultModal key={result[0].id} draws={result} cdDraws={cdDraw} duplicateTotal={data.duplicate.total}

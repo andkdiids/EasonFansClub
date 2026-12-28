@@ -22,6 +22,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const { projectPharmacyRankingBatch } = await import('../lib/pharmacy-ranking-projection')
   const { readyPharmacyRankingBatches } = await import('../lib/pharmacy-ranking-worker')
   const receiptRoute = await import('../app/api/angel-gift/draw-result/route')
+  const recycleAllRoute = await import('../app/api/angel-gift/recycle/all/route')
   const rankingRoute = await import('../app/api/angel-gift/ranking/route')
   const adminRankingRoute = await import('../app/api/admin/angel-gift/ranking/route')
   t.after(async () => { await prisma.$disconnect() })
@@ -42,8 +43,10 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
       const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
       const ranking = incoming.url?.startsWith('/api/angel-gift/ranking?') && incoming.method==='GET'
       const adminRanking=incoming.url?.startsWith('/api/admin/angel-gift/ranking?')&&incoming.method==='GET'
-      if (!adminRanking&&!ranking&&(!route || incoming.method !== 'POST')) { outgoing.writeHead(404).end(); return }
-      const response = adminRanking?await adminRankingRoute.GET(request):ranking?await rankingRoute.GET(request):await route!.POST(request)
+      const readCabinet = incoming.url?.startsWith('/api/angel-gift?') && incoming.method==='GET'
+      const recycleAll = incoming.url === '/api/angel-gift/recycle/all' && incoming.method === 'POST'
+      if (!adminRanking&&!ranking&&!readCabinet&&!recycleAll&&(!route || incoming.method !== 'POST')) { outgoing.writeHead(404).end(); return }
+      const response = adminRanking?await adminRankingRoute.GET(request):ranking?await rankingRoute.GET(request):readCabinet?await drawRoute.GET(request):recycleAll?await recycleAllRoute.POST(request):await route!.POST(request)
       if (headers.get('x-qa-drop-after-commit') === '1') {
         assert.equal(response.status, 200)
         dropped++
@@ -510,6 +513,62 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const recoveredArchive=await rankGet(collector.token,'scope=archive');assert.equal(recoveredArchive.body.data.completed,1);assert.equal(recoveredArchive.body.data.records[0].completionOrdinal,null);assert.equal(recoveredArchive.body.data.records[0].complete,true)
   const blackCollection=await rankGet(collector.token,'kind=BLACK&campaignId='+collectionRound.id)
   assert.equal(blackCollection.body.data.my.rank,2,'ordinary eligible BLACK results remain unchanged')
+  // Real cross-round inventory read and recycle, using a fresh account.
+  const cabinetOwner = await seed(), cabinetOther = await seed()
+  const cabinetPublic = await prisma.badge.create({data:{name:'Public cabinet QA',slug:'public-cabinet-qa',code:'PUBLIC_CABINET_QA'}})
+  const cabinetSecret = await prisma.badge.create({data:{name:'Hidden cabinet QA',slug:'hidden-cabinet-qa',code:'HIDDEN_CABINET_QA'}})
+  const cabinetCurrent = await prisma.pharmacyCampaign.create({data:{title:'Current inventory QA',status:'ACTIVE',drawCost:7,...window,duplicateRecycleEnabled:true,duplicateRecycleRequired:3,duplicateRecycleReward:27,PharmacyPrize:{create:[{type:'BADGE',badgeId:cabinetPublic.id,weight:50},{type:'BADGE',badgeId:cabinetSecret.id,weight:50,isHidden:true}]}}})
+  const cabinetPast = await prisma.pharmacyCampaign.create({data:{title:'Past inventory QA',status:'ENDED',drawCost:7,duplicateRecycleEnabled:true,duplicateRecycleRequired:2,duplicateRecycleReward:13,recycleAfterEndEnabled:true}})
+  const cabinetClosed = await prisma.pharmacyCampaign.create({data:{title:'Closed inventory QA',status:'ENDED',drawCost:7,duplicateRecycleEnabled:true,duplicateRecycleRequired:1,duplicateRecycleReward:99,recycleAfterEndEnabled:false}})
+  await prisma.userBadge.createMany({data:[cabinetPublic,cabinetSecret].map(badge=>({userId:cabinetOwner.id,badgeId:badge.id}))})
+  await prisma.pharmacyDuplicateInventory.createMany({data:[
+    {userId:cabinetOwner.id,campaignId:cabinetCurrent.id,sourceBadgeId:cabinetPublic.id,quantity:1},
+    {userId:cabinetOwner.id,campaignId:cabinetPast.id,sourceBadgeId:cabinetPublic.id,quantity:5},
+    {userId:cabinetOwner.id,campaignId:cabinetPast.id,sourceBadgeId:cabinetSecret.id,quantity:0},
+    {userId:cabinetOwner.id,campaignId:cabinetClosed.id,sourceBadgeId:cabinetSecret.id,quantity:3},
+    {userId:cabinetOther.id,campaignId:cabinetPast.id,sourceBadgeId:cabinetPublic.id,quantity:9},
+  ]})
+  const readCabinetPage=async(token?:string)=>{
+    const r=await fetch(origin+'/api/angel-gift?campaignId='+cabinetCurrent.id,{headers:token?{authorization:'Bearer '+token}:{}})
+    assert.equal(r.status,200);assert.match(r.headers.get('cache-control')||'',/private, no-store/)
+    return (await r.json()).data
+  }
+  const ownerCabinet=await readCabinetPage(cabinetOwner.token)
+  assert.equal(ownerCabinet.duplicate.total,1);assert.equal(ownerCabinet.duplicate.recyclableCount,0)
+  const pastEntry=ownerCabinet.duplicateArchive.find((x:{campaignId:string})=>x.campaignId===cabinetPast.id)
+  assert.equal(pastEntry.total,5);assert.equal(pastEntry.recyclableCount,4);assert.equal(pastEntry.recyclableReward,26)
+  assert.deepEqual(pastEntry.byBadge.map((x:{quantity:number})=>x.quantity),[5])
+  const closedEntry=ownerCabinet.duplicateArchive.find((x:{campaignId:string})=>x.campaignId===cabinetClosed.id)
+  assert.equal(closedEntry.total,3);assert.equal(closedEntry.recycleEnabled,false);assert.equal(closedEntry.recyclableReward,0)
+  const publicBadges=ownerCabinet.campaign.collection.visibleBadges.filter((x:{isHidden:boolean;isReward?:boolean;visibility:string})=>!x.isHidden&&!x.isReward&&x.visibility==='PUBLIC')
+  assert.equal(publicBadges.length,1);assert.equal(publicBadges[0].isOwned,true)
+  assert.equal(ownerCabinet.campaign.collection.collectionComplete,true)
+  const otherCabinet=await readCabinetPage(cabinetOther.token)
+  assert.equal(otherCabinet.duplicate.total,0);assert.deepEqual(otherCabinet.duplicateArchive.map((x:{total:number})=>x.total),[9])
+  assert.doesNotMatch(JSON.stringify(otherCabinet),/Hidden cabinet QA|Closed inventory QA/)
+  // The raw socket fixture bypasses Next request-scoped Cookies. Check the
+  // anonymous production projection directly, and still exercise invalid bearer
+  // rejection via the real HTTP route (both authenticated owners tested above).
+  const { getPharmacyPageData } = await import('../lib/pharmacy')
+  assert.deepEqual((await getPharmacyPageData(null,cabinetCurrent.id)).duplicateArchive,[])
+  assert.equal((await fetch(origin+'/api/angel-gift?campaignId='+cabinetCurrent.id,{headers:{authorization:'Bearer invalid-token'}})).status,401)
+  const recycleRequest=async(campaignId:string,key:string)=>{
+    const r=await fetch(origin+'/api/angel-gift/recycle/all',{method:'POST',headers:{authorization:'Bearer '+cabinetOwner.token,'content-type':'application/json'},body:JSON.stringify({campaignId,idempotencyKey:key})})
+    return {status:r.status,data:(await r.json()).data}
+  }
+  const beforeRecycle=(await prisma.user.findUniqueOrThrow({where:{id:cabinetOwner.id}})).points
+  const denied=await recycleRequest(cabinetClosed.id,randomUUID());assert.notEqual(denied.status,200)
+  const historicalRecycleKey=randomUUID()
+  const accepted=await recycleRequest(cabinetPast.id,historicalRecycleKey);assert.equal(accepted.status,200);assert.equal(accepted.data.recycledCount,4);assert.equal(accepted.data.rewardAmount,26)
+  const repeated=await recycleRequest(cabinetPast.id,historicalRecycleKey);assert.equal(repeated.status,200);assert.equal(repeated.data.duplicateRequest,true)
+  const refreshed=await readCabinetPage(cabinetOwner.token)
+  assert.equal(refreshed.duplicate.total,1)
+  assert.equal(refreshed.duplicateArchive.find((x:{campaignId:string})=>x.campaignId===cabinetPast.id).total,1)
+  assert.equal(refreshed.duplicateArchive.find((x:{campaignId:string})=>x.campaignId===cabinetClosed.id).total,3)
+  assert.equal((await prisma.user.findUniqueOrThrow({where:{id:cabinetOwner.id}})).points,beforeRecycle+26)
+  assert.equal((await readCabinetPage(cabinetOther.token)).duplicateArchive[0].total,9)
+  console.log('REAL_PHARMACY_CROSS_ROUND_INVENTORY_AND_RECYCLE=PASS')
+
   // Matched isolated HTTP load, not a production benchmark. The same 16 synthetic accounts,
   // point-only pool, committed single draws, and request transport are used in both arms.
   const perfUsers=await Promise.all(Array.from({length:16},()=>seed()))

@@ -23,6 +23,15 @@ const upcomingCampaign={...campaign,id:'scheduled-round',title:'Recording Sessio
 const baseline = {campaign,upcomingCampaign,campaignOptions:[{...campaign,availability:'AVAILABLE',remainingDraws:12}],isAuthenticated:true,
   user:{id:'test-account',balance:100,todayCount:0,totalCount:0},history:[],historyHasMore:true,
   duplicate:{total:0,required:null,byBadge:[],recyclableCount:0,recyclableTypeCount:0,recyclableReward:0}}
+const archiveFixture={...baseline,campaign:{...campaign,duplicateRecycleEnabled:true,collection:{collectionComplete:true,visibleBadges:[
+  {id:'public',isOwned:true,isHidden:false,visibility:'PUBLIC'},
+  {id:'public-two',isOwned:false,isHidden:false,visibility:'PUBLIC'},
+  {id:'hidden-earned',isOwned:true,isHidden:true,visibility:'PUBLIC'},
+  {id:'collection-reward',isOwned:true,isHidden:true,isReward:true,visibility:'PUBLIC'},
+]}},duplicate:{total:1,required:3,recyclableCount:0,recyclableTypeCount:0,recyclableReward:0,byBadge:[{badgeId:'public',badgeName:'本期勋章',quantity:1,imageUrl:null}]},duplicateArchive:[
+  {campaignId:'old-round',title:'历期药柜',total:5,required:2,recycleEnabled:true,unavailableReason:null,recyclableCount:4,recyclableReward:26,recyclableTypeCount:1,byBadge:[{badgeId:'old-badge',badgeName:'历期勋章',quantity:5,imageUrl:null}]},
+  {campaignId:'closed-round',title:'回收已结束期',total:3,required:null,recycleEnabled:false,unavailableReason:'主题结束后不再回收余药',recyclableCount:0,recyclableReward:0,recyclableTypeCount:0,byBadge:[{badgeId:'closed-badge',badgeName:'已截止勋章',quantity:3,imageUrl:null}]},
+]}
 const secondRound={...campaign,id:'round-two',title:'隔离环境 · 第二主题'}
 const thirdRound={...campaign,id:'round-three',title:'隔离环境 · 第三主题'}
 const altOptions=[...baseline.campaignOptions,{...secondRound,availability:'AVAILABLE'},{...thirdRound,availability:'AVAILABLE'}]
@@ -37,7 +46,7 @@ async function loadBundle(base?:string):Promise<Bundle>{
   const crowded={...baseline,campaign:{...campaign,cabinet:[...campaign.cabinet,...Array.from({length:16},(_,i)=>({...publicBadge,id:'extra-'+i,name:'测试款 '+(i+1)}))]}}
   const target=resolve('components/AngelGiftClient.tsx')
   const result=await esbuild.build({
-    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={location.search.includes('crowded')?"+JSON.stringify(crowded)+":location.search.includes('multi')?"+JSON.stringify({...baseline,campaignOptions:altOptions})+":"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={location.search.includes('archive')?"+JSON.stringify(archiveFixture)+":location.search.includes('crowded')?"+JSON.stringify(crowded)+":location.search.includes('multi')?"+JSON.stringify({...baseline,campaignOptions:altOptions})+":"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
@@ -278,4 +287,67 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
     }finally{await browser.close()}
   }
   if(evidence)await writeFile(join(evidence,'layout.json'),JSON.stringify(measurements,null,2))
+})
+
+test('public cabinet count and all outstanding rounds use original round-bound recycle', {skip:!qa,timeout:120000}, async()=>{
+  const bundle=await loadBundle(), css=await loadCss()
+  for(const engine of [chromium,webkit]){
+    const browser=await engine.launch()
+    try {
+      for(const width of [390,1280]){
+        const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'})
+        const page=await context.newPage()
+        let posted=0
+        const refreshed={...archiveFixture,user:{...archiveFixture.user,balance:126},duplicateArchive:[{...archiveFixture.duplicateArchive[0],total:1,recyclableCount:0,recyclableReward:0,recyclableTypeCount:0,byBadge:[{...archiveFixture.duplicateArchive[0].byBadge[0],quantity:1}]},archiveFixture.duplicateArchive[1]]}
+        await context.route(origin+'/**',async r=>{
+          const path=new URL(r.request().url()).pathname
+          if(path==='/app.js')return r.fulfill({contentType:'application/javascript',body:bundle.js})
+          if(path==='/app.css')return r.fulfill({contentType:'text/css',body:css+'\n'+bundle.css})
+          if(path==='/api/angel-gift/recycle/all'){
+            posted++
+            assert.equal(r.request().postDataJSON().campaignId,'old-round')
+            assert.ok(r.request().postDataJSON().idempotencyKey)
+            return r.fulfill({json:{ok:true,data:{recycledCount:4,rewardAmount:26,page:null}}})
+          }
+          if(path==='/api/angel-gift/history')return r.fulfill({json:{ok:true,data:{items:[{kind:'DRAW',id:'history-keep',createdAt:when,drawCost:7,result:'旧页验收记录'}],hasMore:false}}})
+          if(path==='/api/angel-gift'&&r.request().method()==='GET'){
+            assert.equal(new URL(r.request().url()).searchParams.get('campaignId'),'round')
+            return r.fulfill({json:{ok:true,data:refreshed}})
+          }
+          if(path.endsWith('.svg'))return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90"><circle cx="45" cy="45" r="40" fill="#bb9455"/></svg>'})
+          if(path.startsWith('/api/'))return r.fulfill({status:404,json:{}})
+          return r.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><main id="root"></main><script src="/app.js"></script></body></html>'})
+        })
+        await page.goto(origin+'/?archive')
+        const cabinet=page.locator('[aria-label="公开勋章收集进度"]')
+        await cabinet.waitFor()
+        assert.match(await cabinet.innerText(),/1\s*\/\s*2/)
+        const total=page.locator('[aria-label="全部未回收余药"]')
+        assert.match(await total.innerText(),/9/)
+        const history=page.locator('.angel-gift-duplicate-round').filter({hasText:'历期药柜'})
+        const closed=page.locator('.angel-gift-duplicate-round').filter({hasText:'回收已结束期'})
+        assert.match(await history.innerText(),/5 枚/)
+        assert.match(await closed.innerText(),/主题结束后不再回收余药/)
+        assert.equal(await closed.getByRole('button').count(),0)
+        assert.equal(await page.locator('.angel-gift-recycle-all').first().getByRole('button').isDisabled(),true)
+        await page.getByRole('button',{name:'加载更多记录'}).click()
+        await page.getByText('旧页验收记录',{exact:true}).waitFor()
+        await history.getByRole('button',{name:'一键回收'}).click()
+        assert.match(await page.getByRole('dialog').innerText(),/历期药柜[\s\S]*4 枚余药[\s\S]*26 挂号费/)
+        await page.getByRole('button',{name:'暂不回收'}).click()
+        assert.equal(posted,0)
+        await history.getByRole('button',{name:'一键回收'}).click()
+        await page.getByRole('button',{name:'确认全部回收'}).click()
+        await page.getByText('已回收 4 枚余药，共获得 26 挂号费').waitFor()
+        assert.match(await total.innerText(),/5/)
+        assert.equal(posted,1)
+        assert.equal(await page.getByText('旧页验收记录',{exact:true}).count(),1)
+        assert.equal(await history.getByRole('button').isDisabled(),true)
+        const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)
+        assert.ok(overflow<=1)
+        if(evidence){await mkdir(evidence,{recursive:true});await page.locator('.angel-gift-duplicate-panel').screenshot({path:join(evidence,'archive-'+engine.name()+'-'+width+'.png')})}
+        await context.close()
+      }
+    }finally{await browser.close()}
+  }
 })
