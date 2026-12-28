@@ -1376,16 +1376,21 @@ button.checkin-history-day-cell:hover { border-color:var(--primary); background:
   .post-reply-bottom-sheet .post-reply-form textarea { width:100%; max-width:100%; min-width:0; box-sizing:border-box; }
   .post-reply-bottom-sheet .post-reply-form label > span { display:none; }
   .post-reply-bottom-sheet .post-reply-form label > .relative { margin-top:0; }
-  .post-reply-bottom-sheet .post-reply-form textarea { min-height:104px; max-height:32dvh; resize:vertical; border-color:var(--border); border-radius:12px; color:var(--foreground); background:var(--surface-subtle); }
+  .post-reply-bottom-sheet .post-reply-form textarea { min-height:84px; max-height:32dvh; resize:vertical; border-color:var(--border); border-radius:12px; color:var(--foreground); background:var(--surface-subtle); }
   .post-reply-bottom-sheet .post-reply-form .mt-3 { max-width:100%; min-width:0; box-sizing:border-box; margin-top:10px; }
   .post-reply-bottom-sheet .post-reply-form > .relative.mt-3 { display:flex; width:100%; max-width:100%; min-width:0; box-sizing:border-box; flex-wrap:wrap; align-items:center; justify-content:space-between; }
   .post-reply-bottom-sheet .post-reply-form > .relative.mt-3 > div { min-width:0; max-width:100%; }
-  .post-reply-bottom-sheet .post-reply-form button[type='submit'] { max-width:100%; min-height:44px; box-sizing:border-box; flex:none; padding-inline:18px; }
+  .post-reply-bottom-sheet .post-reply-form button[type='submit'] { max-width:100%; min-height:44px; box-sizing:border-box; flex:none; padding-inline:12px; }
   .post-reply-bottom-sheet .post-reply-form { max-width:100vw; padding-bottom:max(16px,env(safe-area-inset-bottom,0px)); }
   .post-reply-bottom-sheet .post-reply-form > .mt-3 > .post-content-image-uploader,
   .post-reply-bottom-sheet .post-content-image-uploader,
   .post-reply-bottom-sheet .post-content-image-uploader-trigger { width:100%; max-width:100%; min-width:0; box-sizing:border-box; }
   .post-reply-bottom-sheet .post-content-image-uploader-trigger { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .post-reply-bottom-sheet .post-content-image-uploader > div:first-child { flex-wrap:nowrap; }
+  .post-reply-bottom-sheet .post-content-image-uploader > div:first-child > :is(label,button) { width:auto; min-height:40px; flex:1 1 0; justify-content:center; padding-inline:8px; font-size:13px; }
+  .post-reply-bottom-sheet .reply-composer-toolbar { gap:6px; }
+  .post-reply-bottom-sheet .reply-composer-toolbar > :is(button,span) { flex-shrink:0; }
+  .post-reply-bottom-sheet .voice-comment-panel { flex:0 0 100%; }
   .post-reply-bottom-sheet .post-reply-form textarea:focus { outline:0; box-shadow:inset 0 0 0 2px var(--primary) !important; }
   /* Reply's existing sticker picker is anchored to the toolbar. Lift it into
      the viewport while the sheet is open so the sheet's scroll container

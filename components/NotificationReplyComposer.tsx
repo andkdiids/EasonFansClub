@@ -144,7 +144,7 @@ export function NotificationReplyComposer({
       {rich&&!voiceState.ready&&!voiceState.busy ? <div className="mt-2 min-w-0 max-w-full"><ContentImageUploader gifUploadEndpoint={postId?'/api/posts/'+encodeURIComponent(postId)+'/replies':undefined} value={imageUrls} onChange={setImageUrls} onUploadStateChange={setImageUploadState} /></div> : null}
 
       <div className="relative mt-2 flex w-full min-w-0 max-w-full flex-wrap items-center justify-between gap-2">
-        <div className={'flex min-w-0 items-center gap-2'+(voiceState.open?' w-full flex-wrap':'')}>
+        <div className="contents">
           {rich ? (
             <button
               type="button"
@@ -168,7 +168,7 @@ export function NotificationReplyComposer({
           )}
           {rich&&postId?<VoiceCommentComposer ref={voiceRef} postId={postId} nested={Boolean(parentId)} hasText={Boolean(content.trim())} disabled={isDisabled} blocked={Boolean(imageUrls.length||pendingSticker||imageUploadState.blocked)} onStateChange={setVoiceState}/>:null}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           <ReplyLengthCounter value={content} maxLength={maxLength} />
           <button type="button" onClick={onCancel} className="min-h-9 rounded-sm border border-sky-100 px-3 text-xs font-black text-slate-600">取消</button>
           <button
