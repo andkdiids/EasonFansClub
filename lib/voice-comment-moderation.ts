@@ -8,7 +8,7 @@ import {getCosObject} from '@/lib/tencent-cos'
 import {isVoiceIdentifier,resolveVoicePlayback,VoiceResourceError} from '@/lib/voice-comment-resource'
 type Db=Prisma.TransactionClient
 type Actor={id:string;role:string}
-const txOpts={timeout:20_000,maxWait:5_000},DAY=86_400_000,PREVIEW_MS=180_000
+const txOpts={isolationLevel:'ReadCommitted' as const,timeout:20_000,maxWait:5_000},DAY=86_400_000,PREVIEW_MS=180_000
 export const voiceReportReasons=['ABUSE','SEXUAL','SPAM','HARASSMENT','PRIVACY','OTHER'] as const
 const limitedText=(value:unknown,max:number)=>typeof value==='string'?value.trim().slice(0,max):''
 function reviewError(code:string,status=409):never{throw new VoiceResourceError(code,status)}

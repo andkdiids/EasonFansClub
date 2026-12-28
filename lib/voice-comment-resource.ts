@@ -14,7 +14,7 @@ const digest=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('h
 type Db=Prisma.TransactionClient
 export class VoiceResourceError extends Error{constructor(readonly code:string,readonly status=400){super(code);this.name='VoiceResourceError'}}
 export type VoiceMetadata={resourceId:string;durationMs:number;waveform:number[];hasAudibleSignal:boolean}
-const txOptions={maxWait:3000,timeout:20_000}
+const txOptions={isolationLevel:'ReadCommitted' as const,maxWait:3000,timeout:20_000}
 const uploadSlots={active:0,owners:new Set<string>()}
 export function acquireVoiceUploadSlot(owner:string){
  if(uploadSlots.active>=2||uploadSlots.owners.has(owner))throw new VoiceResourceError('VOICE_UPLOAD_BUSY',429)

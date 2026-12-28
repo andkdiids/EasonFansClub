@@ -52,9 +52,14 @@ function disabledView(config:VoiceConfig):View{return {enabled:false,registeredD
  * Lock the immutable internal user ID before checking sanctions and writing derived state.
  * Neither original CheckIn nor original task completion/reward is mutated. */
 export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,now=new Date(),mode:'view'|'send'='view'):Promise<View>{
+ // Keep permission reads under the immutable account lock. In MySQL a
+ // repeatable-read snapshot opened before the lock can still see pre-launch
+ // evidence after another tab or worker commits its first checkpoint.
+ // Voice transaction owners use ReadCommitted; ordinary text keeps its policy.
+ if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||process.env.VOICE_COMMENT_RELEASE_READY!=='1')return disabledView(await readVoiceCommentConfig(tx))
+ await tx.$queryRaw`SELECT id FROM User WHERE id=${userId} FOR UPDATE`
  const config=await readVoiceCommentConfig(tx)
  if(!config.enabled||!config.activatedAt)return disabledView(config)
- await tx.$queryRaw`SELECT id FROM User WHERE id=${userId} FOR UPDATE`
  const user=await tx.user.findUnique({where:{id:userId},select:{id:true,uid:true,createdAt:true,role:true,status:true,isDeleted:true}})
  if(!user)throw new VoicePermissionError('VOICE_ACCOUNT_UNKNOWN',401)
  const rules=voiceRules(config.policy,true),today=getBeijingDateKey(now)
@@ -139,7 +144,7 @@ export async function reconcileVoicePermissionInTransaction(tx:Db,userId:string,
   dailyTaskStreak:streak,taskStreakExact:exact,advancedEverEarned:activity.everEarned,advancedActive:activity.active&&!syncing,unrepairedDays:activity.unrepairedDays,recoveryRequired:result.required,recoveryProgress:activity.recoveryProgress,recoveryRemaining:result.remaining,syncing,historyEvidence:data.historyEvidence,
   penalty:penalty?{permanent:penalty.permanent,startsAt:penalty.startsAt.toISOString(),endsAt:penalty.endsAt?.toISOString()??null,effectiveViolationCount:penalty.confirmedCount,active:true,reason:penaltyReason}:null,globallyBlocked,adminExempt:admin,stages:config.policy.stages,firstAdvancedDays:rules.firstAdvancedDays,nestedReplyEnabled:config.policy.nestedReplyEnabled,textWithVoiceEnabled:config.policy.textWithVoiceEnabled,audioMaxBytes:config.policy.audioMaxBytes,transcriptionEnabled:config.policy.transcriptionEnabled,policyVersion:config.version}
 }
-export async function readOwnVoicePermission(userId:string,now=new Date()){return prisma.$transaction(tx=>reconcileVoicePermissionInTransaction(tx,userId,now),{maxWait:3000,timeout:15_000})}
+export async function readOwnVoicePermission(userId:string,now=new Date()){return prisma.$transaction(tx=>reconcileVoicePermissionInTransaction(tx,userId,now),{isolationLevel:'ReadCommitted',maxWait:3000,timeout:15_000})}
 export async function requireVoiceCommentInTransaction(tx:Db,userId:string,actualDurationMs:number,options:{nested:boolean;hasText:boolean},now=new Date()){
  const permission=await reconcileVoicePermissionInTransaction(tx,userId,now,'send')
  if(!permission.enabled)throw new VoicePermissionError('VOICE_COMMENT_DISABLED',404)

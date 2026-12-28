@@ -445,7 +445,7 @@ export async function POST(request: Request, { params }: Params) {
       await completeTask(tx, { userId: post.authorId, taskCode: 'FIRST_RECEIVED_COMMENT', periodKey: 'ALL', sourceEventId: createdReply.id })
     }
     return { createdReply, topicSubmission, floorNumber, voice:prepared?.voice??null, rewardPoints: communityReward.commenterRewardPoints, weeklyMilestoneRewards: weeklyMilestones.rewards, points: weeklyMilestones.balance, notificationRecipientIds: [...requestedMentions.map((mention) => mention.userId), ...(replyRecipientId !== user.id && !allowedMentionIds.has(replyRecipientId) ? [replyRecipientId] : [])] }
-  }, { timeout: 15_000, maxWait: 5_000 }).catch((error: unknown) => {
+  }, { ...(voiceResourceId ? { isolationLevel: 'ReadCommitted' as const } : {}), timeout: 15_000, maxWait: 5_000 }).catch((error: unknown) => {
     if(error instanceof VoiceResourceError||error instanceof VoicePermissionError)return {voiceError:error.code,voiceStatus:error.status}
     if (isStickerSendUnavailable(error)) return { stickerUnavailable: true as const }
     throw error

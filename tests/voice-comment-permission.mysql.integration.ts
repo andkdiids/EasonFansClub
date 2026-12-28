@@ -163,8 +163,10 @@ test('isolated MySQL/HTTP voice permission: existing actual growth facts, closed
  const commentUrl=origin+'/api/posts/'+post.id+'/replies'
  const send=(bearer:string,body:unknown)=>fetch(commentUrl,{method:'POST',headers:{authorization:'Bearer '+bearer,'content-type':'application/json',origin},body:JSON.stringify(body)})
  const forbidden=await send(token,{content:'',voiceResourceId:uploaded.resourceId});assert.equal(forbidden.status,404)
- const first=await send(bToken,{content:'',voiceResourceId:uploaded.resourceId});assert.equal(first.status,201,await first.clone().text())
- const created=await first.json();assert.equal(created.reply.voice.resourceId,uploaded.resourceId);assert.equal(created.reply.content,'')
+ const [sendOne,sendTwo]=await Promise.all([send(bToken,{content:'',voiceResourceId:uploaded.resourceId}),send(bToken,{content:'',voiceResourceId:uploaded.resourceId}),readOwnVoicePermission(b.id)])
+ const firstTwo=[sendOne,sendTwo];assert.deepEqual(firstTwo.map(r=>r.status).sort(),[200,201])
+ const first=firstTwo.find(r=>r.status===201)!,racedReplay=firstTwo.find(r=>r.status===200)!
+ const created=await first.json();assert.equal((await racedReplay.json()).reply.id,created.reply.id);assert.equal(created.reply.voice.resourceId,uploaded.resourceId);assert.equal(created.reply.content,'')
  const originalReply=await prisma.reply.findUniqueOrThrow({where:{id:created.reply.id}});assert.equal(originalReply.content,'')
  const ledgerAfter=await snapshot(b.id)
  const duplicate=await send(bToken,{content:'',voiceResourceId:uploaded.resourceId});assert.equal(duplicate.status,200,await duplicate.clone().text());assert.equal((await duplicate.json()).reply.id,created.reply.id)
