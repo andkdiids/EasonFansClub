@@ -546,7 +546,12 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const otherCabinet=await readCabinetPage(cabinetOther.token)
   assert.equal(otherCabinet.duplicate.total,0);assert.deepEqual(otherCabinet.duplicateArchive.map((x:{total:number})=>x.total),[9])
   assert.doesNotMatch(JSON.stringify(otherCabinet),/Hidden cabinet QA|Closed inventory QA/)
-  assert.deepEqual((await readCabinetPage()).duplicateArchive,[])
+  // The raw socket fixture bypasses Next request-scoped Cookies. Check the
+  // anonymous production projection directly, and still exercise invalid bearer
+  // rejection via the real HTTP route (both authenticated owners tested above).
+  const { getPharmacyPageData } = await import('../lib/pharmacy')
+  assert.deepEqual((await getPharmacyPageData(null,cabinetCurrent.id)).duplicateArchive,[])
+  assert.equal((await fetch(origin+'/api/angel-gift?campaignId='+cabinetCurrent.id,{headers:{authorization:'Bearer invalid-token'}})).status,401)
   const recycleRequest=async(campaignId:string,key:string)=>{
     const r=await fetch(origin+'/api/angel-gift/recycle/all',{method:'POST',headers:{authorization:'Bearer '+cabinetOwner.token,'content-type':'application/json'},body:JSON.stringify({campaignId,idempotencyKey:key})})
     return {status:r.status,data:(await r.json()).data}
