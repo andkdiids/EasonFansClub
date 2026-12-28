@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'lib/voice-comment*.ts'
+      - 'lib/voice-chameleon*.ts'
+      - 'tests/voice-chameleon*'
+      - 'prisma/migrations/*voice_chameleon*/**'
       - 'app/api/voice-comment/**'
       - 'app/api/admin/voice-comments/**'
       - 'lib/admin-permission-config.ts'
@@ -67,6 +70,7 @@ jobs:
       VOICE_COMMENT_BROWSER_QA: '1'
       VOICE_COMMENT_COMPACT_QA: '1'
       VOICE_COMMENT_PLAYER_QA: '1'
+      VOICE_CHAMELEON_BROWSER_QA: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,7 +87,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Actual browser recording, lazy playback and music lease
-        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts tests/voice-comment-compact-browser.test.ts tests/voice-comment-player-compact-browser.test.ts
+        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts tests/voice-comment-compact-browser.test.ts tests/voice-comment-player-compact-browser.test.ts tests/voice-chameleon-browser.test.ts tests/voice-chameleon-dsp.test.ts
 
   voice-first-live:
     runs-on: ubuntu-latest

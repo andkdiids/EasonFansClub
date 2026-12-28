@@ -6,6 +6,7 @@ import { readOwnVoicePermission,reconcileVoicePermissionInTransaction,requireVoi
 import { normalizeVoiceCommentAudio,VoiceAudioError } from '@/lib/voice-comment-audio'
 import { uploadPrivateSiteImage } from '@/lib/site-media-storage'
 import { getCosObject } from '@/lib/tencent-cos'
+import {assertChameleonRenderedDuration,chameleonInputLimit,requireChameleonSelection,type ChameleonSelection,ChameleonError} from '@/lib/voice-chameleon-server'
 
 const LEASE_MS=180_000,STAGED_MS=24*60*60_000,MAX_STAGED=5
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/
@@ -13,7 +14,7 @@ export const isVoiceIdentifier=(value:unknown):value is string=>typeof value==='
 const digest=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex')
 type Db=Prisma.TransactionClient
 export class VoiceResourceError extends Error{constructor(readonly code:string,readonly status=400){super(code);this.name='VoiceResourceError'}}
-export type VoiceMetadata={resourceId:string;durationMs:number;waveform:number[];hasAudibleSignal:boolean}
+export type VoiceMetadata={resourceId:string;durationMs:number;waveform:number[];hasAudibleSignal:boolean;effect?:{id:string;version:number;name:string}}
 const txOptions={isolationLevel:'ReadCommitted' as const,maxWait:3000,timeout:20_000}
 const uploadSlots={active:0,owners:new Set<string>()}
 export function acquireVoiceUploadSlot(owner:string){
@@ -33,9 +34,9 @@ export async function readVoiceBody(request:Request,limit:number):Promise<Buffer
  if(!size)throw new VoiceResourceError('VOICE_AUDIO_EMPTY')
  return Buffer.concat(chunks,size)
 }
-function metadata(row:Pick<VoiceCommentResource,'id'|'durationMs'|'waveform'|'hasAudibleSignal'>):VoiceMetadata{
+function metadata(row:Pick<VoiceCommentResource,'id'|'durationMs'|'waveform'|'hasAudibleSignal'|'chameleonEffectId'|'chameleonEffectVersion'|'chameleonEffectName'>):VoiceMetadata{
  if(!row.durationMs||!Array.isArray(row.waveform)||row.waveform.length!==80||!row.waveform.every(x=>typeof x==='number'&&Number.isInteger(x)&&x>=0&&x<=255))throw new VoiceResourceError('VOICE_RESOURCE_METADATA_INVALID',503)
- return {resourceId:row.id,durationMs:row.durationMs,waveform:row.waveform as number[],hasAudibleSignal:Boolean(row.hasAudibleSignal)}
+ return {resourceId:row.id,durationMs:row.durationMs,waveform:row.waveform as number[],hasAudibleSignal:Boolean(row.hasAudibleSignal),...(row.chameleonEffectId&&row.chameleonEffectVersion&&row.chameleonEffectName?{effect:{id:row.chameleonEffectId,version:row.chameleonEffectVersion,name:row.chameleonEffectName}}:{})}
 }
 async function lockUploadScope(tx:Db,ownerId:string,postId:string,now:Date){
  await tx.$queryRaw`SELECT id FROM Post WHERE id=${postId} FOR UPDATE`
@@ -53,18 +54,20 @@ export async function voiceUploadPermission(ownerId:string){
  * an immutable private key; an expired attempt can never publish over a newer one. */
 type VoiceObjectStorage={put:(key:string,bytes:Buffer,contentType:string)=>Promise<unknown>;get:(key:string)=>Promise<Buffer>}
 const privateVoiceObjectStorage:VoiceObjectStorage={put:(key,bytes,contentType)=>uploadPrivateSiteImage({key,body:bytes,contentType,timeoutMs:12_000,hardTimeout:true}),get:key=>getCosObject(key,12_000)}
-export async function uploadVoiceComment(input:{ownerId:string;postId:string;requestKey:string;mime:string;source:Buffer},storage:VoiceObjectStorage=privateVoiceObjectStorage):Promise<VoiceMetadata>{
- const {ownerId,postId,requestKey,source}=input,mime=input.mime.toLowerCase().split(';')[0].trim(),sourceSha256=digest(source)
+export async function uploadVoiceComment(input:{ownerId:string;postId:string;requestKey:string;mime:string;source:Buffer;chameleon?:ChameleonSelection|null},storage:VoiceObjectStorage=privateVoiceObjectStorage):Promise<VoiceMetadata>{
+ const {ownerId,postId,requestKey,source}=input,selection=input.chameleon??null,mime=input.mime.toLowerCase().split(';')[0].trim(),sourceSha256=digest(source)
  if(!isVoiceIdentifier(postId)||!isVoiceIdentifier(requestKey)||!mime||mime.length>100)throw new VoiceResourceError('VOICE_UPLOAD_REQUEST_INVALID')
  const reservation=await prisma.$transaction(async tx=>{
   const now=new Date();await lockUploadScope(tx,ownerId,postId,now)
   const permission=await reconcileVoicePermissionInTransaction(tx,ownerId,now,'send')
   if(!permission.enabled)throw new VoicePermissionError('VOICE_COMMENT_DISABLED',404)
   if(!permission.seconds)throw new VoicePermissionError('VOICE_COMMENT_NOT_PERMITTED')
-  if(source.length>permission.audioMaxBytes)throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)
+  const chosen=selection?await requireChameleonSelection(tx,selection,permission,true):null
+  const inputMaxBytes=chameleonInputLimit(permission,selection,mime)
+  if(source.length>inputMaxBytes)throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)
   let row=await tx.voiceCommentResource.findUnique({where:{ownerId_clientRequestKey:{ownerId,clientRequestKey:requestKey}}})
   if(row){
-   if(row.postId!==postId||row.sourceSha256!==sourceSha256||row.sourceBytes!==source.length||row.sourceMime!==mime)throw new VoiceResourceError('VOICE_UPLOAD_REQUEST_CONFLICT',409)
+   if(row.postId!==postId||row.sourceSha256!==sourceSha256||row.sourceBytes!==source.length||row.sourceMime!==mime||row.chameleonEffectId!==(selection?.effectId??null)||row.chameleonEffectVersion!==(selection?.effectVersion??null)||row.chameleonSourceMs!==(selection?.sourceMs??null))throw new VoiceResourceError('VOICE_UPLOAD_REQUEST_CONFLICT',409)
    if(row.state==='ATTACHED'&&row.replyId&&row.originalReplyId===row.replyId)return {existing:metadata(row)} as const
    if(row.state==='READY'&&row.expiresAt&&row.expiresAt>now)return {existing:metadata(row)} as const
    if(!['STAGED','FAILED','READY'].includes(row.state)||row.publicRevokedAt)throw new VoiceResourceError('VOICE_RESOURCE_UNAVAILABLE',409)
@@ -76,18 +79,20 @@ export async function uploadVoiceComment(input:{ownerId:string;postId:string;req
   }else{
    const active=await tx.voiceCommentResource.count({where:{ownerId,state:{in:['STAGED','READY']},expiresAt:{gt:now}}})
    if(active>=MAX_STAGED)throw new VoiceResourceError('VOICE_UPLOAD_STAGED_LIMIT',429)
-   row=await tx.voiceCommentResource.create({data:{ownerId,postId,clientRequestKey:requestKey,sourceSha256,sourceMime:mime,sourceBytes:source.length,expiresAt:new Date(now.getTime()+STAGED_MS)}})
+   row=await tx.voiceCommentResource.create({data:{ownerId,postId,clientRequestKey:requestKey,sourceSha256,sourceMime:mime,sourceBytes:source.length,expiresAt:new Date(now.getTime()+STAGED_MS),...(chosen&&selection?{chameleonEffectId:selection.effectId,chameleonEffectVersion:selection.effectVersion,chameleonEffectName:chosen.effect.name,chameleonSourceMs:selection.sourceMs}:{})}})
   }
   const leaseToken=randomUUID(),storageKey='voice-comment/v1/'+row.id+'/'+leaseToken+'.m4a'
   const attempt=await tx.voiceUploadAttempt.create({data:{resourceId:row.id,leaseToken,storageKey,sourceSha256,leaseExpiresAt:new Date(now.getTime()+LEASE_MS)}})
   await tx.voiceCommentResource.update({where:{id:row.id},data:{state:'STAGED',currentAttemptId:attempt.id,storageKey:null,sha256:null,verifiedAt:null,expiresAt:new Date(now.getTime()+STAGED_MS)}})
-  return {attempt,rowId:row.id,seconds:permission.seconds,maxBytes:permission.audioMaxBytes} as const
+  return {attempt,rowId:row.id,seconds:permission.seconds,maxBytes:permission.audioMaxBytes,inputMaxBytes,plannedMs:chosen?.plan.durationMs??null} as const
  },txOptions)
  if('existing' in reservation&&reservation.existing)return reservation.existing
  if(!reservation.attempt)throw new VoiceResourceError('VOICE_RESERVATION_UNAVAILABLE',503)
- const {attempt,rowId,seconds,maxBytes}=reservation
+ const {attempt,rowId,seconds,maxBytes,inputMaxBytes,plannedMs}=reservation
  try{
-  const audio=await normalizeVoiceCommentAudio({bytes:source,declaredMime:mime,maxSeconds:seconds,maxBytes})
+  const audio=await normalizeVoiceCommentAudio({bytes:source,declaredMime:mime,maxSeconds:seconds,maxBytes:inputMaxBytes})
+  if(audio.size>maxBytes)throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)
+  if(plannedMs!==null)assertChameleonRenderedDuration(audio.durationMs,plannedMs)
   await storage.put(attempt.storageKey,audio.bytes,audio.contentType)
   const stored=await storage.get(attempt.storageKey)
   if(stored.length!==audio.size||digest(stored)!==audio.sha256||!stored.equals(audio.bytes))throw new VoiceResourceError('VOICE_STORAGE_VERIFICATION_FAILED',503)
@@ -96,13 +101,14 @@ export async function uploadVoiceComment(input:{ownerId:string;postId:string;req
    const resource=await tx.voiceCommentResource.findUnique({where:{id:rowId}})
    const current=await tx.voiceUploadAttempt.findUnique({where:{id:attempt.id}})
    if(!resource||resource.ownerId!==ownerId||resource.currentAttemptId!==attempt.id||resource.state!=='STAGED'||current?.state!=='PROCESSING'||current.leaseExpiresAt<=now)throw new VoiceResourceError('VOICE_UPLOAD_LEASE_EXPIRED',409)
-   await requireVoiceCommentInTransaction(tx,ownerId,audio.durationMs,{nested:false,hasText:false},now)
+   const currentPermission=await requireVoiceCommentInTransaction(tx,ownerId,audio.durationMs,{nested:false,hasText:false},now)
+   if(selection){const chosen=await requireChameleonSelection(tx,selection,currentPermission,true);assertChameleonRenderedDuration(audio.durationMs,chosen.plan.durationMs);if(audio.size>currentPermission.audioMaxBytes)throw new VoiceResourceError('VOICE_AUDIO_SIZE_LIMIT',413)}
    await tx.voiceUploadAttempt.update({where:{id:attempt.id},data:{state:'STORED',verifiedSha256:audio.sha256,verifiedBytes:audio.size,finishedAt:now}})
    const ready=await tx.voiceCommentResource.update({where:{id:rowId},data:{state:'READY',storageKey:attempt.storageKey,sha256:audio.sha256,durationMs:audio.durationMs,fileSize:audio.size,mimeType:audio.contentType,codec:audio.codec,waveform:audio.waveform,hasAudibleSignal:audio.hasAudibleSignal,verifiedAt:now,expiresAt:new Date(now.getTime()+STAGED_MS)}})
    return metadata(ready)
   },txOptions)
  }catch(error){
-  const code=error instanceof VoiceResourceError||error instanceof VoiceAudioError||error instanceof VoicePermissionError?error.code:'VOICE_UPLOAD_FAILED'
+  const code=error instanceof VoiceResourceError||error instanceof VoiceAudioError||error instanceof VoicePermissionError||error instanceof ChameleonError?error.code:'VOICE_UPLOAD_FAILED'
   await prisma.$transaction(async tx=>{
    await tx.voiceCommentResource.updateMany({where:{id:rowId,currentAttemptId:attempt.id,state:'STAGED'},data:{state:'FAILED'}})
    await tx.voiceUploadAttempt.updateMany({where:{id:attempt.id,state:'PROCESSING'},data:{state:'FAILED',finishedAt:new Date(),errorCode:code}})
@@ -134,7 +140,11 @@ export async function prepareVoiceAttachment(tx:Db,input:AttachmentInput,now:Dat
  const attempt=await tx.voiceUploadAttempt.findUnique({where:{id:resource.currentAttemptId}})
  if(attempt?.state!=='STORED'||attempt.resourceId!==resource.id||attempt.storageKey!==resource.storageKey||attempt.verifiedSha256!==resource.sha256||attempt.verifiedBytes!==resource.fileSize||attempt.storageDeletedAt)throw new VoiceResourceError('VOICE_RESOURCE_NOT_VERIFIED',409)
  if(input.parentId&&!await voiceAncestorsVisible(tx,input.postId,input.parentId))throw new VoiceResourceError('VOICE_PARENT_UNAVAILABLE',409)
- await requireVoiceCommentInTransaction(tx,input.ownerId,resource.durationMs,{nested:Boolean(input.parentId),hasText:Boolean(input.text.trim())},now)
+ const permission=await requireVoiceCommentInTransaction(tx,input.ownerId,resource.durationMs,{nested:Boolean(input.parentId),hasText:Boolean(input.text.trim())},now)
+ if(resource.chameleonEffectId){
+  if(!resource.chameleonEffectVersion||!resource.chameleonSourceMs)throw new ChameleonError('CHAMELEON_SELECTION_INVALID',409)
+  await requireChameleonSelection(tx,{effectId:resource.chameleonEffectId,effectVersion:resource.chameleonEffectVersion,sourceMs:resource.chameleonSourceMs},permission,true)
+ }
  return {resourceId:resource.id,payloadHash,hasText:Boolean(input.text.trim()),voice:metadata(resource)} as const
 }
 export async function attachPreparedVoice(tx:Db,prepared:{resourceId:string;payloadHash:string;hasText:boolean},replyId:string,now:Date){
@@ -190,7 +200,7 @@ export async function voiceMetadataForVisibleReplies(db:Db,postId:string,replyId
  const result=new Map<string,VoiceMetadata>()
  if(process.env.VOICE_COMMENT_RUNTIME_ENABLED!=='1'||process.env.VOICE_COMMENT_RELEASE_READY!=='1'||!viewerId||!replyIds.length)return result
  const ids=[...new Set(replyIds)].slice(0,500)
- const resources=await db.voiceCommentResource.findMany({where:{postId,replyId:{in:ids},state:'ATTACHED',publicRevokedAt:null},select:{id:true,replyId:true,originalReplyId:true,durationMs:true,waveform:true,hasAudibleSignal:true}})
+ const resources=await db.voiceCommentResource.findMany({where:{postId,replyId:{in:ids},state:'ATTACHED',publicRevokedAt:null},select:{id:true,replyId:true,originalReplyId:true,durationMs:true,waveform:true,hasAudibleSignal:true,chameleonEffectId:true,chameleonEffectVersion:true,chameleonEffectName:true}})
  if(!resources.length)return result
  const nodes=new Map<string,{parentId:string|null;ok:boolean;normal:boolean}>()
  let frontier=resources.flatMap(row=>row.replyId?[row.replyId]:[])

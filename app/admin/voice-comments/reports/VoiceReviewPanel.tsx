@@ -3,7 +3,7 @@ import Link from 'next/link'
 import {useEffect,useState,useCallback} from 'react'
 import {VoiceCommentPlayer,parseVoiceComment} from '@/components/VoiceCommentPlayer'
 import {SafeAvatar} from '@/components/SafeAvatar'
-type CaseRow={id:string;resourceId:string;originalPostId:string;originalReplyId:string;subjectUid:number|null;status:string;reportCount:number;firstReportedAt:string;lastReportedAt:string;temporarilyHiddenAt:string|null;decisionReason:string|null;evidenceUrl:string|null;evidenceContext?:{postTitle?:string;replyText?:string;parentId?:string|null};Resource:{durationMs:number;waveform:number[];transcriptionText?:string|null};Reports:{reasonCode:string;description:string|null;createdAt:string}[];subject?:{id:string;uid:number;nickname:string;avatarUrl:string|null}|null;violationCount:number;penalty?:{permanent:boolean;endsAt:string|null}|null;expectedPenalty?:{confirmedCount:number;permanent:boolean;endsAt:string|null}|null}
+type CaseRow={id:string;resourceId:string;originalPostId:string;originalReplyId:string;subjectUid:number|null;status:string;reportCount:number;firstReportedAt:string;lastReportedAt:string;temporarilyHiddenAt:string|null;decisionReason:string|null;evidenceUrl:string|null;evidenceContext?:{postTitle?:string;replyText?:string;parentId?:string|null};Resource:{durationMs:number;waveform:number[];transcriptionText?:string|null;chameleonEffectId?:string|null;chameleonEffectVersion?:number|null;chameleonEffectName?:string|null};Reports:{reasonCode:string;description:string|null;createdAt:string}[];subject?:{id:string;uid:number;nickname:string;avatarUrl:string|null}|null;violationCount:number;penalty?:{permanent:boolean;endsAt:string|null}|null;expectedPenalty?:{confirmedCount:number;permanent:boolean;endsAt:string|null}|null}
 const reasons:Record<string,string>={ABUSE:'辱罵、人身攻擊',SEXUAL:'色情、低俗內容',SPAM:'廣告及垃圾信息',HARASSMENT:'騷擾、威脅他人',PRIVACY:'泄露他人隱私',OTHER:'其他違規內容'}
 const statuses:Record<string,string>={PENDING:'待審核',CONFIRMED:'已確認違規',DISMISSED:'舉報不成立',REVERSED:'已撤銷處罰',ALL:'全部'}
 const date=(value:string|null|undefined)=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—'
@@ -41,7 +41,7 @@ export function VoiceReviewPanel({canManage}:{canManage:boolean}){
   {loading?<p role="status" className="text-sm opacity-60">載入中…</p>:null}
   {!loading&&!rows.length?<p className="rounded border p-4 text-center text-sm opacity-60">暫無語音舉報</p>:null}
   {rows.map(row=>{
-   const voice=parseVoiceComment({resourceId:row.resourceId,durationMs:row.Resource.durationMs,waveform:row.Resource.waveform,hasAudibleSignal:true})
+   const voice=parseVoiceComment({resourceId:row.resourceId,durationMs:row.Resource.durationMs,waveform:row.Resource.waveform,hasAudibleSignal:true,...(row.Resource.chameleonEffectId?{effect:{id:row.Resource.chameleonEffectId,version:row.Resource.chameleonEffectVersion,name:row.Resource.chameleonEffectName}}:{})})
    return <article key={row.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
     <button type="button" onClick={()=>select(row.id)} className="flex w-full min-w-0 items-center gap-3 text-left" aria-expanded={selected===row.id}>
      <span className="avatar-frame-fit-slot grid h-9 w-9 shrink-0 place-items-center rounded-full"><SafeAvatar src={row.subject?.avatarUrl||null} name={row.subject?.nickname||'院友'} uid={row.subject?.uid||0} frameOutset={4}/></span>
@@ -52,6 +52,7 @@ export function VoiceReviewPanel({canManage}:{canManage:boolean}){
       <div className="grid gap-2 sm:grid-cols-2"><div><b>原帖</b>：{row.evidenceContext?.postTitle||'—'} <Link className="text-brand-700 underline" href={'/posts/'+row.originalPostId+'?focus='+row.originalReplyId}>查看上下文</Link></div><div>首次舉報：{date(row.firstReportedAt)}</div><div>確認違規次數：{row.violationCount}</div><div>目前限制：{row.penalty?.permanent?'永久':row.penalty?.endsAt?date(row.penalty.endsAt):'無'}</div></div>
       {row.evidenceContext?.replyText?<p className="break-all rounded bg-slate-100 p-2 dark:bg-slate-800">{row.evidenceContext.replyText}</p>:null}
       {voice&&row.evidenceUrl?<VoiceCommentPlayer voice={voice} evidenceUrl={row.evidenceUrl}/>:<p className="opacity-60">受限語音證據已不可用</p>}
+      {row.Resource.chameleonEffectId?<p className="text-xs">變色龍：{row.Resource.chameleonEffectName} · 版本 {row.Resource.chameleonEffectVersion}</p>:null}
       {row.Resource.transcriptionText?<div><b>轉寫（輔助）</b><p>{row.Resource.transcriptionText}</p></div>:null}
       <div><b>舉報原因及補充說明（{row.reportCount} 人）</b>{row.Reports.map((report,i)=><p key={i} className="border-b py-1">{reasons[report.reasonCode]||report.reasonCode} {report.description||''}</p>)}</div>
       {row.decisionReason?<p>原審核原因：{row.decisionReason}</p>:null}
