@@ -451,7 +451,33 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const unknownBlack=await rankGet(a.token,'kind=BLACK&campaignId='+unknownRound.id)
   assert.deepEqual([unknownBlack.body.data.my.rank,unknownBlack.body.data.my.score,unknownBlack.body.data.my.complete,unknownBlack.body.data.my.historicalActual],[1,1,null,true])
   const unknownFortune=await rankGet(a.token,'kind=FORTUNE&campaignId='+unknownRound.id)
-  assert.equal(unknownFortune.body.data.my.rank,null);assert.equal(unknownFortune.body.data.my.rankReason,'HISTORICAL_INCOMPLETE');assert.equal(unknownFortune.body.data.reference,true);assert.equal(unknownFortune.body.data.rows.length,1);assert.equal(unknownFortune.body.data.my.referenceRank,1)
+  assert.equal(unknownFortune.body.data.my.rank,null);assert.equal(unknownFortune.body.data.my.rankReason,'HISTORICAL_INCOMPLETE');assert.equal(unknownFortune.body.data.reference,true);assert.equal(unknownFortune.body.data.rows.length,0);assert.equal(unknownFortune.body.data.my.referenceRank,1)
+  // Unknown archived target set: real distinct reward acquisition, not one lucky draw,
+  // controls the reference cohort. A high draw count with fewer badges never wins Fortune.
+  const [firstOnly,repeatOnly,collector]=await Promise.all([seed(),seed(),seed()])
+  const [oldOne,oldTwo]=await Promise.all([
+    prisma.badge.create({data:{name:'Old award A',code:'HTTP_REFCOLL_A',slug:'http-refcoll-a'}}),
+    prisma.badge.create({data:{name:'Old award B',code:'HTTP_REFCOLL_B',slug:'http-refcoll-b'}}),
+  ])
+  const collectionRound=await prisma.pharmacyCampaign.create({data:{title:'HTTP real collection reference',status:'ACTIVE',drawCost:7,...window,
+    PharmacyPrize:{create:[{type:'BADGE',badgeId:oldOne.id,weight:100},{type:'BADGE',badgeId:oldTwo.id,weight:100,enabled:false}]}}})
+  const refDraw=async (token:string)=>{assert.equal((await post(token,{campaignId:collectionRound.id,drawCount:1,idempotencyKey:randomUUID()})).status,200);await new Promise(resolve=>setTimeout(resolve,8))}
+  await refDraw(firstOnly.token);await refDraw(collector.token)
+  for(let i=0;i<3;i++)await refDraw(repeatOnly.token)
+  await prisma.pharmacyPrize.updateMany({where:{campaignId:collectionRound.id,badgeId:oldOne.id},data:{enabled:false}})
+  await prisma.pharmacyPrize.updateMany({where:{campaignId:collectionRound.id,badgeId:oldTwo.id},data:{enabled:true}})
+  await refDraw(collector.token)
+  assert.equal((await initializeHistoricalPharmacyRankingPeriod(collectionRound.id)).evidence,'HISTORICAL_INCOMPLETE')
+  await backfillPharmacyRankingPeriod(collectionRound.id,25);assert.equal((await backfillPharmacyRankingPeriod(collectionRound.id,25)).complete,true)
+  const refBoard=await rankGet(firstOnly.token,'kind=FORTUNE&campaignId='+collectionRound.id)
+  assert.equal(refBoard.status,200);assert.equal(refBoard.body.data.reference,true)
+  assert.deepEqual(refBoard.body.data.rows.map((r:{score:number;rank:number;complete:boolean|null})=>[r.score,r.rank,r.complete]),[[2,1,null]])
+  assert.equal(refBoard.body.data.my.referenceRank,3);assert.equal(refBoard.body.data.my.score,1)
+  const collectorView=await rankGet(collector.token,'kind=FORTUNE&campaignId='+collectionRound.id)
+  assert.equal(collectorView.body.data.my.referenceRank,1)
+  assert.equal(collectorView.body.data.my.complete,null)
+  const blackCollection=await rankGet(collector.token,'kind=BLACK&campaignId='+collectionRound.id)
+  assert.equal(blackCollection.body.data.my.rank,2,'ordinary eligible BLACK results remain unchanged')
   // Matched isolated HTTP load, not a production benchmark. The same 16 synthetic accounts,
   // point-only pool, committed single draws, and request transport are used in both arms.
   const perfUsers=await Promise.all(Array.from({length:16},()=>seed()))
