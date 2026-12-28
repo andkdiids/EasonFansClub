@@ -2,6 +2,28 @@ import type { BadgeView, EquippedBadgeView } from '@/lib/badge-types'
 
 export type BadgeMuseumItem = BadgeView | EquippedBadgeView
 
+/** Server-side series display progress: unrevealed members count for completion
+ * without disclosing their membership, number, or metadata to the client. */
+export function getMuseumSeriesProgress(
+  badges: readonly { id: string; seriesId: string | null; isEnabled: boolean; isActive: boolean; countsTowardSeriesCompletion: boolean; visibility: string }[],
+  seriesId: string,
+  ownedIds: ReadonlySet<string>,
+  completionRewardBadgeId?: string | null,
+) {
+  const required = badges.filter(badge => badge.seriesId === seriesId && badge.isEnabled && badge.isActive && badge.countsTowardSeriesCompletion && badge.id !== completionRewardBadgeId)
+  // Unowned HIDDEN/SECRET badges must not be associated with a named series
+  // in the public projection; an owned badge may contribute to its owner's view.
+  const visible = required.filter(badge => badge.visibility === 'PUBLIC' || ownedIds.has(badge.id))
+  if (!visible.length) return null
+  const collected = visible.filter(badge => ownedIds.has(badge.id)).length
+  const total = visible.length
+  const completed = required.every(badge => ownedIds.has(badge.id))
+  // At the visible boundary, no exact percentage/denominator for a hidden
+  // member may be inferred. A null percentage means still incomplete.
+  const percentage = collected === total && !completed ? null : Math.floor(collected / total * 100)
+  return { collected, total, percentage, completed }
+}
+
 const RARITY_PRIORITY: Record<string, number> = {
   LEGENDARY: 0,
   EPIC: 1,
