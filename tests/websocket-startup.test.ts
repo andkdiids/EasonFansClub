@@ -48,8 +48,11 @@ test('production WebSocket entry uses the custom Next HTTP + upgrade server', ()
   assert.match(server, /maxConnectionsPerIp/)
   assert.match(server, /maxAttemptsPerIp/)
 
-  // WebSocket upgrades are consumed by Node's upgrade event before the HTTP
-  // request handler can enter Next middleware; keep middleware auth intact.
+  // Next's lazy upgrade router must attach to a separate, unbound bridge.
+  // The application's single listener owns protected upgrades; HTTP middleware stays intact.
+  assert.ok(server.includes('const nextUpgradeBridge = createNextUpgradeBridge()'))
+  assert.ok(server.includes('next({ dev, hostname, port, httpServer: nextUpgradeBridge.httpServer })'))
+  assert.ok(server.includes('nextUpgradeBridge.forward(request, socket, head)'))
   assert.match(middleware, /function loginRedirect\(/)
   assert.match(middleware, /verifyRequestSession\(/)
   assert.match(server, /websocket\.server\.started/)

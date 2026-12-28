@@ -1,0 +1,71 @@
+name: WebSocket ownership isolated MySQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server.ts'
+      - 'lib/websocket-upgrade-owner.ts'
+      - 'lib/mobile-socket-auth.ts'
+      - 'lib/mobile-auth.ts'
+      - 'lib/web-account-socket-fence.ts'
+      - 'middleware.ts'
+      - 'tests/websocket-upgrade-owner.test.ts'
+      - 'tests/websocket-startup.test.ts'
+      - 'types/next-compiled-ws.d.ts'
+      - 'prisma/schema.prisma'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+      - '.github/workflows/websocket-upgrade-owner-mysql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  websocket-owner-mysql:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_websocket_owner_qa
+        ports:
+          - '127.0.0.1:33440:3306'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33440/ecfc_websocket_owner_qa
+      NEXT_TELEMETRY_DISABLED: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare disposable schema, never a production database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'mysql://root@127.0.0.1:33440/ecfc_websocket_owner_qa'
+          pnpm exec prisma generate
+          node ./node_modules/prisma/build/index.js migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > "$RUNNER_TEMP/ws-owner-schema.sql"
+          pnpm exec prisma db execute --file "$RUNNER_TEMP/ws-owner-schema.sql" --schema prisma/schema.prisma
+      - name: Real built Next middleware and isolated mobile session upgrade
+        env:
+          WEBSOCKET_OWNER_NEXT_QA: '1'
+          WEBSOCKET_OWNER_MYSQL_QA: '1'
+          NODE_ENV: production
+        run: pnpm exec tsx --test tests/websocket-upgrade-owner.test.ts tests/websocket-startup.test.ts tests/mobile-socket-auth.test.ts
