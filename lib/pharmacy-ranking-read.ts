@@ -73,6 +73,7 @@ const rowRank=(row:PeriodRow|null)=>row?number(row.finalRank):null
 export async function readRankingBoard(userId:string,input:{campaignId:string|null;kind:PharmacyRankingKind;page:number}){
   const selection=await visibleCampaigns(),selected=selectPharmacyCampaign(selection,input.campaignId)
   if(input.campaignId&&!selected)return null
+  const myUser=(await visibleUsers([userId])).get(userId)??{uid:null,nickname:'我的排名',avatarUrl:null}
   const periods=selection.campaigns.map(c=>({id:c.id,title:c.title,coverUrl:publicImageUrl(c.visualUrl),startsAt:c.startsAt,endsAt:c.endsAt,status:effectivePharmacyCampaignStatus(c)}))
   if(!selected)return {periods,current:null,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,rows:[],total:0,my:null,stats:await sharedStats(null)}
   const campaignId=selected.id
@@ -83,7 +84,7 @@ export async function readRankingBoard(userId:string,input:{campaignId:string|nu
   ])
   const current={...periods.find(c=>c.id===campaignId)!,title:period?.title??selected.title,coverUrl:publicImageUrl(period?.coverUrl??selected.visualUrl),sealed:Boolean(period?.sealedAt),ready:Boolean(period?.backfillComplete),historicalIncomplete:period?.targetEvidence==='HISTORICAL_INCOMPLETE'}
   const stats=await sharedStats(campaignId)
-  if(!period?.backfillComplete||current.status==='SCHEDULED')return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,rows:[],total:0,my:{actualDraws:actual,rank:null,score:null,complete:null,progress:null,syncing:actual>0,rankReason:current.status==='SCHEDULED'?'NOT_PARTICIPATED':actual?'SYNCING':'NOT_PARTICIPATED'},stats}
+  if(!period?.backfillComplete||current.status==='SCHEDULED')return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,rows:[],total:0,my:{user:myUser,actualDraws:actual,rank:null,score:null,complete:null,progress:null,syncing:actual>0,rankReason:current.status==='SCHEDULED'?'NOT_PARTICIPATED':actual?'SYNCING':'NOT_PARTICIPATED'},stats}
   const snapshot=readPharmacyRankingSnapshot(period)
   const ownState=mine?readPharmacyRankingState(mine.state):null
   const ownProgress=ownState?pharmacyRankingPublicProgress(ownState,snapshot):null
@@ -96,12 +97,13 @@ export async function readRankingBoard(userId:string,input:{campaignId:string|nu
   const score=myRow?number(myRow.score):null
   const syncing=actual!==(mine?.actualDraws??0)
   const rank=syncing?null:rowRank(myRow)
-  const referenceRank=rank===null&&actual>0&&!syncing?rowRank((await prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT * FROM (${referencePeriodRows(campaignId,input.kind)}) r WHERE r.userId=${userId}`))[0]??null):null
+  const referenceRow=rank===null&&actual>0&&!syncing?(await prisma.$queryRaw<PeriodRow[]>(Prisma.sql`SELECT * FROM (${referencePeriodRows(campaignId,input.kind,false)}) r WHERE r.userId=${userId}`))[0]??null:null
+  const referenceRank=rowRank(referenceRow)
   const ownComplete=knownCollection(ownState,snapshot)
   const rankReason=syncing?'SYNCING':rank!==null?'RANKED':actual===0?'NOT_PARTICIPATED':ownComplete===false&&input.kind==='FORTUNE'?'NOT_COMPLETE':'HISTORICAL_INCOMPLETE'
   return {periods,current,kind:input.kind,page:input.page,pageSize:BOARD_PAGE_SIZE,total:board.total,reference:board.reference,stats,
     rows:board.rows.map(row=>({user:users.get(row.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null},rank:number(row.finalRank),score:number(row.score),complete:row.complete===null?null:Boolean(row.complete),historicalActual:Boolean(row.historicalActual),progress:canShowTotal?{collected:row.collected,total:snapshot.targets.length}:null})),
-    my:{actualDraws:actual,rank,score:syncing?null:score,complete:ownComplete,rankReason,referenceRank,historicalActual:Boolean(myRow?.historicalActual),progress:ownProgress?{collected:ownProgress.collected,total:ownProgress.total}:null,syncing,locked:ownState?.completionOrdinal!==null&&ownState?.completionOrdinal!==undefined}}
+    my:{user:myUser,actualDraws:actual,rank,score:syncing?null:(score??(referenceRow?number(referenceRow.score):null)),complete:ownComplete,rankReason,referenceRank,historicalActual:Boolean((myRow??referenceRow)?.historicalActual),progress:ownProgress?{collected:ownProgress.collected,total:ownProgress.total}:null,syncing,locked:ownState?.completionOrdinal!==null&&ownState?.completionOrdinal!==undefined}}
 }
 
 type TotalRow={userId:string;points:bigint|number;rank:bigint|number;listed:bigint|number;bestRank:number|null;participated:bigint|number;validDraws:number|bigint;historicalActualPeriods:number|bigint}
@@ -134,11 +136,11 @@ export async function readRankingHistoryTotal(userId:string,kind:PharmacyRanking
       prisma.pharmacyRankingUserPeriod.count({where:{userId,Period:{sealedAt:{not:null},targetEvidence:'HISTORICAL_INCOMPLETE'}}}),
       prisma.$queryRaw<{validDraws:bigint;historicalActualPeriods:bigint}[]>(Prisma.sql`SELECT COALESCE(SUM(score),0) validDraws,COALESCE(SUM(historicalActual),0) historicalActualPeriods FROM (${effectivePeriodRows('BLACK',null,true)}) a WHERE userId=${userId}`),
     ])
-    const ref=(participated||(!board.referenceUnsettled&&board.reference))?referenceHistoryRows(kind,true):referenceHistoryRows(kind,false)
+    const ref=(participated||(!board.referenceUnsettled&&board.reference))?referenceHistoryRows(kind,true,false):referenceHistoryRows(kind,false,false)
     const personalRef=(await prisma.$queryRaw<TotalRow[]>(Prisma.sql`SELECT * FROM (${ref}) r WHERE r.userId=${userId}`))[0]
-    my={rank:null,referenceRank:personalRef?number(personalRef.rank):null,points:0,listed:0,bestRank:null,participated,validDraws:number(amount[0]?.validDraws),historicalActualPeriods:number(amount[0]?.historicalActualPeriods),rankReason:participated===0?(unsettled?'NOT_SETTLED':'NOT_PARTICIPATED'):unknown?'HISTORICAL_INCOMPLETE':kind==='FORTUNE'?'NOT_COMPLETE':'NOT_SETTLED'}
+    my={rank:null,referenceRank:personalRef?number(personalRef.rank):null,points:0,listed:0,bestRank:null,participated,validDraws:number(personalRef?.validDraws??amount[0]?.validDraws),historicalActualPeriods:number(personalRef?.historicalActualPeriods??amount[0]?.historicalActualPeriods),rankReason:participated===0?(unsettled?'NOT_SETTLED':'NOT_PARTICIPATED'):unknown?'HISTORICAL_INCOMPLETE':kind==='FORTUNE'?'NOT_COMPLETE':'NOT_SETTLED'}
   }
-  return {kind,page,pageSize:BOARD_PAGE_SIZE,total:board.total,reference:board.reference,referenceUnsettled:board.referenceUnsettled,rows:board.rows.map(r=>({...dto(r),user:users.get(r.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null}})),my,stats:await sharedStats(null)}
+  return {kind,page,pageSize:BOARD_PAGE_SIZE,total:board.total,reference:board.reference,referenceUnsettled:board.referenceUnsettled,rows:board.rows.map(r=>({...dto(r),user:users.get(r.userId)??{uid:null,nickname:'已註銷院友',avatarUrl:null}})),my:{...my,user:(await visibleUsers([userId])).get(userId)??{uid:null,nickname:'我的排名',avatarUrl:null}},stats:await sharedStats(null)}
 }
 /** Own archive only: committed source controls absolute counts; projection provides ordered statistics and ranks. */
 export async function readRankingArchive(userId:string,page:number,campaignId?:string|null){
