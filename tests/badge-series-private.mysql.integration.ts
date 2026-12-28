@@ -1,3 +1,4 @@
+import './fixtures/next-request-test-bootstrap'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -14,6 +15,10 @@ test('actual isolated Bearer HTTP list/detail share privacy-safe authoritative s
   process.env.JWT_SECRET=randomBytes(48).toString('hex')
   const {prisma}=await import('../lib/prisma')
   const {createMobileAccessToken}=await import('../lib/mobile-auth')
+  const {workUnitAsyncStorage}=await import('next/dist/server/app-render/work-unit-async-storage.external')
+  const {workAsyncStorage}=await import('next/dist/server/app-render/work-async-storage.external')
+  const {createRequestStoreForAPI}=await import('next/dist/server/async-storage/request-store')
+  const {NextRequest}=await import('next/server')
   const list=await import('../app/api/users/me/badges/route')
   const detail=await import('../app/api/badge-series/[seriesId]/route')
   t.after(()=>prisma.$disconnect())
@@ -47,9 +52,11 @@ test('actual isolated Bearer HTTP list/detail share privacy-safe authoritative s
       const headers=new Headers()
       for(const [key,value] of Object.entries(req.headers)) if(typeof value==='string') headers.set(key,value)
       const url=new URL(req.url||'/',origin)
-      const request=new Request(url,{headers})
+      const request=new NextRequest(url,{headers})
       const match=url.pathname.match(/^\/api\/badge-series\/([^/]+)$/)
-      const out=url.pathname==='/api/users/me/badges'?await list.GET(request):match?await detail.GET(request,{params:Promise.resolve({seriesId:decodeURIComponent(match[1])})}):new Response(null,{status:404})
+      const context=createRequestStoreForAPI(request,request.nextUrl,{tags:[],expirationsByCacheKind:new Map()},undefined,undefined)
+      const workContext={route:url.pathname,isStaticGeneration:false} as Parameters<typeof workAsyncStorage.run>[0]
+      const out=await workAsyncStorage.run(workContext,()=>workUnitAsyncStorage.run(context,()=>url.pathname==='/api/users/me/badges'?list.GET(request):match?detail.GET(request,{params:Promise.resolve({seriesId:decodeURIComponent(match[1])})}):Promise.resolve(new Response(null,{status:404}))))
       res.writeHead(out.status,Object.fromEntries(out.headers))
       res.end(Buffer.from(await out.arrayBuffer()))
     } catch {res.writeHead(500).end()}
@@ -95,6 +102,7 @@ test('actual isolated Bearer HTTP list/detail share privacy-safe authoritative s
   assert.equal(other.body.series.completionRewardBadgeId,null)
   assert.equal((await request('/api/badge-series/'+privateSeries.id+'?user='+complete.uid,viewer.token)).status,404)
   assert.equal((await request('/api/users/me/badges')).status,401)
+  assert.equal((await request('/api/users/me/badges','invalid-token')).status,401)
   assert.equal((await request('/api/badge-series/'+series.id)).status,401)
   assert.equal(await prisma.userBadge.count({where:{userId:{in:[owner.id,complete.id,partial.id,viewer.id]}}}),ownershipBefore)
   assert.equal(await prisma.userBadge.count({where:{badgeId:reward.id}}),0)
