@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.48",
+  "versionCode": 61,
+  "mobileCommit": "9552efe45c1be250d95a6a1a501507136183636e",
+  "builtSource": "9552efe45c1be250d95a6a1a501507136183636e",
+  "sha256": "4B948E3889B57628E275474EE0EA88AC1414868B8E3472356B1ED9CE6212A0CD",
+  "size": 187444105,
+  "sourceFile": "ECFC-1.0.0-beta.48-angel-gift-9552efe.apk",
+  "releaseNotes": [
+    "天使的禮物沿用網頁版唱片池，在原位翻閱及抽選唱片。",
+    "調整開獎時的白光預熱、碟面轉色與勳章揭曉。",
+    "改善異形勳章在唱片上的構圖，完整展示時保留原始輪廓。",
+    "調整唱片盒、透明環與盤面反光效果。",
+    "開獎時自動定位唱片池，避免唱片機遮擋畫面。",
+    "Beta.48 内测版本"
+  ],
+  "rollback": {
+    "sha256": "994DF6BAF4E31A50ADF9F2681971ECFB0CA0C62B78A1C10EB1CC06709CD67EAB",
+    "size": 185744124,
+    "versionCode": 60,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.47-internal-code60-8c8ee403266358b5d1695bc8b192a386e22ae580-run52126201299-attempt1.apk"
+  }
+}
