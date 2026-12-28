@@ -66,6 +66,7 @@ jobs:
     env:
       VOICE_COMMENT_BROWSER_QA: '1'
       VOICE_COMMENT_COMPACT_QA: '1'
+      VOICE_COMMENT_PLAYER_QA: '1'
     steps:
       - uses: actions/checkout@v4
         with:
