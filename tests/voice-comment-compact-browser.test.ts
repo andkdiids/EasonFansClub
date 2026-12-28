@@ -50,6 +50,9 @@ test('actual Web reply and notification composers align voice controls and make 
      const page=await ctx.newPage();await page.goto('http://post-qa.test/'+(notice?'?notice':''))
      await page.addScriptTag({content:'globalThis.__name=(value)=>value;'+fixture.js})
      const textarea=page.locator('textarea').first();await textarea.fill('語音草稿保留')
+     const mic=page.getByRole('button',{name:'語音評論'});await mic.waitFor();assert.equal(await mic.getAttribute('aria-expanded'),'false');assert.equal(await page.locator('.voice-comment-panel').count(),0)
+     if(!notice&&width<768)assert.equal(await page.locator('.ecfc-desktop-image-drop-hint').isVisible(),false)
+     if(width===390&&!notice)await page.screenshot({path:out+'/'+engine+'-'+theme+'-collapsed.png'})
      await page.getByRole('button',{name:'語音評論'}).click();await page.getByRole('button',{name:'開始錄音'}).waitFor()
      const b=await bounds(page);console.log(JSON.stringify({engine,width,theme,notice,...b}))
      assert.ok(b.panel.w>=b.toolbar.w-3,'voice panel must fill toolbar')
@@ -60,7 +63,7 @@ test('actual Web reply and notification composers align voice controls and make 
      assert.ok(Math.abs(b.summary.mid-b.start.mid)<=4,'permission and record centered')
      assert.ok(b.scrollWidth<=width+1,'no viewport horizontal overflow')
      if(!notice&&width<768&&b.image&&b.clipboard)assert.ok(Math.abs(b.image.mid-b.clipboard.mid)<=2,'mobile image and clipboard on same row')
-     await page.getByText('語音成長權限 · 15秒',{exact:true}).click();await page.getByText(/歷史最高已解鎖/).waitFor();await page.getByText('語音成長權限 · 15秒',{exact:true}).click()
+     await page.locator('.voice-comment-panel summary').click();await page.getByText(/歷史最高已解鎖/).waitFor();await page.locator('.voice-comment-panel summary').click()
      if(width===390&&!notice)await page.screenshot({path:out+'/'+engine+'-'+theme+'.png'})
      await page.getByRole('button',{name:'語音評論'}).click();assert.equal(await textarea.inputValue(),'語音草稿保留');assert.equal(await page.locator('.voice-comment-panel').count(),0)
     }finally{await ctx.close()}

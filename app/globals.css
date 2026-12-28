@@ -1388,6 +1388,7 @@ button.checkin-history-day-cell:hover { border-color:var(--primary); background:
   .post-reply-bottom-sheet .post-content-image-uploader-trigger { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .post-reply-bottom-sheet .post-content-image-uploader > div:first-child { flex-wrap:nowrap; }
   .post-reply-bottom-sheet .post-content-image-uploader > div:first-child > :is(label,button) { width:auto; min-height:40px; flex:1 1 0; justify-content:center; padding-inline:8px; font-size:13px; }
+  .post-reply-bottom-sheet .ecfc-desktop-image-drop-hint { display:none; }
   .post-reply-bottom-sheet .reply-composer-toolbar { gap:6px; }
   .post-reply-bottom-sheet .reply-composer-toolbar > :is(button,span) { flex-shrink:0; }
   .post-reply-bottom-sheet .voice-comment-panel { flex:0 0 100%; }
