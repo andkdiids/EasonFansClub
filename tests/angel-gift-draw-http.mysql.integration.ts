@@ -553,9 +553,9 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   }
   const beforeRecycle=(await prisma.user.findUniqueOrThrow({where:{id:cabinetOwner.id}})).points
   const denied=await recycleRequest(cabinetClosed.id,randomUUID());assert.notEqual(denied.status,200)
-  const key=randomUUID()
-  const accepted=await recycleRequest(cabinetPast.id,key);assert.equal(accepted.status,200);assert.equal(accepted.data.recycledCount,4);assert.equal(accepted.data.rewardAmount,26)
-  const repeated=await recycleRequest(cabinetPast.id,key);assert.equal(repeated.status,200);assert.equal(repeated.data.duplicateRequest,true)
+  const historicalRecycleKey=randomUUID()
+  const accepted=await recycleRequest(cabinetPast.id,historicalRecycleKey);assert.equal(accepted.status,200);assert.equal(accepted.data.recycledCount,4);assert.equal(accepted.data.rewardAmount,26)
+  const repeated=await recycleRequest(cabinetPast.id,historicalRecycleKey);assert.equal(repeated.status,200);assert.equal(repeated.data.duplicateRequest,true)
   const refreshed=await readCabinetPage(cabinetOwner.token)
   assert.equal(refreshed.duplicate.total,1)
   assert.equal(refreshed.duplicateArchive.find((x:{campaignId:string})=>x.campaignId===cabinetPast.id).total,1)

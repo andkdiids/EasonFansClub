@@ -1282,7 +1282,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   // Keep rewards and asset groups round-scoped; display only positive inventory
   // belonging to this account, not historical or unpublished prize metadata.
   const inventoryRows = allInventoryRows.filter(row => row.campaignId === campaign.id)
-  const historyInventory = new Map<string, typeof allInventoryRows>()
+  const historyInventory = new Map<string, (typeof allInventoryRows)[number][]>()
   for (const row of allInventoryRows) {
     if (row.campaignId === campaign.id) continue
     const existing = historyInventory.get(row.campaignId)

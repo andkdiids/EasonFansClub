@@ -330,7 +330,7 @@ test('public cabinet count and all outstanding rounds use original round-bound r
         assert.equal(await closed.getByRole('button').count(),0)
         assert.equal(await page.locator('.angel-gift-recycle-all').first().getByRole('button').isDisabled(),true)
         await history.getByRole('button',{name:'一键回收'}).click()
-        assert.match(await page.getByRole('dialog').innerText(),/历期药柜.*4 枚余药.*26 挂号费/s)
+        assert.match(await page.getByRole('dialog').innerText(),/历期药柜[\s\S]*4 枚余药[\s\S]*26 挂号费/)
         await page.getByRole('button',{name:'暂不回收'}).click()
         assert.equal(posted,0)
         await history.getByRole('button',{name:'一键回收'}).click()
