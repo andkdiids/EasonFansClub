@@ -34,6 +34,12 @@
 .permissionState { color:var(--foreground-muted); white-space:normal; font-size:.76rem; }
 .personBody { display:grid; gap:10px; padding:10px; }
 .permissionGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:6px; }
+.permissionCategories { display:grid; gap:5px; min-width:0; }
+.permissionCategory { border:1px solid var(--border); border-radius:6px; min-width:0; }
+.permissionCategory summary { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px; cursor:pointer; font-size:.84rem; font-weight:750; list-style:none; }
+.permissionCategory summary::-webkit-details-marker { display:none; }
+.permissionCategory summary span { color:var(--foreground-muted); font-size:.75rem; font-variant-numeric:tabular-nums; }
+.permissionCategory > .permissionGrid { padding:6px; border-top:1px solid var(--border); }
 .permission { display:flex; gap:8px; align-items:start; min-width:0; border:1px solid var(--border); padding:8px; border-radius:6px; }
 .permission strong,.permission small { display:block; font-size:.8rem; overflow-wrap:anywhere; }
 .permission small { font-weight:400; color:var(--foreground-muted); font-size:.72rem; margin-top:3px; }

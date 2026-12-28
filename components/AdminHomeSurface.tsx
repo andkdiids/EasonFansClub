@@ -1,4 +1,8 @@
+'use client'
+
 import Link from 'next/link'
+import { useState } from 'react'
+import styles from './AdminHomeSurface.module.css'
 
 export type AdminNavigationItem = {
   href: string
@@ -9,50 +13,54 @@ export type AdminNavigationItem = {
 export type AdminNavigationGroup = {
   title: string
   desc: string
+  area: 'operations' | 'management'
   items: readonly AdminNavigationItem[]
 }
+
+const areas = [
+  { key: 'operations', title: '运营与审核', desc: '按业务分类进入日常运营和审核功能。' },
+  { key: 'management', title: '敏感管理', desc: '超级管理员及已有相应权限的管理员可见。' },
+] as const
 
 export function AdminHomeSurface({
   groups,
   title = '管理后台',
-  subtitle = '管理用户、内容、站点视觉、EasMusic、成就系统和 Eason 文化馆。',
 }: Readonly<{
   groups: readonly AdminNavigationGroup[]
   title?: string
-  subtitle?: string
 }>) {
-  return (
-    <div className="admin-home-surface space-y-5">
-      <section className="rounded-[28px] border border-sky-100 bg-white/85 p-6 shadow-sm sm:p-8">
-        <p className="text-sm font-black tracking-[0.18em] text-brand-700">管理后台</p>
-        <h1 className="mt-2 text-3xl font-black text-brand-950 sm:text-4xl">{title}</h1>
-        <p className="mt-3 max-w-3xl text-sm font-bold leading-7 text-slate-600 sm:text-base">{subtitle}</p>
-      </section>
+  const [query, setQuery] = useState('')
+  const normalized = query.trim().toLocaleLowerCase()
+  const filtered = groups.map(group => ({
+    ...group,
+    items: group.items.filter(item => !normalized || [group.title, item.title, item.desc, item.href]
+      .some(value => value.toLocaleLowerCase().includes(normalized))),
+  })).filter(group => group.items.length > 0)
+  const count = filtered.reduce((sum, group) => sum + group.items.length, 0)
 
-      <section className="rounded-[28px] border border-sky-100 bg-white/85 p-4 shadow-sm sm:p-6">
-        <div className="mb-5">
-          <h2 className="text-2xl font-black text-brand-950">功能入口导航</h2>
-          <p className="mt-2 text-sm font-bold leading-6 text-slate-600">按业务模块进入后台管理页面，统计数据不在首页重复展示。</p>
-        </div>
-        <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {groups.map((group) => (
-            <details key={group.title} className="group min-w-0 rounded-2xl border border-sky-100 bg-white/80 transition-colors open:bg-white">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 outline-none marker:hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 [&::-webkit-details-marker]:hidden">
-                <span className="min-w-0">
-                  <span className="block text-lg font-black text-brand-950">{group.title}</span>
-                  <span className="mt-1 block text-xs font-bold leading-5 text-slate-500">{group.desc}</span>
-                </span>
-                <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-sky-50 text-lg font-black leading-none text-brand-700 transition-transform group-open:rotate-180">⌄</span>
+  return <div className={`admin-home-surface ${styles.surface}`}>
+    <header className={styles.header}>
+      <div><h1>{title}</h1><p>按功能分类，快速进入已有权限的管理页面。</p></div>
+      <label className={styles.search}><span>搜索后台功能</span><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="例如：语音审核、头像框、挂号费" /></label>
+      <span className={styles.count} aria-live="polite">{count} 项功能</span>
+    </header>
+    {areas.map(area => {
+      const items = filtered.filter(group => group.area === area.key)
+      if (!items.length) return null
+      return <section className={styles.area} key={area.key} aria-label={area.title}>
+        <div className={styles.areaHeader}><h2>{area.title}</h2><p>{area.desc}</p></div>
+        <div className={styles.grid}>
+          {items.map(group => (
+            <details key={group.title} className={styles.group} open={normalized ? true : undefined}>
+              <summary className={styles.summary}>
+                <div className={styles.groupCopy}><h3>{group.title}</h3><p>{group.desc}</p></div>
+                <span className={styles.groupCount}>{group.items.length}</span>
+                <span className={styles.chevron} aria-hidden="true">⌄</span>
               </summary>
-              <nav className="grid min-w-0 gap-2 border-t border-sky-100 px-3 pb-3 pt-3" aria-label={`${group.title}子菜单`}>
-                {group.items.map((item) => (
-                  <Link
-                    key={`${group.title}-${item.href}-${item.title}`}
-                    href={item.href}
-                    className="min-w-0 rounded-xl border border-sky-100 bg-sky-50/55 px-3 py-3 transition hover:border-sky-300 hover:bg-sky-50"
-                  >
-                    <span className="block break-words text-sm font-black text-brand-950">{item.title}</span>
-                    <span className="mt-1 block break-words text-xs font-bold leading-5 text-slate-500">{item.desc}</span>
+              <nav className={styles.links} aria-label={`${group.title}子菜单`}>
+                {group.items.map(item => (
+                  <Link key={`${item.href}-${item.title}`} href={item.href} className={styles.link}>
+                    <span><strong>{item.title}</strong><small>{item.desc}</small></span><i aria-hidden="true">›</i>
                   </Link>
                 ))}
               </nav>
@@ -60,6 +68,7 @@ export function AdminHomeSurface({
           ))}
         </div>
       </section>
-    </div>
-  )
+    })}
+    {!count ? <p className={styles.empty}>没有找到符合条件的功能。</p> : null}
+  </div>
 }
