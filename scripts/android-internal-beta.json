@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.47",
-  "versionCode": 60,
-  "mobileCommit": "8c8ee403266358b5d1695bc8b192a386e22ae580",
-  "builtSource": "8c8ee403266358b5d1695bc8b192a386e22ae580",
-  "sha256": "994DF6BAF4E31A50ADF9F2681971ECFB0CA0C62B78A1C10EB1CC06709CD67EAB",
-  "size": 185744124,
-  "sourceFile": "ECFC-1.0.0-beta.47-angel-gift-8c8ee40.apk",
+  "versionName": "1.0.0-beta.48",
+  "versionCode": 61,
+  "mobileCommit": "9552efe45c1be250d95a6a1a501507136183636e",
+  "builtSource": "9552efe45c1be250d95a6a1a501507136183636e",
+  "sha256": "4B948E3889B57628E275474EE0EA88AC1414868B8E3472356B1ED9CE6212A0CD",
+  "size": 187444105,
+  "sourceFile": "ECFC-1.0.0-beta.48-angel-gift-9552efe.apk",
   "releaseNotes": [
-    "天使的禮物恢復唱片池自動輪播，操作時暫停。",
-    "開盒與收盒時，唱片隨托盤移動，透明盒蓋獨立翻轉。",
-    "調整唱片機懸浮位置及取出唱片的流程。",
-    "試聽時不再要求麥克風權限，聲紋直接跟隨播放音訊。",
-    "恢復抽獎時的唱片池轉動及勳章揭曉動畫。",
-    "Beta.47 内测版本"
+    "天使的禮物沿用網頁版唱片池，在原位翻閱及抽選唱片。",
+    "調整開獎時的白光預熱、碟面轉色與勳章揭曉。",
+    "改善異形勳章在唱片上的構圖，完整展示時保留原始輪廓。",
+    "調整唱片盒、透明環與盤面反光效果。",
+    "開獎時自動定位唱片池，避免唱片機遮擋畫面。",
+    "Beta.48 内测版本"
   ],
   "rollback": {
-    "sha256": "A98042BE6B288535749A9C4E700B2E778AD61D53FC8AF57CE48C9A9D0C334720",
-    "size": 185740028,
-    "versionCode": 59,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.46-internal-code59-fa41d15612de76357260ddcfdaeb049e5ccc6a55-run51966793068-attempt1.apk"
+    "sha256": "994DF6BAF4E31A50ADF9F2681971ECFB0CA0C62B78A1C10EB1CC06709CD67EAB",
+    "size": 185744124,
+    "versionCode": 60,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.47-internal-code60-8c8ee403266358b5d1695bc8b192a386e22ae580-run52126201299-attempt1.apk"
   }
 }
