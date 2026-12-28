@@ -82,7 +82,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Actual browser recording, lazy playback and music lease
-        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts tests/voice-comment-compact-browser.test.ts
+        run: pnpm exec tsx --test tests/voice-comment-browser.test.ts tests/voice-media-session.test.ts tests/voice-comment-compact-browser.test.ts tests/voice-comment-player-compact-browser.test.ts
 
   voice-first-live:
     runs-on: ubuntu-latest

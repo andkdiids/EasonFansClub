@@ -12044,3 +12044,37 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
   .notification-center .notification-meta .notification-time {font-family:Arial,sans-serif;font-variant-numeric:normal;letter-spacing:-.15px;}
   .notification-center .notification-meta-actions > :is(a,button) {padding-inline:1px;}
 }
+
+/* Compact comment playback strip. Keep local sizing independent of global flat-page buttons. */
+.voice-comment-player { margin-top:6px; }
+.voice-comment-strip {
+  display:flex; align-items:center; gap:5px; min-width:0; max-width:100%;
+  box-sizing:border-box; min-height:34px; padding:2px 6px 2px 3px;
+  color:var(--foreground); background:var(--surface-subtle);
+  border:1px solid var(--border); border-radius:8px;
+}
+.voice-comment-strip.is-playing { border-color:color-mix(in srgb,var(--primary) 30%,var(--border)); }
+.voice-comment-strip .voice-comment-play,
+.voice-comment-strip .voice-comment-rate,
+.voice-comment-strip .voice-comment-report {
+  display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;
+  height:28px; min-width:28px; box-sizing:border-box; padding:0; margin:0;
+  border:0; box-shadow:none; cursor:pointer; line-height:1; background:transparent;
+}
+.voice-comment-strip .voice-comment-play {
+  width:28px; border-radius:50%; background:var(--primary); color:var(--primary-foreground);
+}
+.voice-comment-strip .voice-comment-play:disabled { opacity:.65; }
+.voice-comment-strip .voice-comment-rate { min-width:28px; padding:0 2px; font-size:11px; font-weight:650; border-radius:4px; color:var(--foreground-muted); }
+.voice-comment-strip .voice-comment-report { width:25px; min-width:25px; font-size:16px; border-radius:4px; color:var(--foreground-muted); }
+.voice-comment-strip :where(.voice-comment-play,.voice-comment-rate,.voice-comment-report):focus-visible {
+  outline:2px solid var(--primary); outline-offset:2px;
+}
+.voice-comment-strip .voice-comment-waveform {
+  position:relative; display:flex; flex:1 1 0%; align-items:center; gap:1px;
+  min-width:0; height:26px; overflow:hidden; cursor:pointer;
+}
+.voice-comment-waveform i { flex:1 1 0; min-width:0; border-radius:2px; background:var(--foreground-muted); opacity:.62; }
+.voice-comment-waveform i.is-played { background:var(--primary); opacity:1; }
+.voice-comment-waveform:focus-within { outline:1px solid var(--primary); outline-offset:1px; }
+.voice-comment-strip .voice-comment-time { flex-shrink:0; font-size:12px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
