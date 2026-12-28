@@ -9132,6 +9132,12 @@ html:has(.activity-benefit-dialog[open],.activity-registration-overlay) { overfl
 .angel-gift-duplicate-items { display:flex; flex-wrap:wrap; gap:7px; margin:13px 20px 0; }
 .angel-gift-duplicate-items span { display:inline-flex; min-height:30px; align-items:center; gap:5px; border:1px solid var(--border); padding:4px 8px; color:var(--foreground-muted); background:var(--surface-subtle); font-size:10px; font-weight:850; }
 .angel-gift-duplicate-items img { width:22px; height:22px; object-fit:contain; }
+.angel-gift-duplicate-round { border-top:1px solid var(--border); margin:16px 20px 0; padding:12px 0 0; min-width:0; }
+.angel-gift-duplicate-round-title { display:flex; justify-content:space-between; align-items:baseline; gap:10px; color:var(--foreground); font-size:13px; font-weight:850; }
+.angel-gift-duplicate-round-title strong { min-width:0; overflow-wrap:anywhere; }
+.angel-gift-duplicate-round-title span { flex:none; font-variant-numeric:tabular-nums; color:var(--foreground-muted); }
+.angel-gift-duplicate-round .angel-gift-duplicate-items,.angel-gift-duplicate-round .angel-gift-recycle-all { margin-inline:0; }
+.angel-gift-duplicate-round:last-child { margin-bottom:16px; }
 .angel-gift-recycle-all { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:15px 20px 0; border:1px solid var(--border); padding:11px 12px; background:var(--surface-subtle); }
 .angel-gift-recycle-all p { flex:1 1 180px; margin:0; color:var(--foreground-muted); font-size:11px; font-weight:850; line-height:1.6; }
 .angel-gift-recycle-all .angel-gift-button { flex:0 0 auto; min-height:42px; padding-inline:14px; }

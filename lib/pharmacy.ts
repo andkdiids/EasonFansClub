@@ -971,6 +971,13 @@ export type PharmacyCampaignOption = {
   availability: 'AVAILABLE' | 'LOGIN_REQUIRED' | 'DAILY_LIMIT_REACHED' | 'TOTAL_LIMIT_REACHED' | 'INSUFFICIENT_POINTS'
 }
 
+export type PharmacyDuplicateRoundView = {
+  campaignId: string; title: string; total: number; required: number | null
+  recycleEnabled: boolean; unavailableReason: string | null
+  recyclableCount: number; recyclableReward: number; recyclableTypeCount: number
+  byBadge: Array<{ badgeId: string; badgeName: string; imageUrl: string | null; quantity: number }>
+}
+
 export type PharmacyPageData = {
   moduleName: typeof ANGEL_GIFT_MODULE_NAME
   moduleSubtitle: typeof ANGEL_GIFT_SUBTITLE
@@ -994,6 +1001,8 @@ export type PharmacyPageData = {
   campaignOptions: PharmacyCampaignOption[]
   upcomingCampaign: PharmacyUpcomingCampaign | null
   duplicate: { total: number; required: number | null; recyclableCount: number; recyclableReward: number; recyclableTypeCount: number; byBadge: Array<{ badgeId: string; badgeName: string; imageUrl: string | null; quantity: number }> }
+  /** Positive inventories from the viewer's other rounds only. The current duplicate contract stays round-scoped. */
+  duplicateArchive?: PharmacyDuplicateRoundView[]
   history: PharmacyHistoryItem[]
   historyHasMore: boolean
 }
@@ -1206,8 +1215,15 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   const collection = await resolveVisibleAngelGiftCollection({ userId, campaignId: campaign.id, now })
   if (!collection) return { moduleName: ANGEL_GIFT_MODULE_NAME, moduleSubtitle: ANGEL_GIFT_SUBTITLE, isAuthenticated: Boolean(userId), user: userId ? { id: userId, balance: userRow?.points ?? 0, todayCount: 0, totalCount: 0 } : null, campaign: null, campaignOptions, upcomingCampaign, duplicate: { total: 0, required: null, recyclableCount: 0, recyclableReward: 0, recyclableTypeCount: 0, byBadge: [] }, history: [], historyHasMore: false }
   const prizePoolValid = isCampaignPrizePoolUsable(campaign.PharmacyPrize)
-  const [inventoryRows, history, todayCount, totalCount] = await Promise.all([
-    userId ? prisma.pharmacyDuplicateInventory.findMany({ where: { userId, campaignId: campaign.id, quantity: { gt: 0 } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, sourceBadgeId: true, quantity: true, SourceBadge: { select: { id: true, name: true, iconUrl: true } } } }) : Promise.resolve([]),
+  const [allInventoryRows, history, todayCount, totalCount] = await Promise.all([
+    userId ? prisma.pharmacyDuplicateInventory.findMany({
+      where: { userId, quantity: { gt: 0 } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, campaignId: true, sourceBadgeId: true, quantity: true,
+        SourceBadge: { select: { id: true, name: true, iconUrl: true } },
+        Campaign: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, createdAt: true, duplicateRecycleEnabled: true, duplicateRecycleRequired: true, duplicateRecycleReward: true, recycleAfterEndEnabled: true } },
+      },
+    }) : Promise.resolve([]),
     userId ? getPharmacyHistoryPage(userId, campaign.id) : Promise.resolve({ items: [] as PharmacyHistoryItem[], hasMore: false, page: 1, pageSize: PHARMACY_HISTORY_PAGE_SIZE }),
     userId && campaign.dailyDrawLimit !== null ? prisma.pharmacyDraw.count({ where: { userId, campaignId: campaign.id, drawAt: { gte: getShanghaiDayRange(now).start, lt: getShanghaiDayRange(now).end } } }) : Promise.resolve(0),
     userId ? prisma.pharmacyDraw.count({ where: { userId, campaignId: campaign.id } }) : Promise.resolve(0),
@@ -1263,6 +1279,37 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   })
   cdCabinet.push(...cdPrizes.filter((prize) => prize.type !== 'BADGE'))
 
+  // Keep rewards and asset groups round-scoped; display only positive inventory
+  // belonging to this account, not historical or unpublished prize metadata.
+  const inventoryRows = allInventoryRows.filter(row => row.campaignId === campaign.id)
+  const historyInventory = new Map<string, typeof allInventoryRows>()
+  for (const row of allInventoryRows) {
+    if (row.campaignId === campaign.id) continue
+    const existing = historyInventory.get(row.campaignId)
+    if (existing) existing.push(row)
+    else historyInventory.set(row.campaignId, [row])
+  }
+  const duplicateArchive: PharmacyDuplicateRoundView[] = [...historyInventory.values()]
+    .sort((a, b) => b[0].Campaign.createdAt.getTime() - a[0].Campaign.createdAt.getTime() || a[0].campaignId.localeCompare(b[0].campaignId))
+    .map(rows => {
+      const round = rows[0].Campaign
+      let unavailableReason: string | null = null
+      try { assertCampaignAllowsRecycle(round, now) } catch (error) {
+        if (!(error instanceof PharmacyError)) throw error
+        unavailableReason = error.message
+      }
+      if (!round.duplicateRecycleRequired || !round.duplicateRecycleReward) unavailableReason ??= '该期未配置余药回收规则'
+      const recycleEnabled = unavailableReason === null
+      const plan = planPharmacyRecycleAll(rows, recycleEnabled ? round.duplicateRecycleRequired : null, recycleEnabled ? round.duplicateRecycleReward : null)
+      return {
+        campaignId: round.id, title: round.title, total: plan.totalQuantity,
+        required: recycleEnabled ? round.duplicateRecycleRequired : null,
+        recycleEnabled, unavailableReason,
+        recyclableCount: plan.recyclableCount, recyclableReward: plan.rewardAmount,
+        recyclableTypeCount: plan.recyclableTypeCount,
+        byBadge: rows.map(row => ({ badgeId: row.sourceBadgeId, badgeName: row.SourceBadge.name, imageUrl: publicImageUrl(row.SourceBadge.iconUrl), quantity: row.quantity })),
+      }
+    })
   const duplicateTotal = inventoryRows.reduce((total, row) => total + row.quantity, 0)
   const recyclePlan = planPharmacyRecycleAll(
     inventoryRows,
@@ -1278,6 +1325,7 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
     campaignOptions,
     upcomingCampaign,
     duplicate: { total: duplicateTotal, required: campaign.duplicateRecycleEnabled ? campaign.duplicateRecycleRequired : null, recyclableCount: recyclePlan.recyclableCount, recyclableReward: recyclePlan.rewardAmount, recyclableTypeCount: recyclePlan.recyclableTypeCount, byBadge: inventoryRows.map((row) => ({ badgeId: row.sourceBadgeId, badgeName: row.SourceBadge.name, imageUrl: publicImageUrl(row.SourceBadge.iconUrl), quantity: row.quantity })) },
+    duplicateArchive,
     history: history.items,
     historyHasMore: history.hasMore,
   }
