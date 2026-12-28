@@ -412,6 +412,12 @@ jobs:
           if [[ -f "$RUNNER_TEMP/door-api.pid" ]]; then
             kill "$(cat "$RUNNER_TEMP/door-api.pid")" || true
           fi
+      - name: Real Next WebSocket upgrade ownership and isolated mobile authentication
+        env:
+          WEBSOCKET_OWNER_NEXT_QA: '1'
+          WEBSOCKET_OWNER_MYSQL_QA: '1'
+          NODE_ENV: production
+        run: pnpm exec tsx --test tests/websocket-upgrade-owner.test.ts
       - name: Upload non-secret QA result and server diagnostics
         if: always()
         uses: actions/upload-artifact@v4

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { createPacketHttpServer } from './lib/redemption-packet-http'
 import type { Duplex } from 'node:stream'
 import next from 'next'
+import { createNextUpgradeBridge, isNextDevelopmentHmrUpgrade } from './lib/websocket-upgrade-owner'
 import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket } from 'next/dist/compiled/ws'
 import { legacyAccountIssuedAt, legacyAccountViewFromTokenClaims, legacyCredentialDigest, type LegacyAccountActor } from './lib/web-account-legacy-view'
 import { authCookieName, getCurrentUserFromSessionToken, verifySessionToken } from './lib/auth'
@@ -331,7 +332,8 @@ async function start() {
   const dev = process.env.NODE_ENV === 'development'
   const port = parsePort()
   const hostname = process.env.HOST || '127.0.0.1'
-  const app = next({ dev, hostname, port })
+  const nextUpgradeBridge = createNextUpgradeBridge()
+  const app = next({ dev, hostname, port, httpServer: nextUpgradeBridge.httpServer })
   const handle = app.getRequestHandler()
   await app.prepare()
   const accountDocumentPaths = isWebAccountSessionSupported() ? loadWebAccountDocumentPaths(process.cwd(), dev) : undefined
@@ -484,6 +486,11 @@ async function start() {
   })
 
   server.on('upgrade', (request, socket, head) => {
+    // Next owns only development HMR; application paths retain exclusive authentication.
+    if (isNextDevelopmentHmrUpgrade((request.url || '').split('?')[0], dev)) {
+      if (!nextUpgradeBridge.forward(request, socket, head)) rejectUpgrade(socket, 503, 'Service Unavailable', '/_next/webpack-hmr')
+      return
+    }
     void authorizeUpgrade(request, socket).then((auth) => {
       if (!auth) return
       websocketServer.handleUpgrade(request, socket, head, (websocket) => {
