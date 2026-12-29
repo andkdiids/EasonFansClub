@@ -2053,3 +2053,17 @@ test('beta50 verify-only reload checks all persisted metadata before PM2 without
     }
   } finally { await rm(temp,{recursive:true,force:true}) }
 })
+
+test('the production reload SSH heredoc is independently valid Bash syntax', () => {
+  const workflow = parse(read('.github/workflows/configure-android-version.yml')) as { jobs: { configure: { steps: Array<{ name: string; run?: string }> } } }
+  const run = workflow.jobs.configure.steps.find(step => step.name === 'Reload only the web process and verify the active metadata')?.run
+  assert.ok(run)
+  // The outer workflow parser sees the remote Bash as a literal heredoc;
+  // parse that exact inner program as well, without executing it or using SSH.
+  const remote = run.match(/<<'REMOTE'\n([\s\S]+?)\nREMOTE(?:\n|$)/)?.[1]
+  assert.ok(remote, 'production reload heredoc must be present')
+  const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : 'bash'
+  const syntax = spawnSync(bash, ['-n'], {input: remote + '\n', encoding:'utf8'})
+  assert.equal(syntax.error, undefined)
+  assert.equal(syntax.status, 0, syntax.stderr)
+})

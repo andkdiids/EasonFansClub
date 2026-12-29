@@ -3205,7 +3205,6 @@ jobs:
           process.stdout.write('BETA49_PERSISTED_METADATA=VERIFIED\n');
           PERSISTED
           fi
-          fi
           if [[ "${EXPECTED_VERSION_CODE}" == 63 ]]; then
             [[ "${EXPECTED_APK_OBJECT_KEY}" =~ ^android/releases/ECFC-1\.0\.0-beta\.50-internal-code63-[0-9a-f]{40}-run[0-9]+-attempt[1-9][0-9]*\.apk$ ]]
             [[ "${EXPECTED_NOTES_B64}" =~ ^[A-Za-z0-9+/]+=*$ ]]
