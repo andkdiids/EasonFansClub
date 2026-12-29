@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.50",
-  "versionCode": 63,
-  "mobileCommit": "13a6141c221b576760b5666bc0369ab28eda7705",
-  "builtSource": "13a6141c221b576760b5666bc0369ab28eda7705",
-  "sha256": "8CDA03A3521FB4F79DB9C782F3773F1125D73331E6DA349314FE367A97031C08",
-  "size": 188054409,
-  "sourceFile": "ECFC-1.0.0-beta.50-integrated-native-13a6141.apk",
+  "versionName": "1.0.0-beta.51",
+  "versionCode": 64,
+  "mobileCommit": "56af2c9946c0b4f5e58b4375f5eb8223d7637f78",
+  "builtSource": "56af2c9946c0b4f5e58b4375f5eb8223d7637f78",
+  "sha256": "4456B98297A027E13FC2D8EE43AD73398DEEA27CC363DD33E5DB0330D649AF98",
+  "size": 188062601,
+  "sourceFile": "ECFC-1.0.0-beta.51-angel-v11-56af2c9.apk",
   "releaseNotes": [
-    "视频及实况照片封面展示与发布兼容优化",
-    "物料兑换提醒支持全站弹窗及精确跳转",
-    "新增语音评论、成长权限及举报审核适配",
-    "新增执药风云榜与历期执药档案",
-    "變色龍变声器：八种音效、成长解锁与试听",
-    "Beta.50 内测版本"
+    "修复天使的礼物卡池上下滑动时的跟随偏移",
+    "抽奖时保留页面原有滚动位置",
+    "修复执药动画的完整圆周旋转",
+    "天使的礼物固定竖屏显示，不跟随手机横向旋转",
+    "提高执药风云榜与执药档案入口的异常恢复稳定性",
+    "Beta.51 内测版本"
   ],
   "rollback": {
-    "sha256": "99CC5F04C0E13A09E9CE767820C8EF528C1ECA8D14B26E53800D53C835772941",
-    "size": 187890569,
-    "versionCode": 62,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.49-internal-code62-b4124caa8484ccd0e38a897668f86ca9ef4cc888-run52413724531-attempt3.apk"
+    "sha256": "8CDA03A3521FB4F79DB9C782F3773F1125D73331E6DA349314FE367A97031C08",
+    "size": 188054409,
+    "versionCode": 63,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.50-internal-code63-13a6141c221b576760b5666bc0369ab28eda7705-run52452663380-attempt1.apk"
   }
 }
