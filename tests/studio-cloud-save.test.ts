@@ -106,6 +106,7 @@ const originalLoad = (Module as unknown as { _load: (request: string, parent?: u
     return {
       rejectInvalidRequestOrigin: securityStub.rejectInvalidRequestOrigin,
       requireUser: securityStub.requireUser,
+      requireRequestUser: securityStub.requireUser,
       sanitizeText: securityStub.sanitizeText,
     }
   }

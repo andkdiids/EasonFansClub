@@ -2,7 +2,7 @@ import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser, requireUser } from '@/lib/security'
 import { publicStudioPhysicalCover } from '@/lib/studio/physical-cover'
 
 export const dynamic = 'force-dynamic'
@@ -46,13 +46,13 @@ function projectView(project: { id: string; toolSlug: string; title: string; des
   }
 }
 
-export async function GET(_request: Request, context: RouteContext) {
-  const guard = await requireUser()
+export async function GET(request: Request, context: RouteContext) {
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { projectId } = await context.params
   const project = await prisma.studioProject.findFirst({ where: { id: projectId, userId: guard.user.id } })
   if (!project) return NextResponse.json({ ok: false, message: '项目不存在' }, { status: 404 })
-  return NextResponse.json({ ok: true, project: projectView(project) }, { headers: { 'Cache-Control': 'private, no-store' } })
+  return NextResponse.json({ ok: true, project: projectView(project) }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
