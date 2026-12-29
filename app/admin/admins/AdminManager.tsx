@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { adminPermissionCategories, adminPermissionGroups } from '@/lib/admin-permission-config'
 import type { AdminPermissionKey } from '@/lib/admin-permission-config'
 import styles from './AdminManager.module.css'
@@ -23,8 +23,9 @@ type AdminUser = {
 type SearchUser = AdminUser & { status: string }
 type AdminLog = { id:string; action:string; reason:string|null; createdAt:string|Date; adminName:string; targetName:string|null }
 type PersonDraft = { expectedVersion:string; permissions:string[]; canPlayFullMusic:boolean }
-type Change = { userId:string; expectedVersion:string; expectedEnabled:boolean; enabled:boolean }
-type BulkDrafts = Partial<Record<AdminPermissionKey, Record<string,Change>>>
+type Delta = { permissionKey:AdminPermissionKey; expectedEnabled:boolean; enabled:boolean }
+type TargetDraft = { userId:string; expectedVersion:string; baseline:string[]; changes:Partial<Record<AdminPermissionKey,Delta>> }
+type BulkDrafts = Record<string,TargetDraft>
 const MAX_CHANGES = 50
 
 export function compareAdministratorUid(left: AdminUser, right: AdminUser) { return left.uid - right.uid || left.id.localeCompare(right.id) }
@@ -55,23 +56,29 @@ export function AdminManager({
   const [expanded,setExpanded]=useState<Set<string>>(()=>new Set())
   const [drafts,setDrafts]=useState<Record<string,PersonDraft>>({})
   const [bulkDrafts,setBulkDrafts]=useState<BulkDrafts>({})
-  const [permissionKey,setPermissionKey]=useState<AdminPermissionKey>('post_manage')
+  const [selectedKeys,setSelectedKeys]=useState<AdminPermissionKey[]>([])
   const [review,setReview]=useState(false)
   const [busy,setBusy]=useState(false)
   const actorAllowed=new Set(actorPermissions)
   const sorted=[...rows].sort(compareAdministratorUid)
   const visible=sorted.filter(user=>matchesAdmin(user,listQuery))
   const byId=new Map(rows.map(row=>[row.id,row]))
-  const currentBulk=bulkDrafts[permissionKey] || {}
-  const bulkChanges=Object.values(currentBulk)
-  const added=bulkChanges.filter(change=>change.enabled).length
-  const removed=bulkChanges.length-added
+  const bulkChanges=Object.values(bulkDrafts).map(({userId,expectedVersion,changes})=>({userId,expectedVersion,permissions:Object.values(changes).filter((delta):delta is Delta=>!!delta)}))
+  const deltas=bulkChanges.flatMap(change=>change.permissions)
+  const added=deltas.filter(change=>change.enabled).length
+  const removed=deltas.length-added
+  const labels=new Map(adminPermissionGroups.map(item=>[item.key,item.label]))
 
   const canChangeModule=(key:string)=>canManageUserRewardPermission || (key!=='user_reward_manage' && actorAllowed.has(key))
   const canChangeTarget=(user:AdminUser)=>user.id!==actorId && user.role!=='SUPER_ADMIN' &&
     (canManageUserRewardPermission || user.permissions.every(key=>actorAllowed.has(key)))
   const canRemoveTarget=(user:AdminUser)=>user.role==='ADMIN' && canChangeTarget(user) &&
     (canManageUserRewardPermission || !user.permissions.includes('user_reward_manage'))
+  const activeKeys=selectedKeys.filter(canChangeModule)
+  const eligible=sorted.filter(user=>user.role==='ADMIN'&&canChangeTarget(user))
+  const eligibleVisible=eligible.filter(user=>matchesAdmin(user,listQuery))
+  const canSaveBulk=bulkChanges.every(change=>{const user=byId.get(change.userId);return !!user&&user.role==='ADMIN'&&canChangeTarget(user)&&change.permissions.every(permission=>canChangeModule(permission.permissionKey))})
+  const effective=(user:AdminUser,key:AdminPermissionKey)=>user.role==='SUPER_ADMIN'||(bulkDrafts[user.id]?.changes[key]?.enabled??(bulkDrafts[user.id]?.baseline??user.permissions).includes(key))
 
   function setDraft(user:AdminUser, next:PersonDraft) {
     setDrafts(current=>({...current,[user.id]:next}))
@@ -116,34 +123,50 @@ export function AdminManager({
     finally{setSubmittingId('');setBusy(false)}
   }
 
-  function toggleBulk(user:AdminUser, enabled:boolean) {
-    if(!canChangeTarget(user)||!canChangeModule(permissionKey)||busy)return
-    const prior=currentBulk[user.id]
-    const baseline=prior?.expectedEnabled ?? user.permissions.includes(permissionKey)
-    if(!prior && enabled!==baseline && bulkChanges.length>=MAX_CHANGES){setError('每次最多修改50名管理员，请先保存当前变更。');return}
+  function toggleFeatures(key:AdminPermissionKey, selected:boolean) {
+    if(busy||!canChangeModule(key))return
     setReview(false)
-    setBulkDrafts(current=>{
-      const next={...(current[permissionKey]||{})}
-      if(enabled===baseline)delete next[user.id]
-      else next[user.id]={userId:user.id,expectedVersion:prior?.expectedVersion||user.version,expectedEnabled:baseline,enabled}
-      return {...current,[permissionKey]:next}
-    })
+    setSelectedKeys(current=>selected?[...new Set([...current,key])]:current.filter(item=>item!==key))
+  }
+
+  function applyBulk(users:readonly AdminUser[], enabled:boolean) {
+    if(busy||!activeKeys.length||users.some(user=>user.role!=='ADMIN'||!canChangeTarget(user)))return
+    const next={...bulkDrafts}
+    for(const user of users){
+      const saved=next[user.id]
+      const draft=saved?{...saved,changes:{...saved.changes}}:{userId:user.id,expectedVersion:user.version,baseline:[...user.permissions],changes:{} as TargetDraft['changes']}
+      for(const permissionKey of activeKeys){
+        const expectedEnabled=draft.baseline.includes(permissionKey)
+        if(enabled===expectedEnabled)delete draft.changes[permissionKey]
+        else draft.changes[permissionKey]={permissionKey,expectedEnabled,enabled}
+      }
+      if(Object.keys(draft.changes).length)next[user.id]=draft
+      else delete next[user.id]
+    }
+    if(Object.keys(next).length>MAX_CHANGES){setError('每次最多修改50名管理员，请先保存当前变更。');return}
+    setBulkDrafts(next);setReview(false);setError('')
   }
 
   async function saveBulk(){
-    if(busy||!review||!bulkChanges.length||!canChangeModule(permissionKey))return
-    const key=permissionKey
+    if(busy||!review||!bulkChanges.length||!canSaveBulk)return
+    const keys=[...new Set(deltas.map(delta=>delta.permissionKey))]
+    const one=keys.length===1?keys[0]:null
+    const payload=one?{permissionKey:one,changes:bulkChanges.map(({userId,expectedVersion,permissions})=>({userId,expectedVersion,expectedEnabled:permissions[0].expectedEnabled,enabled:permissions[0].enabled}))}:{changes:bulkChanges}
     setBusy(true);setMessage('');setError('')
     try{
-      const response=await fetch('/api/admin/admins/permissions/bulk',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({permissionKey:key,changes:bulkChanges})})
+      const response=await fetch('/api/admin/admins/permissions/bulk',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
       const data=await response.json().catch(()=>({}))
       if(!response.ok)throw new Error(data.message||'批量保存失败')
-      const updated=new Map<string,{userId:string;version:string;enabled:boolean}>((data.updated||[]).map((row:{userId:string;version:string;enabled:boolean})=>[row.userId,row]))
+      const updated=new Map<string,{userId:string;version:string;enabled?:boolean;permissions?:{permissionKey:AdminPermissionKey;enabled:boolean}[]}>((data.updated||[]).map((row:{userId:string;version:string;enabled?:boolean;permissions?:{permissionKey:AdminPermissionKey;enabled:boolean}[]})=>[row.userId,row]))
       setRows(current=>current.map(user=>{
         const row=updated.get(user.id)
-        return row?{...user,version:row.version,permissions:row.enabled?[...new Set([...user.permissions,key])]:user.permissions.filter(value=>value!==key)}:user
+        if(!row)return user
+        const permissions=new Set(user.permissions)
+        const changes=one?[{permissionKey:one,enabled:row.enabled===true}]:(row.permissions??[])
+        for(const change of changes){if(change.enabled)permissions.add(change.permissionKey);else permissions.delete(change.permissionKey)}
+        return {...user,version:row.version,permissions:[...permissions]}
       }))
-      setBulkDrafts(current=>({...current,[key]:{}}));setReview(false);setMessage('功能权限已保存');router.refresh()
+      setBulkDrafts({});setReview(false);setMessage('功能权限已保存');router.refresh()
     }catch(reason){setError(reason instanceof Error?reason.message:'网络异常，未确认保存；草稿仍保留')}
     finally{setBusy(false)}
   }
@@ -160,7 +183,7 @@ export function AdminManager({
   return <div className={styles.manager}>
     <section className={styles.panel}>
       <p className={styles.kicker}>Admin Manage</p><h1>管理员管理</h1>
-      <p className={styles.muted}>按管理员查看或按功能批量配置权限；现有管理员搜索与添加用户搜索相互独立。</p>
+
       {message?<p className={styles.success} role="status">{message}</p>:null}
       {error?<div className={styles.error} role="alert"><span>{error}；未确认的修改仍保留。</span><button type="button" onClick={()=>router.refresh()}>刷新名单</button></div>:null}
     </section>
@@ -173,33 +196,46 @@ export function AdminManager({
       <label className={styles.field}>搜索现有管理员<input value={listQuery} onChange={event=>setListQuery(event.target.value)} placeholder="UID / 昵称 / 手机号 / 邮箱" /></label>
       {mode==='person'?<div className={styles.list}>{visible.map(user=>personCard(user))}{!visible.length?<p className={styles.muted}>没有符合条件的管理员。</p>:null}</div>:
         <div className={styles.list}>
-          <label className={styles.field}>选择功能<select value={permissionKey} onChange={event=>{setPermissionKey(event.target.value as AdminPermissionKey);setReview(false)}} disabled={busy}>
-            {adminPermissionCategories.map(category=><optgroup key={category.title} label={category.title}>
-              {category.items.map(item=><option key={item.key} value={item.key}>{item.label}{canChangeModule(item.key)?'':'（只读）'}</option>)}
-            </optgroup>)}
-          </select></label>
-          <p className={styles.muted}>{adminPermissionGroups.find(item=>item.key===permissionKey)?.description}</p>
-          <div className={styles.counts} role="status">当前已授权 {sorted.filter(user=>user.role==='SUPER_ADMIN'||user.permissions.includes(permissionKey)).length} 人 · 待新增 {added} · 待撤销 {removed}</div>
+          <div className={styles.featurePicker}>
+            <h3>选择功能 <small>{activeKeys.length} 项</small></h3>
+            <div className={styles.permissionCategories}>
+              {adminPermissionCategories.map(category=>({...category,items:category.items.filter(item=>canChangeModule(item.key))})).filter(category=>category.items.length).map(category=><details key={category.title} className={styles.permissionCategory} open={category.title==='审核管理'||category.items.some(item=>activeKeys.includes(item.key))||undefined}>
+                <summary>{category.title}<span>{category.items.filter(item=>activeKeys.includes(item.key)).length} / {category.items.length}</span></summary>
+                <div className={styles.permissionGrid}>{category.items.map(item=><label key={item.key} className={styles.permission}><input type="checkbox" aria-label={item.label} checked={activeKeys.includes(item.key)} disabled={busy} onChange={event=>toggleFeatures(item.key,event.target.checked)} /><strong>{item.label}</strong></label>)}</div>
+              </details>)}
+            </div>
+          </div>
+          <div className={styles.bulkToolbar}>
+            <span className={styles.counts} role="status">已授权全部所选功能 {activeKeys.length?sorted.filter(user=>user.role==='SUPER_ADMIN'||activeKeys.every(key=>user.permissions.includes(key))).length:0} 人 · 待新增 {added} · 待撤销 {removed}</span>
+            <button type="button" disabled={busy||!activeKeys.length||!eligible.length} onClick={()=>applyBulk(eligible,true)}>全选可修改管理员（{eligible.length}）</button>
+            {listQuery.trim()?<button type="button" disabled={busy||!activeKeys.length||!eligibleVisible.length} onClick={()=>applyBulk(eligibleVisible,true)}>全选当前搜索结果（{eligibleVisible.length}）</button>:null}
+          </div>
           {visible.map(user=>{
-            const current=user.role==='SUPER_ADMIN'||user.permissions.includes(permissionKey)
-            const change=currentBulk[user.id]
-            const disabled=busy||!canChangeTarget(user)||!canChangeModule(permissionKey)
-            return <label key={user.id} className={styles.bulkRow}>
-              <input type="checkbox" checked={change?.enabled??current} disabled={disabled} onChange={event=>toggleBulk(user,event.target.checked)} aria-label={`${user.nickname} 的功能权限`} />
-              <AdminIdentity user={user} compact/>
-              <span className={styles.permissionState}>{change?(change.enabled?'待新增':'待撤销'):current?'已授权':'未授权'}{disabled&&!busy?' · 只读':''}</span>
-            </label>
+            const enabledCount=activeKeys.filter(key=>effective(user,key)).length
+            const current=activeKeys.length>0&&enabledCount===activeKeys.length
+            const mixed=enabledCount>0&&!current
+            const disabled=busy||!activeKeys.length||user.role!=='ADMIN'||!canChangeTarget(user)
+            const changes=Object.values(bulkDrafts[user.id]?.changes||{}).filter((delta):delta is Delta=>!!delta)
+            const grants=changes.filter(change=>change.enabled).length,revoke=changes.length-grants
+            return <div key={user.id} className={styles.bulkRow}>
+              <label className={styles.bulkIdentity}>
+                <BulkSelection checked={current} mixed={mixed} disabled={disabled} label={user.nickname+' 的功能权限'} onChange={enabled=>applyBulk([user],enabled)}/>
+                <AdminIdentity user={user} compact/>
+                <span className={styles.permissionState}>{enabledCount} / {activeKeys.length}{grants?' · 待新增 '+grants:''}{revoke?' · 待撤销 '+revoke:''}{disabled&&!busy?' · 只读':''}</span>
+              </label>
+              {mixed&&!disabled?<button type="button" onClick={()=>applyBulk([user],false)} aria-label={user.nickname+' 撤销所选功能'}>撤销所选</button>:null}
+            </div>
           })}
-          {!visible.length?<p className={styles.muted}>没有符合条件的管理员；隐藏成员的待保存修改仍保留。</p>:null}
+          {!visible.length?<p className={styles.muted}>没有符合条件的管理员。</p>:null}
           <div className={styles.actions}>
-            <button type="button" disabled={busy||!bulkChanges.length} onClick={()=>{setBulkDrafts(current=>({...current,[permissionKey]:{}}));setReview(false)}}>取消本功能修改</button>
-            <button type="button" className={styles.primary} disabled={busy||!bulkChanges.length||!canChangeModule(permissionKey)} onClick={()=>setReview(true)}>统一保存（{bulkChanges.length}）</button>
+            <button type="button" disabled={busy||!bulkChanges.length} onClick={()=>{setBulkDrafts({});setReview(false)}}>取消批量修改</button>
+            <button type="button" className={styles.primary} disabled={busy||!bulkChanges.length||!canSaveBulk} onClick={()=>setReview(true)}>统一保存（{bulkChanges.length}）</button>
           </div>
           {review?<div className={styles.confirmation} role="group" aria-label="确认批量权限修改">
-            <h3>确认修改「{adminPermissionGroups.find(item=>item.key===permissionKey)?.label}」</h3>
-            <p>仅变更下列 {bulkChanges.length} 名管理员（新增 {added}，撤销 {removed}），其他功能权限及隐藏未修改成员不变。</p>
-            <ul>{bulkChanges.map(change=><li key={change.userId}>{byId.get(change.userId)?.nickname||'已不在名单的管理员'} · {change.enabled?'授予':'撤销'}</li>)}</ul>
-            <div className={styles.actions}><button type="button" disabled={busy} onClick={()=>setReview(false)}>返回修改</button><button type="button" className={styles.primary} disabled={busy} onClick={()=>void saveBulk()}>{busy?'保存中…':'确认保存'}</button></div>
+            <h3>确认批量权限修改</h3>
+            <p>{bulkChanges.length} 名管理员 · {deltas.length} 项具体变更（新增 {added}，撤销 {removed}）</p>
+            <ul>{bulkChanges.map(change=><li key={change.userId}><strong>{byId.get(change.userId)?.nickname||'已不在名单的管理员'}</strong>{change.permissions.map(permission=><span key={permission.permissionKey} className={styles.delta}>{permission.enabled?'授予':'撤销'} · {labels.get(permission.permissionKey)}</span>)}</li>)}</ul>
+            <div className={styles.actions}><button type="button" disabled={busy} onClick={()=>setReview(false)}>返回修改</button><button type="button" className={styles.primary} disabled={busy||!canSaveBulk} onClick={()=>void saveBulk()}>{busy?'保存中…':'确认保存'}</button></div>
           </div>:null}
         </div>}
     </section>
@@ -221,6 +257,12 @@ export function AdminManager({
   </div>
 }
 
+function BulkSelection({checked,mixed,disabled,label,onChange}:Readonly<{checked:boolean;mixed:boolean;disabled:boolean;label:string;onChange:(enabled:boolean)=>void}>){
+  const input=useRef<HTMLInputElement>(null)
+  useEffect(()=>{if(input.current)input.current.indeterminate=mixed},[mixed])
+  return <input ref={input} type="checkbox" checked={checked} disabled={disabled} aria-label={label} onChange={event=>onChange(event.target.checked)}/>
+}
+
 function AdminIdentity({user,compact=false}:Readonly<{user:AdminUser;compact?:boolean}>){
   return <span className={styles.identity}>
     <span className={styles.avatar}>{user.avatarUrl?/* eslint-disable-next-line @next/next/no-img-element */ <img src={user.avatarUrl} alt="" loading="lazy"/>:user.nickname.slice(0,1)}</span>
@@ -239,13 +281,13 @@ function PermissionCard({user,draft,expanded,dirty,canChange,canChangeModule,can
     </button>
     {expanded?<div className={styles.personBody}>
       <p className={styles.muted}>创建时间：{new Date(user.createdAt).toLocaleString('zh-CN',{hour12:false})}{!canChange?' · 当前账号仅可查看':''}</p>
-      <label className={styles.permission}><input type="checkbox" checked={superAdmin||draft.canPlayFullMusic} disabled={!canChange||!canManageMusic||busy} onChange={event=>onDraft({...draft,canPlayFullMusic:event.target.checked})}/><span><strong>允许完整播放音乐</strong><small>开启后，该管理员可播放 EasMusic 完整音频。</small></span></label>
+      <label className={styles.permission}><input type="checkbox" checked={superAdmin||draft.canPlayFullMusic} disabled={!canChange||!canManageMusic||busy} onChange={event=>onDraft({...draft,canPlayFullMusic:event.target.checked})}/><span><strong>允许完整播放音乐</strong></span></label>
       <div className={styles.permissionCategories}>
         {adminPermissionCategories.map(category=><details key={category.title} className={styles.permissionCategory} open={category.title==='审核管理'}>
           <summary>{category.title}<span>{superAdmin?category.items.length:category.items.filter(item=>draft.permissions.includes(item.key)).length} / {category.items.length}</span></summary>
           <div className={styles.permissionGrid}>{category.items.map(permission=><label key={permission.key} className={styles.permission}><input type="checkbox" checked={superAdmin||draft.permissions.includes(permission.key)} disabled={!canChange||!canChangeModule(permission.key)||busy}
             onChange={event=>onDraft({...draft,permissions:event.target.checked?[...new Set([...draft.permissions,permission.key])]:draft.permissions.filter(key=>key!==permission.key)})}/>
-            <span><strong>{permission.label}</strong><small>{permission.description}</small></span></label>)}</div>
+            <span><strong>{permission.label}</strong></span></label>)}</div>
         </details>)}
       </div>
       <div className={styles.actions}>
