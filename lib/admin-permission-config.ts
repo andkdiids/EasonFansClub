@@ -56,7 +56,7 @@ const permissionCategoryKeys: ReadonlyArray<{title:string;keys:readonly AdminPer
   { title:'娱乐与成长',keys:['entertainment_manage','achievement_manage','angel_gift_manage','growth_manage'] },
   { title:'视觉与导航',keys:['home_manage','nav_manage','site_config_manage'] },
   { title:'数据与反馈',keys:['stats_view','feedback_manage','changelog_manage'] },
-  { title:'敏感管理 · 按现有授权',keys:['user_manage','user_delete','checkin_manage','user_reward_manage','account_security_manage','beta_access_manage','admin_manage'] },
+  { title:'账户与权限',keys:['user_manage','user_delete','checkin_manage','user_reward_manage','account_security_manage','beta_access_manage','admin_manage'] },
 ]
 
 const permissionByKey = new Map(adminPermissionGroups.map(item => [item.key,item]))
