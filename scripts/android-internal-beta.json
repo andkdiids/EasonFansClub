@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.52",
-  "versionCode": 65,
-  "mobileCommit": "38193aa49e2eceb7df496fe32170c1117e86a09b",
-  "builtSource": "38193aa49e2eceb7df496fe32170c1117e86a09b",
-  "sha256": "DA10632C0D8FE4BA02996AA8A9A86FDEF9C11549D9FAC11903E9C24136AD6033",
-  "size": 188074889,
-  "sourceFile": "ECFC-1.0.0-beta.52-integrated-native-38193aa.apk",
+  "versionName": "1.0.0-beta.53",
+  "versionCode": 66,
+  "mobileCommit": "6867b532fcb055c570245764be7f2c7e177635f1",
+  "builtSource": "6867b532fcb055c570245764be7f2c7e177635f1",
+  "sha256": "A4A5918B4E9943F7B8080A58794324A4C35400C09DE6188560F405C589EF5FB1",
+  "size": 188181385,
+  "sourceFile": "ECFC-1.0.0-beta.53-integrated-native-6867b53.apk",
   "releaseNotes": [
-    "修复天使的礼物卡池滚动时的相对晃动",
-    "优化卡池滚动与渲染更新，保留原有唱片材质和动画",
-    "优化执药风云榜及我的执药档案布局",
-    "修复今天只做一件事页面无法下滑",
-    "修复分享帖子后每日任务无法完成",
-    "Beta.52 内测版本"
+    "新增头像框收藏、装备、官方领取及跳蚤市场",
+    "新增头像框创作者收益查询",
+    "修复账号切换时上传会话与草稿隔离",
+    "通知中心支持语音直接回复",
+    "修复隐藏勋章系列收藏进度显示",
+    "Beta.53 内测版本"
   ],
   "rollback": {
-    "sha256": "4456B98297A027E13FC2D8EE43AD73398DEEA27CC363DD33E5DB0330D649AF98",
-    "size": 188062601,
-    "versionCode": 64,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.51-internal-code64-56af2c9946c0b4f5e58b4375f5eb8223d7637f78-run52506520500-attempt1.apk"
+    "sha256": "DA10632C0D8FE4BA02996AA8A9A86FDEF9C11549D9FAC11903E9C24136AD6033",
+    "size": 188074889,
+    "versionCode": 65,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.52-internal-code65-38193aa49e2eceb7df496fe32170c1117e86a09b-run52565949083-attempt1.apk"
   }
 }
