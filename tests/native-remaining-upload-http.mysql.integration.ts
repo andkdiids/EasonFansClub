@@ -36,7 +36,7 @@ test('native content, feedback, topic proof, concert photos, live photo and voic
       uploadSiteImage:async(input:Parameters<typeof mediaPut>[0])=>mediaPut(input,false)}
     if(request==='@/lib/live-photo-storage')return {uploadPrivateLivePhotoObject:async(input:Parameters<typeof mediaPut>[0])=>mediaPut(input,true),deleteLivePhotoObjects:async(keys:string[])=>{for(const key of keys)objects.delete(key)}}
     if(request==='@/lib/live-photo-transcode')return {activeLivePhotoAssetIds:()=>new Set<string>(),enqueueLivePhotoTranscode:(id:string)=>{livePhotoQueued.push(id)},recoverUnfinishedLivePhotos:async()=>{}}
-    if(request==='@/lib/tencent-cos'||request==='./tencent-cos')return {deleteFromCos:async(key:string)=>{objects.delete(key)},getCosObject:async(key:string)=>{const v=objects.get(key);assert.ok(v);return v.body},headCosObject:async(key:string)=>objects.has(key),getCosUrl:(key:string)=>'https://media.fixture.invalid/'+key,missingCosConfig:()=>[],describeCosError:()=> 'fixture'}
+    if(request==='@/lib/tencent-cos'||request==='./tencent-cos')return {deleteFromCos:async(key:string)=>{objects.delete(key)},getCosObject:async(key:string)=>{const v=objects.get(key);assert.ok(v);return v.body},headCosObject:async(key:string)=>objects.has(key),getCosUrl:(key:string)=>'https://media.fixture.invalid/'+key,getSignedCosObjectUrl:(key:string,ttl:number)=>{assert.ok(objects.get(key)?.private);assert.equal(ttl,300);return 'https://media.fixture.invalid/'+key+'?synthetic-signature=1'},missingCosConfig:()=>[],describeCosError:()=> 'fixture'}
     return previous.call(this,request,parent,isMain)
   }
   t.after(()=>{loader._load=previous})
@@ -113,7 +113,7 @@ test('native content, feedback, topic proof, concert photos, live photo and voic
   assert.equal(objects.size,preTopic)
   let r=await upload(topicPath,proof(),a.token);assert.equal(r.status,201,await r.clone().text())
   assert.match(r.headers.get('cache-control')||'',/private.*no-store/)
-  const asset=(await r.json()).asset;const row=await db.topicActivityImageAsset.findUniqueOrThrow({where:{id:asset.id}})
+  const asset=(await r.json()).asset;const row=await db.topicActivityImageAsset.findUniqueOrThrow({where:{id:asset.assetId}})
   assert.equal(row.uploadedByUserId,a.id);assert.equal(row.activityId,active.id)
   const original=objects.get(row.storageKey);assert.ok(original?.private);assert.equal(createHash('sha256').update(original.body).digest('hex'),createHash('sha256').update(png).digest('hex'))
   assert.equal(objects.size-preTopic,3)
@@ -125,7 +125,7 @@ test('native content, feedback, topic proof, concert photos, live photo and voic
   assert.equal((await upload(pathA,photos(),a.token,{origin:'https://other.invalid','sec-fetch-site':'cross-site'})).status,403)
   assert.equal(objects.size,preConcert)
   r=await upload(pathA,photos(),a.token);assert.equal(r.status,201,await r.clone().text())
-  const first=await r.json();assert.equal(first.addedCount,2);assert.equal(first.photos.length,2)
+  const firstConcert=await r.json();assert.equal(firstConcert.addedCount,2);assert.equal(firstConcert.photos.length,2)
   assert.match(r.headers.get('cache-control')||'',/private.*no-store/)
   r=await upload(pathB,photos(1),b.token);assert.equal(r.status,201,await r.clone().text());assert.equal((await r.json()).addedCount,1)
   const rows=await db.myLivePhoto.findMany();assert.equal(rows.length,3);assert.equal(rows.filter(x=>x.userId===a.id&&x.attendanceId===ownA.id).length,2);assert.equal(rows.filter(x=>x.userId===b.id&&x.attendanceId===ownB.id).length,1)
