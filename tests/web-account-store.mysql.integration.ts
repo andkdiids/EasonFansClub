@@ -328,7 +328,7 @@ test('30-day persisted member/admin policy distinguishes time and security revoc
     assert.ok(listed)
     assert.equal(listed.slots.find(slot=>slot.id===group.actor.slotId)?.isValid,true)
     for(const slotId of [sB.actor.slotId,sD.actor.slotId]) {
-      const slot=listed.slots.find(entry=>entry.id===slotId)
+      const slot: NonNullable<Awaited<ReturnType<typeof store.list>>>['slots'][number] | undefined=listed.slots.find(entry=>entry.id===slotId)
       assert.equal(slot?.isValid,false)
       assert.equal(slot?.expiryReason,'SECURITY')
       assert.ok(slot!.expiresAt.getTime()>tick)
