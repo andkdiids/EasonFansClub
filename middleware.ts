@@ -206,6 +206,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
     return pathname === '/api/admin/cantonese/review'
       || pathname === '/api/angel-gift'
       || pathname === '/api/angel-gift/history'
+      || pathname === '/api/angel-gift/ranking'
       || pathname === '/api/home'
       || pathname === '/api/activities'
       || pathname === '/api/activities/me/registrations'
