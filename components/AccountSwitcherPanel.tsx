@@ -21,7 +21,7 @@ const actionClass = 'min-h-11 rounded-xl border border-current/15 px-4 text-sm f
 const fieldClass = 'min-h-11 w-full rounded-xl border border-current/20 bg-transparent px-3 text-base focus-visible:outline-2'
 const labels: Record<string, string> = {
   AUTH_REQUIRED: '目前的登入狀態已失效，請重新登入。',
-  REAUTH_REQUIRED: '登入狀態已過期，請重新驗證。',
+  REAUTH_REQUIRED: '登入狀態需要重新驗證。',
   INVALID_CREDENTIALS: '帳號或密碼不正確。',
   INVALID_INPUT: '請檢查帳號及密碼後重試。',
   RATE_LIMITED: '嘗試過於頻繁，請稍後再試。',
@@ -127,7 +127,7 @@ export function AccountSwitcherPanel({ snapshot, ownerId, autoEstablish = false,
                   </span>
                   <span className="shrink-0 text-right text-xs font-medium opacity-80">
                     {row.current && <span className="block">✓ 目前帳號</span>}
-                    {row.status === 'EXPIRED' ? <span className="block">登入已過期</span> : !row.current && '可切換'}
+                    {row.status === 'EXPIRED' ? <span className="block">{row.expiryReason === 'TIME' ? '登入已過期' : '需重新驗證'}</span> : !row.current && '可切換'}
                   </span>
                 </button>
                 {manage && <button type="button" className={actionClass} aria-label={'移除 ' + row.nickname} disabled={working} onClick={() => { setConfirm(row); setLogin(null) }}>移除</button>}

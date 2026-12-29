@@ -281,3 +281,76 @@ test('admin policy optimistic write is persistent and stale revision cannot over
     assert.equal(await saveWebAccountAdminConfig(db,initial,saved.revision),false)
   }finally{await db.siteSetting.deleteMany({where:{key}});await db.$disconnect()}
 })
+
+test('30-day persisted member/admin policy distinguishes time and security revocation without reviving inactive slots', {skip:!isolated,timeout:45000}, async () => {
+  const db=new PrismaClient({datasources:{db:{url}}})
+  const day=86400000, start=Date.now()-5000
+  let tick=start
+  const clock=()=>new Date(tick)
+  const a='synthetic-expiry-clarity-a',b='synthetic-expiry-clarity-b',c='synthetic-expiry-clarity-c',d='synthetic-expiry-clarity-d'
+  const ids=[a,b,c,d]
+  const configured={memberSeconds:30*86400,adminSeconds:30*86400}
+  const renewal={...configured,absoluteSeconds:90*86400,renewWithinSeconds:15*86400,retentionSeconds:90*86400,browserSeconds:400*86400}
+  let containerId:string|undefined
+  try {
+    for(const [id,uid,role] of [[a,990011,'USER'],[b,990012,'ADMIN'],[c,990013,'USER'],[d,990014,'USER']] as const) {
+      await db.user.create({data:{id,uid,username:id,usernameNormalized:id,nickname:id,passwordHash:'synthetic-only',status:'ACTIVE',role,Profile:{create:{displayName:id}}}})
+    }
+    const login=async(userId:string,auth=start)=>{
+      const seconds=await webAccountCredentialLifetime(db,userId,configured)
+      assert.equal(seconds,30*86400)
+      return {userId,authenticatedAt:new Date(auth),expiresAt:new Date(auth+seconds!*1000)}
+    }
+    const store=createWebAccountStore(db,isCurrentWebAccountProof,clock)
+    const group=await store.establish(await login(a),renewal.retentionSeconds,undefined,renewal.browserSeconds)
+    if(group.code!=='ESTABLISHED')throw Error('fixture establishment failed')
+    containerId=group.actor.containerId
+    const view=(generation:number)=>({containerId:group.actor.containerId,generation:String(generation)})
+    const sB=await store.addOrReverify(group.handle,view(group.actor.generation),await login(b),5,undefined,renewal)
+    if(sB.code!=='SAVED')throw Error('admin fixture failed')
+    const sC=await store.addOrReverify(group.handle,view(sB.actor.generation),await login(c,start-2*day),5,undefined,renewal)
+    if(sC.code!=='SAVED')throw Error('old fixture failed')
+    const sD=await store.addOrReverify(group.handle,view(sC.actor.generation),await login(d),5,undefined,renewal)
+    if(sD.code!=='SAVED')throw Error('password fixture failed')
+    const main=await store.switch(group.handle,view(sD.actor.generation),group.actor.slotId)
+    if(main.code!=='SWITCHED')throw Error('fixture could not return to current')
+    tick=start+27*day
+    let listed=await store.list(group.handle)
+    assert.ok(listed)
+    assert.equal(listed.slots.length,4)
+    assert.ok(listed.slots.every(slot=>slot.isValid && slot.expiryReason===undefined))
+    assert.equal(listed.slots.find(slot=>slot.id===sB.actor.slotId)?.expiresAt.getTime(),start+30*day)
+    // A subsequent authorization/password change invalidates that account only.
+    await db.adminAction.create({data:{action:'UPDATE_USER_ROLE',targetUserId:b,adminId:a,createdAt:new Date(start+1000)}})
+    await db.accountSecurityLog.create({data:{userId:d,action:'PASSWORD_CHANGED_WITH_CURRENT_PASSWORD',createdAt:new Date(start+1000)}})
+    tick=start+29*day
+    listed=await store.list(group.handle)
+    assert.ok(listed)
+    assert.equal(listed.slots.find(slot=>slot.id===group.actor.slotId)?.isValid,true)
+    for(const slotId of [sB.actor.slotId,sD.actor.slotId]) {
+      const slot=listed.slots.find(entry=>entry.id===slotId)
+      assert.equal(slot?.isValid,false)
+      assert.equal(slot?.expiryReason,'SECURITY')
+      assert.ok(slot!.expiresAt.getTime()>tick)
+      assert.equal((await store.switch(group.handle,view(main.actor.generation),slotId)).code,'REAUTH_REQUIRED')
+    }
+    const expired=listed.slots.find(slot=>slot.id===sC.actor.slotId)
+    assert.equal(expired?.isValid,false)
+    assert.equal(expired?.expiryReason,'TIME')
+    assert.equal((await store.switch(group.handle,view(main.actor.generation),sC.actor.slotId)).code,'REAUTH_REQUIRED')
+    const before=await db.webAccountSlot.findMany({where:{id:{in:[sB.actor.slotId,sC.actor.slotId,sD.actor.slotId]}},select:{id:true,authenticatedAt:true,expiresAt:true},orderBy:{id:'asc'}})
+    const renewed=await store.renewActive(group.handle,view(main.actor.generation),renewal,mayRenewWebAccountSlot)
+    assert.equal(renewed.code,'RENEWED')
+    assert.deepEqual(await db.webAccountSlot.findMany({where:{id:{in:[sB.actor.slotId,sC.actor.slotId,sD.actor.slotId]}},select:{id:true,authenticatedAt:true,expiresAt:true},orderBy:{id:'asc'}}),before)
+    assert.equal((await store.resolve(group.handle))?.userId,a)
+    const failingStore=createWebAccountStore(db,async()=>{throw Error('synthetic identity database unavailable')},clock)
+    await assert.rejects(failingStore.list(group.handle),/synthetic identity database unavailable/)
+    assert.equal((await store.resolve(group.handle))?.userId,a)
+  } finally {
+    if(containerId)await db.webAccountContainer.delete({where:{id:containerId}})
+    await db.adminAction.deleteMany({where:{targetUserId:{in:ids},adminId:a}})
+    await db.accountSecurityLog.deleteMany({where:{userId:{in:ids}}})
+    await db.user.deleteMany({where:{id:{in:ids}}})
+    await db.$disconnect()
+  }
+})

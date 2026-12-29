@@ -9,6 +9,7 @@ export type WebAccountRow = Readonly<{
   frame: AvatarFramePublicInfo | null
   current: boolean
   status: 'VALID' | 'EXPIRED'
+  expiryReason?: 'TIME' | 'SECURITY'
   lastUsedAt?:string
 }>
 
@@ -62,8 +63,9 @@ export function parseAccountSwitcherSnapshot(reply: Readonly<{ code: string; ok:
     seenSlots.add(row.slotId)
     seenUsers.add(row.uid)
     active ||= row.current
+    const expiryReason = row.status === 'EXPIRED' && (row.expiryReason === 'TIME' || row.expiryReason === 'SECURITY') ? row.expiryReason : undefined
     accounts.push({ slotId: row.slotId, uid: row.uid, nickname: row.nickname, avatarUrl: safeImage(row.avatarUrl),
-      frame: frameOf(row.frame), current: row.current, status: row.status,...(typeof row.lastUsedAt==='string'&&Number.isFinite(Date.parse(row.lastUsedAt))?{lastUsedAt:row.lastUsedAt}:{}) })
+      frame: frameOf(row.frame), current: row.current, status: row.status,...(expiryReason?{expiryReason}:{}),...(typeof row.lastUsedAt==='string'&&Number.isFinite(Date.parse(row.lastUsedAt))?{lastUsedAt:row.lastUsedAt}:{}) })
   }
   return { view, accounts, maxSlots: data.maxSlots,...(typeof data.canAdd==='boolean'?{canAdd:data.canAdd}:{}) }
 }

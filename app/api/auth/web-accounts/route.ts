@@ -145,7 +145,7 @@ export async function GET(request: NextRequest) {
     const { container, slots } = state
     if (assertedContainer !== container.id || parseWebAccountViewGeneration(assertedGeneration) !== container.generation) return reply('STALE_ACCOUNT_VIEW')
     const now = new Date()
-    const accounts = slots.map(({ user, id, isValid, lastUsedAt }) => {
+    const accounts = slots.map(({ user, id, isValid, lastUsedAt, expiryReason }) => {
       const frame = user.EquippedAvatarFrame
       const woreFrame = frame && frame.userId === user.id && frame.status === 'ACTIVE'
         && frame.AvatarFrame.status === 'ACTIVE' && (!frame.expiresAt || frame.expiresAt > now) ? frame.AvatarFrame : null
@@ -157,6 +157,7 @@ export async function GET(request: NextRequest) {
           avatarOffsetY: woreFrame.avatarOffsetY, frameScale: woreFrame.frameScale,
         } : null,
         current: id === container.activeSlotId, status: isValid ? 'VALID' : 'EXPIRED',
+        ...(!isValid && expiryReason ? { expiryReason } : {}),
         lastUsedAt: lastUsedAt.toISOString(),
       }
     })
