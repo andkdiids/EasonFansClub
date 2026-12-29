@@ -23,6 +23,7 @@ const protectedPaths = [
   new RegExp('^/api/admin/badges/'+id+'/cd-music/clip/audio$'),
   new RegExp('^/api/admin/entertainment/guess-song/questions/'+id+'/preview/audio$'),
   new RegExp('^/api/salon/media/'+id+'/original$'),
+  new RegExp('^/api/studio/frame-assets/'+id+'$'),
   new RegExp('^/api/activities/'+id+'/assets/'+id+'/preview$'),
   new RegExp('^/api/activities/'+id+'/v2/submissions/'+id+'/assets/'+id+'/original$'),
   new RegExp('^/api/activities/'+id+'/form-submissions/'+id+'/(?:replies/'+id+'/)?assets/'+id+'/original$'),

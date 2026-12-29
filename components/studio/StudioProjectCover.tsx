@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { AccountMediaImage } from '@/components/WebAccountMedia'
 
 type CoverProject = Readonly<{
   physicalCoverImage?: string | null
@@ -31,7 +32,7 @@ function StudioProjectCoverImage({ physical, thumbnail, pixels, alt, imageClassN
   const source = [physical, thumbnail].find((url): url is string => Boolean(url && !failed.includes(url)))
   if (source) {
     const isPixelThumbnail = pixels && source === thumbnail && source !== physical
-    return <img key={source} src={source} alt={alt} className={imageClassName} style={isPixelThumbnail ? { objectFit: 'contain', imageRendering: 'pixelated' } : pixels ? { objectFit: 'contain' } : undefined} loading="lazy" decoding="async" onError={() => setFailed((previous) => [...previous, source])} />
+    return <AccountMediaImage key={source} src={source} alt={alt} className={imageClassName} style={isPixelThumbnail ? { objectFit: 'contain', imageRendering: 'pixelated' } : pixels ? { objectFit: 'contain' } : undefined} loading="lazy" decoding="async" onError={() => setFailed((previous) => [...previous, source])} />
   }
   return <span className={patternClassName} aria-label={alt + '预览暂不可用'}>{Array.from({ length: 100 }, (_, index) => <i key={index} className={patternCellClassName} />)}</span>
 }
