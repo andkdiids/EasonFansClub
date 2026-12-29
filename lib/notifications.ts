@@ -11,6 +11,7 @@ import { effectiveSystemNotificationOrder, effectiveSystemNotificationWhere } fr
 import { Prisma, type NotificationType, type SystemNotificationType } from '@prisma/client'
 import { getReviewNotificationTarget, parseNotificationReplyTarget, type NotificationReplyTarget } from '@/lib/notification-target'
 import { resolveReplyLikeTargetId } from '@/lib/reply-like'
+import { getNotificationReviewAccess, notificationReviewAccessKey, notificationReviewVisibilityWhere, notificationReviewVisibilitySql, legacyReviewClassWhere, legacyReviewClassSql, type NotificationReviewAccess } from '@/lib/notification-review-access'
 import { VOICE_REPORT_AGGREGATE_KEY } from '@/lib/voice-comment-notification-keys'
 import { getPostReviewProjectionScope, postReviewVisibilityWhere, postReviewVisibilitySql, POST_REVIEW_AGGREGATE_KEY, isPostReviewAggregationActive, markPostReviewAggregateRead } from '@/lib/post-review-aggregate'
 import { compareNotificationOrder } from '@/lib/notification-order'
@@ -64,21 +65,7 @@ function isLegacyFeedbackNotification(type: string, key?: string | null) {
   return type === 'ADMIN' && Boolean(key?.startsWith('feedback-new:'))
 }
 
-function legacyReviewNotificationWhere(): Prisma.NotificationWhereInput {
-  // These nullable fields must not turn NOT(legacyReview) into SQL UNKNOWN.
-  return {
-    AND: [{ link: { not: null } }, { key: { not: null } }],
-    OR: [
-      { type: 'ADMIN', link: '/admin/posts/review', key: { startsWith: 'post-review:' } },
-      { type: 'ADMIN', link: { startsWith: '/admin/salon' }, key: { startsWith: 'salon-review:' } },
-      { type: 'ADMIN', link: { startsWith: '/admin/studio' }, key: { startsWith: 'creator-review:' } },
-      { type: 'ADMIN', link: '/admin/stickers', key: { startsWith: 'sticker-pack-review:' } },
-      { type: 'ADMIN', link: '/admin/stickers', key: { startsWith: 'sticker-pack-resubmit:' } },
-      { type: 'ADMIN', link: '/admin/today', key: { startsWith: 'today-review:' } },
-      { type: 'ADMIN', link: { startsWith: '/admin/music/concerts/contributions' }, key: { startsWith: 'concert-review:' } },
-    ],
-  }
-}
+function legacyReviewNotificationWhere(): Prisma.NotificationWhereInput { return legacyReviewClassWhere() }
 
 function reviewNotificationWhere(): Prisma.NotificationWhereInput {
   return { OR: [{ type: 'REVIEW' }, legacyReviewNotificationWhere()] }
@@ -217,12 +204,16 @@ function getPersonalNotificationCategorySql(category: NotificationCategory, canR
     case 'application': return Prisma.raw("AND (n.type IN ('FRIEND_REQUEST', 'FOLLOW') OR (n.type = 'ACTIVITY' AND (n.link LIKE '/games/guess-song/duel%' OR n.link LIKE '/user/%')) OR (n.type = 'BIRTHDAY_GREETING' AND n.link LIKE '/user/%'))")
     case 'feedback': return Prisma.raw("AND (n.type = 'FEEDBACK' OR n.link LIKE '/feedback/%' OR (n.type = 'ADMIN' AND COALESCE(n.`key`, '') LIKE 'feedback-new:%'))")
     case 'review': return canReview
-      ? Prisma.raw("AND (n.type = 'REVIEW' OR (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%'))))")
+      ? Prisma.sql`AND (n.type = 'REVIEW' OR ${legacyReviewClassSql()})`
       : Prisma.raw('AND 1 = 0')
-    case 'system': return Prisma.raw("AND n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (COALESCE(n.link, '') LIKE '/games/guess-song/duel%' OR COALESCE(n.link, '') LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND COALESCE(n.link, '') LIKE '/user/%') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%') OR COALESCE(n.`key`, '') LIKE 'feedback-new:%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%')")
+    case 'system': return Prisma.sql`AND n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW')
+      AND NOT (n.type = 'ACTIVITY' AND (COALESCE(n.link, '') LIKE '/games/guess-song/duel%' OR COALESCE(n.link, '') LIKE '/user/%'))
+      AND NOT (n.type = 'BIRTHDAY_GREETING' AND COALESCE(n.link, '') LIKE '/user/%')
+      AND NOT ${legacyReviewClassSql()} AND NOT (n.type='ADMIN' AND COALESCE(n.\`key\`, '') LIKE 'feedback-new:%')
+      AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%')`
     case 'all': return canReview
       ? Prisma.raw("AND n.type <> 'MESSAGE'")
-      : Prisma.raw("AND n.type NOT IN ('MESSAGE', 'REVIEW') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.`key`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.`key`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.`key`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.`key`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.`key`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.`key`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.`key`, '') LIKE 'concert-review:%')))")
+      : Prisma.sql`AND n.type NOT IN ('MESSAGE', 'REVIEW') AND NOT ${legacyReviewClassSql()}`
     default: return Prisma.empty
   }
 }
@@ -504,7 +495,7 @@ export async function getUnreadSystemCategoryCounts(
   return { system: Number(row?.total ?? 0) - feedback, feedback }
 }
 
-async function loadUnreadSummary(userId: string, canReview: boolean, projection: Awaited<ReturnType<typeof getPostReviewProjectionScope>>): Promise<UnreadSummary> {
+async function loadUnreadSummary(userId: string, canReview: boolean, projection: Awaited<ReturnType<typeof getPostReviewProjectionScope>>, access: NotificationReviewAccess): Promise<UnreadSummary> {
   // This endpoint is polled by the navigation/realtime fallback. It must stay
   // read-only and cheap; loading a list never acknowledges notifications.
   const now = new Date()
@@ -512,48 +503,7 @@ async function loadUnreadSummary(userId: string, canReview: boolean, projection:
   // only the WHEN condition made the generated MySQL statement sensitive to
   // nested Prisma.sql fragments and caused the production 1064 near THEN.
   const reviewCountSql = canReview
-    ? Prisma.sql`
-        COUNT(
-          CASE
-            WHEN (
-              n.type = 'REVIEW'
-              OR (
-                n.type = 'ADMIN'
-                AND (
-                  (
-                    COALESCE(n.link, '') = '/admin/posts/review'
-                    AND COALESCE(n.\`key\`, '') LIKE 'post-review:%'
-                  )
-                  OR (
-                    COALESCE(n.link, '') LIKE '/admin/salon%'
-                    AND COALESCE(n.\`key\`, '') LIKE 'salon-review:%'
-                  )
-                  OR (
-                    COALESCE(n.link, '') LIKE '/admin/studio%'
-                    AND COALESCE(n.\`key\`, '') LIKE 'creator-review:%'
-                  )
-                  OR (
-                    COALESCE(n.link, '') = '/admin/stickers'
-                    AND (
-                      COALESCE(n.\`key\`, '') LIKE 'sticker-pack-review:%'
-                      OR COALESCE(n.\`key\`, '') LIKE 'sticker-pack-resubmit:%'
-                    )
-                  )
-                  OR (
-                    COALESCE(n.link, '') = '/admin/today'
-                    AND COALESCE(n.\`key\`, '') LIKE 'today-review:%'
-                  )
-                  OR (
-                    COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%'
-                    AND COALESCE(n.\`key\`, '') LIKE 'concert-review:%'
-                  )
-                )
-              )
-            )
-            THEN 1
-          END
-        )
-      `
+    ? Prisma.sql`COUNT(CASE WHEN (n.type='REVIEW' OR ${legacyReviewClassSql()}) THEN 1 END)`
     : Prisma.sql`0`
   const [personalResult, systemResult, directMessageResult] = await Promise.allSettled([
     prisma.$queryRaw<Array<{
@@ -573,12 +523,13 @@ async function loadUnreadSummary(userId: string, canReview: boolean, projection:
         COUNT(CASE WHEN (n.type IN ('FRIEND_REQUEST', 'FOLLOW') OR (n.type = 'ACTIVITY' AND (n.link LIKE '/games/guess-song/duel%' OR n.link LIKE '/user/%')) OR (n.type = 'BIRTHDAY_GREETING' AND n.link LIKE '/user/%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%') THEN 1 END) AS friendRequests,
         0 AS messages,
         COUNT(CASE WHEN (n.type = 'FEEDBACK' OR n.link LIKE '/feedback/%' OR (n.type = 'ADMIN' AND COALESCE(n.\`key\`, '') LIKE 'feedback-new:%')) THEN 1 END) AS feedback,
-        COUNT(CASE WHEN n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (COALESCE(n.link, '') LIKE '/games/guess-song/duel%' OR COALESCE(n.link, '') LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND COALESCE(n.link, '') LIKE '/user/%') AND NOT (n.type = 'ADMIN' AND ((COALESCE(n.link, '') = '/admin/posts/review' AND COALESCE(n.\`key\`, '') LIKE 'post-review:%') OR (COALESCE(n.link, '') LIKE '/admin/salon%' AND COALESCE(n.\`key\`, '') LIKE 'salon-review:%') OR (COALESCE(n.link, '') LIKE '/admin/studio%' AND COALESCE(n.\`key\`, '') LIKE 'creator-review:%') OR (COALESCE(n.link, '') = '/admin/stickers' AND (COALESCE(n.\`key\`, '') LIKE 'sticker-pack-review:%' OR COALESCE(n.\`key\`, '') LIKE 'sticker-pack-resubmit:%')) OR (COALESCE(n.link, '') = '/admin/today' AND COALESCE(n.\`key\`, '') LIKE 'today-review:%') OR (COALESCE(n.link, '') LIKE '/admin/music/concerts/contributions%' AND COALESCE(n.\`key\`, '') LIKE 'concert-review:%') OR COALESCE(n.\`key\`, '') LIKE 'feedback-new:%')) AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%') THEN 1 END) AS systemCount,
+        COUNT(CASE WHEN n.type NOT IN ('REPLY', 'LIKE', 'PROFILE_BACKGROUND_LIKE', 'FRIEND_REQUEST', 'FOLLOW', 'MESSAGE', 'FEEDBACK', 'REVIEW') AND NOT (n.type = 'ACTIVITY' AND (COALESCE(n.link, '') LIKE '/games/guess-song/duel%' OR COALESCE(n.link, '') LIKE '/user/%')) AND NOT (n.type = 'BIRTHDAY_GREETING' AND COALESCE(n.link, '') LIKE '/user/%') AND NOT ${legacyReviewClassSql()} AND NOT (n.type='ADMIN' AND COALESCE(n.\`key\`, '') LIKE 'feedback-new:%') AND (n.link IS NULL OR n.link NOT LIKE '/feedback/%') THEN 1 END) AS systemCount,
         ${reviewCountSql} AS review
       FROM Notification n
       WHERE n.recipientId = ${userId}
         AND n.readAt IS NULL
         ${postReviewVisibilitySql(projection)}
+        ${notificationReviewVisibilitySql(access)}
         ${voiceAggregateVisibilitySql()}
     `,
     getUnreadSystemCategoryCounts(userId, now),
@@ -620,17 +571,25 @@ async function loadUnreadSummary(userId: string, canReview: boolean, projection:
 }
 
 export async function getUnreadSummary(userId: string, canReview = false): Promise<UnreadSummary> {
-  const projection = await getPostReviewProjectionScope(userId, canReview)
+  const access = await getNotificationReviewAccess(userId)
+  canReview = access.size > 0
+  const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'))
   // A changed Post permission must never share an in-flight projection
   // from the old permission scope, even if another review permission remains.
-  const inFlightKey = `${JSON.stringify(userId)}:${canReview ? 'review' : 'standard'}:${projection.active}:${projection.canPostReview}:${projection.pendingPostCount ?? 'na'}`
+  const inFlightKey = `${JSON.stringify(userId)}:${canReview ? 'review' : 'standard'}:${projection.active}:${projection.canPostReview}:${projection.pendingPostCount ?? 'na'}:${notificationReviewAccessKey(access)}`
   const inFlight = unreadSummaryInFlight.get(inFlightKey)
-  if (inFlight) return inFlight
+  if (inFlight) {
+    const summary=await inFlight
+    if (access.size && notificationReviewAccessKey(await getNotificationReviewAccess(userId)) !== notificationReviewAccessKey(access)) throw new Error('Notification review permission changed during summary')
+    return summary
+  }
 
-  const request = loadUnreadSummary(userId, canReview, projection)
+  const request = loadUnreadSummary(userId, canReview, projection, access)
   unreadSummaryInFlight.set(inFlightKey, request)
   try {
-    return await request
+    const summary=await request
+    if (access.size && notificationReviewAccessKey(await getNotificationReviewAccess(userId)) !== notificationReviewAccessKey(access)) throw new Error('Notification review permission changed during summary')
+    return summary
   } finally {
     if (unreadSummaryInFlight.get(inFlightKey) === request) unreadSummaryInFlight.delete(inFlightKey)
   }
@@ -678,10 +637,11 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   // page query succeeds, so a failed list/count path remains strictly read-only.
   const now = new Date()
   const category = parseNotificationCategory(options.category)
-  const canReview = options.canReview === true
+  const access = await getNotificationReviewAccess(userId)
+  const canReview = access.size > 0
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || 20) || 20, 1), MAX_NOTIFICATION_PAGE_SIZE)
-  const projection = await getPostReviewProjectionScope(userId, canReview, true)
-  const visibility = postReviewVisibilityWhere(projection)
+  const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'), true)
+  const visibility = { AND: [postReviewVisibilityWhere(projection), notificationReviewVisibilityWhere(access)] }
   const personalCategory: Prisma.NotificationWhereInput = { AND: [getNotificationCategoryFilter(category, canReview), visibility] }
   const personalWhere = getNotificationVisibilityFilter(userId, {
     ...personalCategory,
@@ -738,6 +698,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         WHERE n.recipientId = ${userId}
           ${personalCategorySql}
           ${postReviewVisibilitySql(projection)}
+          ${notificationReviewVisibilitySql(access)}
           ${voiceAggregateVisibilitySql()}
           ${unreadPersonalSql}
         UNION ALL
@@ -765,6 +726,9 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
     return unavailablePage()
   }
 
+  // Recheck a privileged snapshot before hydration: a permission revoked
+  // during count/union must not allow the second phase to expose content.
+  if (access.size && notificationReviewAccessKey(await getNotificationReviewAccess(userId)) !== notificationReviewAccessKey(access)) return unavailablePage()
   const personalIds = rows.filter((row) => row.source === 'personal').map((row) => row.id)
   const systemIds = rows.filter((row) => row.source === 'system').map((row) => row.id)
   const [personalResult, systemResult] = await Promise.allSettled([
@@ -1390,6 +1354,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
     }, new Error('notification(s) rendered with placeholder due to missing related content'))
   }
 
+  if (access.size && notificationReviewAccessKey(await getNotificationReviewAccess(userId)) !== notificationReviewAccessKey(access)) return unavailablePage()
   return {
     items,
     total,
@@ -1514,11 +1479,13 @@ export async function markUnifiedNotificationReadWithState(userId: string, sourc
   }
 
   const readAt = new Date()
-  const projection = await getPostReviewProjectionScope(userId, canReview)
+  const access = await getNotificationReviewAccess(userId)
+  canReview = access.size > 0
+  const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'))
   if (projection.canPostReview && await prisma.notification.findFirst({ where: { recipientId: userId, id, key: POST_REVIEW_AGGREGATE_KEY }, select: { id: true } })) {
     return prisma.$transaction(tx => markPostReviewAggregateRead(tx, userId, { id, expectedCreatedAt, now: readAt }))
   }
-  const readScope = { AND: [getNotificationCategoryFilter('all', canReview), postReviewVisibilityWhere({ ...projection, canPostReview: false })], id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }
+  const readScope = { AND: [getNotificationCategoryFilter('all', canReview), postReviewVisibilityWhere({ ...projection, canPostReview: false }), notificationReviewVisibilityWhere(access)], id, ...(expectedCreatedAt && { createdAt: expectedCreatedAt }) }
   const result = await prisma.notification.updateMany({
     where: getUnreadNotificationWhere(userId, readScope),
     data: { isRead: true, readAt },
@@ -1559,9 +1526,11 @@ export async function markPersonalNotificationsForTargetRead(input: {
 }
 
 export async function markNotificationCategoryRead(userId: string, category: Exclude<NotificationCategory, 'all'>, canReview = false, cutoff = new Date()) {
+  const access = await getNotificationReviewAccess(userId)
+  canReview = access.size > 0
   if (category === 'review' && !canReview) return
-  const projection = await getPostReviewProjectionScope(userId, canReview)
-  const visibility = postReviewVisibilityWhere({ ...projection, canPostReview: false })
+  const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'))
+  const visibility = { AND: [postReviewVisibilityWhere({ ...projection, canPostReview: false }), notificationReviewVisibilityWhere(access)] }
   const now = new Date()
 
   await prisma.$transaction(async (tx) => {
@@ -1593,8 +1562,10 @@ export async function markNotificationCategoryRead(userId: string, category: Exc
 }
 
 export async function markAllUnifiedNotificationsRead(userId: string, cutoff = new Date(), canReview = false) {
-  const projection = await getPostReviewProjectionScope(userId, canReview)
-  const visibility = postReviewVisibilityWhere({ ...projection, canPostReview: false })
+  const access = await getNotificationReviewAccess(userId)
+  canReview = access.size > 0
+  const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'))
+  const visibility = { AND: [postReviewVisibilityWhere({ ...projection, canPostReview: false }), notificationReviewVisibilityWhere(access)] }
   const now = new Date()
   const unreadSystem = await prisma.systemNotification.findMany({
     where: { ...getSystemNotificationWhere(cutoff, 'all', userId, true), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
@@ -1635,7 +1606,8 @@ export async function markAllUnifiedNotificationsRead(userId: string, cutoff = n
  */
 export async function markModerationNotificationsRead(userId: string) {
   const readAt = new Date()
-  const pendingReviewNotifications = await isPostReviewAggregationActive() ? [] : await prisma.notification.findMany({
+  const access = await getNotificationReviewAccess(userId)
+  const pendingReviewNotifications = !access.has('post_manage') || await isPostReviewAggregationActive() ? [] : await prisma.notification.findMany({
     where: {
       recipientId: userId,
       readAt: null,
@@ -1665,7 +1637,7 @@ export async function markModerationNotificationsRead(userId: string) {
   })
   let count = resultNotifications.count
 
-  if (reviewPostIds.length) {
+  if (reviewPostIds.length && (await getNotificationReviewAccess(userId)).has('post_manage')) {
     const completedPosts = await prisma.post.findMany({
       where: { id: { in: reviewPostIds }, moderationStatus: { not: 'PENDING' } },
       select: { id: true },

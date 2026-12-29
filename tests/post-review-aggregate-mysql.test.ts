@@ -127,7 +127,7 @@ test('post-review aggregation real MySQL, authenticated routes, generations, 0/1
     })) })
     await prisma.profile.createMany({ data: users.map(userId => ({ userId, displayName: userId })) })
     await prisma.adminPermission.createMany({ data: [
-      { userId: admin, permissionKey: 'post_manage' }, { userId: second, permissionKey: 'post_manage' }, { userId: other, permissionKey: 'music_manage' },
+      { userId: admin, permissionKey: 'post_manage' }, { userId: admin, permissionKey: 'music_manage' }, { userId: second, permissionKey: 'post_manage' }, { userId: other, permissionKey: 'music_manage' },
     ] })
     await prisma.board.create({ data: { id: board, slug: board, name: board } })
     assert.equal(await prisma.post.count({ where: q.pendingPostReviewWhere }), 0)

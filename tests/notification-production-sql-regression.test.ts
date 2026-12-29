@@ -97,7 +97,7 @@ test('全部分类的 count/list 共享分类入口、已读语义和系统通�
   const list = unifiedListBlock()
   const union = unifiedUnionBlock()
   assert.match(list, /const personalCategory: Prisma\.NotificationWhereInput = \{ AND: \[getNotificationCategoryFilter\(category, canReview\), visibility\] \}/)
-  assert.match(list, /const visibility = postReviewVisibilityWhere\(projection\)/)
+  assert.match(list, /const visibility = \{ AND: \[postReviewVisibilityWhere\(projection\), notificationReviewVisibilityWhere\(access\)\] \}/)
   assert.match(union, /\$\{postReviewVisibilitySql\(projection\)\}/)
   assert.match(list, /const personalCategorySql = getPersonalNotificationCategorySql\(category, canReview\)/)
   assert.match(list, /const systemWhere = getSystemNotificationWhere\(now, category, userId, options\.unreadOnly\)/)
@@ -161,7 +161,7 @@ test('readAt 非空不会被普通未读过滤器选中', () => {
 test('单条已读接口写入 readAt 并限定 recipientId', () => {
   const route = read('app/api/notifications/[notificationId]/read/route.ts')
   assert.match(route, /markUnifiedNotificationReadWithState\(guard\.user\.id/)
-  assert.match(service, /const readScope = \{ AND: \[getNotificationCategoryFilter\('all', canReview\), postReviewVisibilityWhere\(\{ \.\.\.projection, canPostReview: false \}\)\], id, .*createdAt: expectedCreatedAt/)
+  assert.match(service, /const readScope = \{ AND: \[getNotificationCategoryFilter\('all', canReview\), postReviewVisibilityWhere\(\{ \.\.\.projection, canPostReview: false \}\), notificationReviewVisibilityWhere\(access\)\], id, .*createdAt: expectedCreatedAt/)
   assert.match(service, /where: getUnreadNotificationWhere\(userId, readScope\)/)
   assert.match(service, /data: \{ isRead: true, readAt \}/)
 })

@@ -380,6 +380,7 @@ test('legacy schema: real mutual follows stay in history without DM unread; priv
     const beforeReviewClick = new Date(Date.now() - 1_000)
     await prisma.notification.createMany({ data: [reviewerNotice, reviewerBulkNotice].map(id => ({
       id, recipientId: reviewer, type: 'REVIEW', title: 'Authorized review',
+      key: 'post-review:' + id, link: '/admin/posts/review?postId=' + id,
       createdAt: beforeReviewClick, updatedAt: beforeReviewClick,
     })) })
     assert.equal((await auth.getCurrentUserById(reviewer))?.role, 'SUPER_ADMIN')
