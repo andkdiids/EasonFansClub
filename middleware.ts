@@ -178,6 +178,15 @@ function isImmutablePublicPath(pathname: string) {
 function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (!/^Bearer\s+/i.test(request.headers.get('authorization') || '')) return false
   if (request.method === 'GET' && pathname === '/api/studio/frame-revenue') return true
+  // Voice handlers enforce the actual native session, owner and resource permissions.
+  if (request.method === 'GET' && pathname === '/api/voice-comment/permission') return true
+  if (['GET', 'HEAD'].includes(request.method) && /^\/api\/voice-comment\/audio\/[A-Za-z0-9_-]{1,100}$/.test(pathname)) return true
+  if (request.method === 'POST' && (
+    pathname === '/api/voice-comment/upload'
+    || pathname === '/api/voice-comment/chameleon/event'
+    || /^\/api\/voice-comment\/audio\/[A-Za-z0-9_-]{1,100}\/event$/.test(pathname)
+    || /^\/api\/voice-comment\/report\/[A-Za-z0-9_-]{1,100}$/.test(pathname)
+  )) return true
   // The delivery handler verifies the mobile session, campaign, rights and clip revision.
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
@@ -317,6 +326,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/angel-gift/recycle/all'
       || pathname === '/api/feedback'
       || pathname === '/api/uploads/feedback-image'
+      || pathname === '/api/uploads/profile-image'
       || /^\/api\/material-redemptions\/[^/]+\/exchange$/.test(pathname)
       || pathname === '/api/account/security/password/change'
       || pathname === '/api/account/security/questions'
