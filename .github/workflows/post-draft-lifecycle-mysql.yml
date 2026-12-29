@@ -122,6 +122,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm exec tsx --test tests/post-draft-lifecycle-web-browser.test.ts
+      - run: pnpm exec tsx --test tests/post-draft-lifecycle-web-browser.test.ts tests/web-account-panel-browser.test.ts
         env:
           PROFILE_QA: '1'
+          WEB_ACCOUNT_BROWSER_QA: '1'

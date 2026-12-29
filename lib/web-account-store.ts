@@ -153,7 +153,11 @@ export function createWebAccountStore(db: PrismaClient, validateSlot: WebAccount
         // Bounded by capacity; use the same snapshot as the represented active slot.
         for (const slot of saved) {
           const isValid = validAt(slot, now) && await validateSlot(tx, slot)
-          slots.push({ ...slot, isValid })
+          // A still-live slot may require a fresh proof after a security change.
+          // Keep the original admission decision; an infrastructure error is
+          // deliberately not caught here and must propagate as unavailable.
+          const expiryReason = isValid ? undefined : slot.expiresAt <= now ? 'TIME' as const : 'SECURITY' as const
+          slots.push({ ...slot, isValid, expiryReason })
         }
         slots.sort((a, b) => Number(b.id === container.activeSlotId) - Number(a.id === container.activeSlotId))
         return { container, slots }

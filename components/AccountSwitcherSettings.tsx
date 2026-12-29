@@ -21,6 +21,8 @@ export function AccountSwitcherSettings(props: Props) {
   const [stale, setStale] = useState(false)
   const [reauthRequired, setReauthRequired] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [refreshUnavailable, setRefreshUnavailable] = useState(false)
+  const refreshSnapshot = useRef<(() => Promise<void>) | null>(null)
   const [choiceOpen, setChoiceOpen] = useState(false)
   const resolveChoice = useRef<((choice: AccountDraftChoice) => void) | null>(null)
   const draftPlan = useRef<AccountDraftTransitionPlan | null>(null)
@@ -61,30 +63,48 @@ export function AccountSwitcherSettings(props: Props) {
   }, [])
 
   useEffect(() => {
-    // No private providers are mounted in the recovery document. Reconcile
-    // current group state on resume before letting it initiate another switch.
-    if (expected.ownerId !== null) return
+    // Reconcile only the document's original, pinned group. A stale or
+    // replaced actor must still navigate afresh; a transient error is unknown.
+    const view = expected.view
+    if (!view || stale || loading) return
     let cancelled = false
     let pending = false
     const verify = async () => {
       if (cancelled || pending || invalidated.current || document.visibilityState !== 'visible') return
       pending = true
       try {
-        const reply = await createBrowserAccountTransport().list(expected.view)
+        const reply = await createBrowserAccountTransport().list(view)
         if (cancelled || invalidated.current) return
-        if (reply.code === 'STALE_ACCOUNT_VIEW' || reply.code === 'AUTH_REQUIRED' || (reply.ok && !snapshotForSettingsDocument(reply, expected))) {
+        const next = snapshotForSettingsDocument(reply, expected)
+        if (reply.code === 'STALE_ACCOUNT_VIEW' || reply.code === 'AUTH_REQUIRED' || reply.code === 'WEB_ACCOUNT_AUTH_REQUIRED' || (reply.ok && !next)) {
           invalidated.current = true
           setSnapshot(null)
           setStale(true)
           setLoading(false)
+        } else if (next) {
+          setSnapshot(next)
+          setRefreshUnavailable(false)
+        } else {
+          // Do not overwrite a known snapshot with synthetic expiry, or adopt
+          // another account, when the network or identity service is unavailable.
+          setRefreshUnavailable(true)
         }
       } finally { pending = false }
     }
+    refreshSnapshot.current = verify
     window.addEventListener('focus', verify)
     window.addEventListener('online', verify)
+    window.addEventListener('pageshow', verify)
     document.addEventListener('visibilitychange', verify)
-    return () => { cancelled = true; window.removeEventListener('focus', verify); window.removeEventListener('online', verify); document.removeEventListener('visibilitychange', verify) }
-  }, [expected])
+    return () => {
+      cancelled = true
+      if (refreshSnapshot.current === verify) refreshSnapshot.current = null
+      window.removeEventListener('focus', verify)
+      window.removeEventListener('online', verify)
+      window.removeEventListener('pageshow', verify)
+      document.removeEventListener('visibilitychange', verify)
+    }
+  }, [expected, stale, loading])
 
   async function beforeChange() {
     setDraftNotice('')
@@ -160,6 +180,7 @@ export function AccountSwitcherSettings(props: Props) {
   return <>
     <AccountSwitcherPanel snapshot={snapshot} ownerId={ownerId ?? undefined} autoEstablish beforeChange={beforeChange}
       onIdentityChange={confirmedChange} onUncertainOutcome={uncertainOutcome} onRejected={rejected} />
+    {refreshUnavailable && <p className="px-4 pb-4 text-sm" role="status">暫時無法更新登入狀態，請稍後重試。 <button type="button" className={buttonClass} onClick={() => { void refreshSnapshot.current?.() }}>重試</button></p>}
     {draftNotice && <p className="px-4 pb-4 text-sm" role="status">{draftNotice}</p>}
     {choiceOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label="儲存草稿">
       <section className="w-full max-w-sm space-y-4 rounded-xl bg-[var(--surface)] p-5 text-[var(--foreground)]">

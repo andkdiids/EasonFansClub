@@ -41,3 +41,13 @@ test('settings document refuses stale actor, a different browser group, expired 
   assert.equal(snapshotForSettingsDocument(legacy, { ...expected, ownerId: 'other-user', view: null }), null)
   assert.equal(snapshotForSettingsDocument(response([row]), { ...expected, view: null }), null)
 })
+test('saved account expiry reason distinguishes real time from security while preserving old payloads', () => {
+  const bad = { ...row, current: false, status: 'EXPIRED' }
+  assert.equal(parseAccountSwitcherSnapshot(response([bad]))?.accounts[0].expiryReason, undefined)
+  assert.equal(parseAccountSwitcherSnapshot(response([{ ...bad, expiryReason: 'TIME' }]))?.accounts[0].expiryReason, 'TIME')
+  assert.equal(parseAccountSwitcherSnapshot(response([{ ...bad, expiryReason: 'SECURITY' }]))?.accounts[0].expiryReason, 'SECURITY')
+  assert.equal(parseAccountSwitcherSnapshot(response([{ ...bad, expiryReason: 'PASSWORD_RESET_DETAIL' }]))?.accounts[0].expiryReason, undefined)
+  assert.equal(parseAccountSwitcherSnapshot(response([{ ...row, expiryReason: 'TIME' }]))?.accounts[0].expiryReason, undefined)
+  assert.equal(snapshotForSettingsDocument(response([{ ...row, status: 'EXPIRED', expiryReason: 'SECURITY' }]), { ownerId: 'old-user-id', uid: 119, view }), null)
+  assert.ok(snapshotForSettingsDocument(response([{ ...row, status: 'EXPIRED', expiryReason: 'SECURITY' }]), { ownerId: null, uid: null, view }))
+})
