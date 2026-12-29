@@ -45,11 +45,11 @@ function requireThat(condition, code) {
   if (!condition) throw new Error(code)
 }
 
-function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta26Pin, beta27Pin, beta28Pin, beta29Pin, beta30Pin, beta31Pin, beta32Pin, beta33Pin, beta34Pin, beta35Pin, beta36Pin, beta37Pin, beta38Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin) {
+function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta26Pin, beta27Pin, beta28Pin, beta29Pin, beta30Pin, beta31Pin, beta32Pin, beta33Pin, beta34Pin, beta35Pin, beta36Pin, beta37Pin, beta38Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin, beta50Pin) {
   requireThat(metadata && typeof metadata === 'object' && !Array.isArray(metadata), 'INVALID_METADATA')
   const actualKeys = Object.keys(metadata).sort()
   requireThat(JSON.stringify(actualKeys) === JSON.stringify([...METADATA_KEYS].sort()), 'INVALID_METADATA_KEYS')
-  requireThat(metadata.ANDROID_VERSION_NAME === (metadata.ANDROID_VERSION_CODE === 59 ? '1.0.0-beta.46' : metadata.ANDROID_VERSION_CODE === 60 ? '1.0.0-beta.47' : metadata.ANDROID_VERSION_CODE === 61 ? '1.0.0-beta.48' : metadata.ANDROID_VERSION_CODE === 62 ? '1.0.0-beta.49' : metadata.ANDROID_VERSION_CODE === 58 ? '1.0.0-beta.45' : metadata.ANDROID_VERSION_CODE === 57 ? '1.0.0-beta.44' : metadata.ANDROID_VERSION_CODE === 56 ? '1.0.0-beta.43' : metadata.ANDROID_VERSION_CODE === 54 ? '1.0.0-beta.41' : metadata.ANDROID_VERSION_CODE === 53 ? '1.0.0-beta.40' : metadata.ANDROID_VERSION_CODE === 52 ? '1.0.0-beta.39' : metadata.ANDROID_VERSION_CODE === 51 ? '1.0.0-beta.38' : metadata.ANDROID_VERSION_CODE === 50 ? '1.0.0-beta.37' : metadata.ANDROID_VERSION_CODE === 49 ? '1.0.0-beta.36' : metadata.ANDROID_VERSION_CODE === 48 ? '1.0.0-beta.35' : metadata.ANDROID_VERSION_CODE === 47 ? '1.0.0-beta.34' : metadata.ANDROID_VERSION_CODE === 46 ? '1.0.0-beta.33' : metadata.ANDROID_VERSION_CODE === 45 ? '1.0.0-beta.32' : metadata.ANDROID_VERSION_CODE === 44 ? '1.0.0-beta.31' : metadata.ANDROID_VERSION_CODE === 43 ? '1.0.0-beta.30' : metadata.ANDROID_VERSION_CODE === 42 ? '1.0.0-beta.29' : metadata.ANDROID_VERSION_CODE === 41 ? '1.0.0-beta.28' : metadata.ANDROID_VERSION_CODE === 40 ? '1.0.0-beta.27' : metadata.ANDROID_VERSION_CODE === 39 ? '1.0.0-beta.26' : metadata.ANDROID_VERSION_CODE === 37 ? '1.0.0-beta.24' : metadata.ANDROID_VERSION_CODE === 36 ? '1.0.0-beta.23' : metadata.ANDROID_VERSION_CODE === 35 ? '1.0.0-beta.22' : '1.0.0-beta.21'), 'INVALID_VERSION_NAME')
+  requireThat(metadata.ANDROID_VERSION_NAME === (metadata.ANDROID_VERSION_CODE === 59 ? '1.0.0-beta.46' : metadata.ANDROID_VERSION_CODE === 60 ? '1.0.0-beta.47' : metadata.ANDROID_VERSION_CODE === 61 ? '1.0.0-beta.48' : metadata.ANDROID_VERSION_CODE === 62 ? '1.0.0-beta.49' : metadata.ANDROID_VERSION_CODE === 63 ? '1.0.0-beta.50' : metadata.ANDROID_VERSION_CODE === 58 ? '1.0.0-beta.45' : metadata.ANDROID_VERSION_CODE === 57 ? '1.0.0-beta.44' : metadata.ANDROID_VERSION_CODE === 56 ? '1.0.0-beta.43' : metadata.ANDROID_VERSION_CODE === 54 ? '1.0.0-beta.41' : metadata.ANDROID_VERSION_CODE === 53 ? '1.0.0-beta.40' : metadata.ANDROID_VERSION_CODE === 52 ? '1.0.0-beta.39' : metadata.ANDROID_VERSION_CODE === 51 ? '1.0.0-beta.38' : metadata.ANDROID_VERSION_CODE === 50 ? '1.0.0-beta.37' : metadata.ANDROID_VERSION_CODE === 49 ? '1.0.0-beta.36' : metadata.ANDROID_VERSION_CODE === 48 ? '1.0.0-beta.35' : metadata.ANDROID_VERSION_CODE === 47 ? '1.0.0-beta.34' : metadata.ANDROID_VERSION_CODE === 46 ? '1.0.0-beta.33' : metadata.ANDROID_VERSION_CODE === 45 ? '1.0.0-beta.32' : metadata.ANDROID_VERSION_CODE === 44 ? '1.0.0-beta.31' : metadata.ANDROID_VERSION_CODE === 43 ? '1.0.0-beta.30' : metadata.ANDROID_VERSION_CODE === 42 ? '1.0.0-beta.29' : metadata.ANDROID_VERSION_CODE === 41 ? '1.0.0-beta.28' : metadata.ANDROID_VERSION_CODE === 40 ? '1.0.0-beta.27' : metadata.ANDROID_VERSION_CODE === 39 ? '1.0.0-beta.26' : metadata.ANDROID_VERSION_CODE === 37 ? '1.0.0-beta.24' : metadata.ANDROID_VERSION_CODE === 36 ? '1.0.0-beta.23' : metadata.ANDROID_VERSION_CODE === 35 ? '1.0.0-beta.22' : '1.0.0-beta.21'), 'INVALID_VERSION_NAME')
   const releaseCandidate = metadata.ANDROID_VERSION_CODE === 23 ? 'rc3'
     : metadata.ANDROID_VERSION_CODE === 24 ? 'rc4'
       : metadata.ANDROID_VERSION_CODE === 25 ? 'rc5'
@@ -61,7 +61,7 @@ function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta
                 : metadata.ANDROID_VERSION_CODE === 31 ? 'rc11'
                   : metadata.ANDROID_VERSION_CODE === 32 ? 'rc12'
                     : metadata.ANDROID_VERSION_CODE === 33 ? 'rc13'
-                    : metadata.ANDROID_VERSION_CODE === 34 ? 'rc14' : metadata.ANDROID_VERSION_CODE === 35 ? 'beta22' : metadata.ANDROID_VERSION_CODE === 36 ? 'beta23' : metadata.ANDROID_VERSION_CODE === 37 ? 'beta24' : metadata.ANDROID_VERSION_CODE === 39 ? 'beta26' : metadata.ANDROID_VERSION_CODE === 40 ? 'beta27' : metadata.ANDROID_VERSION_CODE === 41 ? 'beta28' : metadata.ANDROID_VERSION_CODE === 42 ? 'beta29' : metadata.ANDROID_VERSION_CODE === 43 ? 'beta30' : metadata.ANDROID_VERSION_CODE === 44 ? 'beta31' : metadata.ANDROID_VERSION_CODE === 45 ? 'beta32' : metadata.ANDROID_VERSION_CODE === 46 ? 'beta33' : metadata.ANDROID_VERSION_CODE === 47 ? 'beta34' : metadata.ANDROID_VERSION_CODE === 48 ? 'beta35' : metadata.ANDROID_VERSION_CODE === 49 ? 'beta36' : metadata.ANDROID_VERSION_CODE === 50 ? 'beta37' : metadata.ANDROID_VERSION_CODE === 51 ? 'beta38' : metadata.ANDROID_VERSION_CODE === 52 ? 'beta39' : metadata.ANDROID_VERSION_CODE === 53 ? 'beta40' : metadata.ANDROID_VERSION_CODE === 54 ? 'beta41' : metadata.ANDROID_VERSION_CODE === 56 ? 'beta43' : metadata.ANDROID_VERSION_CODE === 57 ? 'beta44' : metadata.ANDROID_VERSION_CODE === 58 ? 'beta45' : metadata.ANDROID_VERSION_CODE === 59 ? 'beta46' : metadata.ANDROID_VERSION_CODE === 60 ? 'beta47' : metadata.ANDROID_VERSION_CODE === 61 ? 'beta48' : metadata.ANDROID_VERSION_CODE === 62 ? 'beta49' : null
+                    : metadata.ANDROID_VERSION_CODE === 34 ? 'rc14' : metadata.ANDROID_VERSION_CODE === 35 ? 'beta22' : metadata.ANDROID_VERSION_CODE === 36 ? 'beta23' : metadata.ANDROID_VERSION_CODE === 37 ? 'beta24' : metadata.ANDROID_VERSION_CODE === 39 ? 'beta26' : metadata.ANDROID_VERSION_CODE === 40 ? 'beta27' : metadata.ANDROID_VERSION_CODE === 41 ? 'beta28' : metadata.ANDROID_VERSION_CODE === 42 ? 'beta29' : metadata.ANDROID_VERSION_CODE === 43 ? 'beta30' : metadata.ANDROID_VERSION_CODE === 44 ? 'beta31' : metadata.ANDROID_VERSION_CODE === 45 ? 'beta32' : metadata.ANDROID_VERSION_CODE === 46 ? 'beta33' : metadata.ANDROID_VERSION_CODE === 47 ? 'beta34' : metadata.ANDROID_VERSION_CODE === 48 ? 'beta35' : metadata.ANDROID_VERSION_CODE === 49 ? 'beta36' : metadata.ANDROID_VERSION_CODE === 50 ? 'beta37' : metadata.ANDROID_VERSION_CODE === 51 ? 'beta38' : metadata.ANDROID_VERSION_CODE === 52 ? 'beta39' : metadata.ANDROID_VERSION_CODE === 53 ? 'beta40' : metadata.ANDROID_VERSION_CODE === 54 ? 'beta41' : metadata.ANDROID_VERSION_CODE === 56 ? 'beta43' : metadata.ANDROID_VERSION_CODE === 57 ? 'beta44' : metadata.ANDROID_VERSION_CODE === 58 ? 'beta45' : metadata.ANDROID_VERSION_CODE === 59 ? 'beta46' : metadata.ANDROID_VERSION_CODE === 60 ? 'beta47' : metadata.ANDROID_VERSION_CODE === 61 ? 'beta48' : metadata.ANDROID_VERSION_CODE === 62 ? 'beta49' : metadata.ANDROID_VERSION_CODE === 63 ? 'beta50' : null
   requireThat(releaseCandidate !== null, 'INVALID_VERSION_CODE')
   if (releaseCandidate === 'beta24') requireThat(beta24Pin && typeof beta24Pin === 'object' && !Array.isArray(beta24Pin), 'BETA24_ARTIFACT_PIN_NOT_READY')
   if (releaseCandidate === 'beta26') requireThat(beta26Pin && typeof beta26Pin === 'object' && !Array.isArray(beta26Pin), 'BETA26_ARTIFACT_PIN_NOT_READY')
@@ -87,6 +87,7 @@ function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta
   if (releaseCandidate === 'beta47') requireThat(beta47Pin && typeof beta47Pin === 'object' && !Array.isArray(beta47Pin), 'BETA47_ARTIFACT_PIN_NOT_READY')
   if (releaseCandidate === 'beta48') requireThat(beta48Pin && typeof beta48Pin === 'object' && !Array.isArray(beta48Pin), 'BETA48_ARTIFACT_PIN_NOT_READY')
   if (releaseCandidate === 'beta49') requireThat(beta49Pin && typeof beta49Pin === 'object' && !Array.isArray(beta49Pin), 'BETA49_ARTIFACT_PIN_NOT_READY')
+  if (releaseCandidate === 'beta50') requireThat(beta50Pin && typeof beta50Pin === 'object' && !Array.isArray(beta50Pin), 'BETA50_ARTIFACT_PIN_NOT_READY')
   requireThat(metadata.ANDROID_MINIMUM_VERSION_CODE === 19, 'INVALID_MINIMUM_VERSION_CODE')
   requireThat(metadata.ANDROID_FORCE_UPDATE === false, 'INVALID_FORCE_UPDATE')
   const objectKeyPattern = releaseCandidate === 'beta41'
@@ -105,6 +106,8 @@ function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta
     ? new RegExp(`^android/releases/ECFC-1\\.0\\.0-beta\\.48-internal-code61-${beta48Pin.mobileCommit}-run\\d+-attempt[1-9]\\d*\\.apk$`)
     : releaseCandidate === 'beta49'
     ? new RegExp(`^android/releases/ECFC-1\\.0\\.0-beta\\.49-internal-code62-${beta49Pin.mobileCommit}-run\\d+-attempt[1-9]\\d*\\.apk$`)
+    : releaseCandidate === 'beta50'
+    ? new RegExp(`^android/releases/ECFC-1\\.0\\.0-beta\\.50-internal-code63-${beta50Pin.mobileCommit}-run\\d+-attempt[1-9]\\d*\\.apk$`)
     : releaseCandidate === 'beta40'
     ? new RegExp(`^android/releases/ECFC-1\\.0\\.0-beta\\.40-internal-code53-${beta40Pin.mobileCommit}-run\\d+-attempt[1-9]\\d*\\.apk$`)
     : releaseCandidate === 'beta39'
@@ -159,7 +162,7 @@ function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta
   try { notes = JSON.parse(metadata.ANDROID_RELEASE_NOTES) } catch { throw new Error('INVALID_RELEASE_NOTES') }
   requireThat(Array.isArray(notes) && notes.length === 6
     && notes.every((note) => typeof note === 'string' && note.length > 0 && note.length <= 500), 'INVALID_RELEASE_NOTES')
-  requireThat(notes[5] === (releaseCandidate === 'beta46' ? 'Beta.46 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta48' ? 'Beta.48 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta49' ? 'Beta.49 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta47' ? 'Beta.47 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta45' ? 'Beta.45 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta44' ? 'Beta.44 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta43' ? 'Beta.43 内测版本' : releaseCandidate === 'beta41' ? 'Beta.41 内测版本' : releaseCandidate === 'beta40' ? 'Beta.40 内测版本' : releaseCandidate === 'beta39' ? 'Beta.39 内测版本' : releaseCandidate === 'beta38' ? 'Beta.38 内测版本' : releaseCandidate === 'beta37' ? 'Beta.37 内测版本' : releaseCandidate === 'beta36' ? 'Beta.36 内测版本' : releaseCandidate === 'beta35' ? 'Beta.35 内测版本' : releaseCandidate === 'beta34' ? 'Beta.34 内测版本' : releaseCandidate === 'beta33' ? 'Beta.33 内测版本' : releaseCandidate === 'beta32' ? 'Beta.32 内测版本' : releaseCandidate === 'beta31' ? 'Beta.31 内测版本' : releaseCandidate === 'beta30' ? 'Beta.30 内测版本' : releaseCandidate === 'beta29' ? 'Beta.29 内测版本' : releaseCandidate === 'beta28' ? 'Beta.28 内测版本' : releaseCandidate === 'beta27' ? 'Beta.27 内测版本' : releaseCandidate === 'beta26' ? 'Beta.26 内测版本' : releaseCandidate === 'beta24' ? 'Beta.24 内测版本' : releaseCandidate === 'beta23' ? 'Beta.23 正式版本' : releaseCandidate === 'beta22' ? 'Beta.22 正式版本' : `Beta.21 ${releaseCandidate.toUpperCase()} 内测版本`), 'INVALID_RELEASE_NOTES')
+  requireThat(notes[5] === (releaseCandidate === 'beta46' ? 'Beta.46 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta48' ? 'Beta.48 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta49' ? 'Beta.49 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta50' ? 'Beta.50 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta47' ? 'Beta.47 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta45' ? 'Beta.45 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta44' ? 'Beta.44 \u5185\u6d4b\u7248\u672c' : releaseCandidate === 'beta43' ? 'Beta.43 内测版本' : releaseCandidate === 'beta41' ? 'Beta.41 内测版本' : releaseCandidate === 'beta40' ? 'Beta.40 内测版本' : releaseCandidate === 'beta39' ? 'Beta.39 内测版本' : releaseCandidate === 'beta38' ? 'Beta.38 内测版本' : releaseCandidate === 'beta37' ? 'Beta.37 内测版本' : releaseCandidate === 'beta36' ? 'Beta.36 内测版本' : releaseCandidate === 'beta35' ? 'Beta.35 内测版本' : releaseCandidate === 'beta34' ? 'Beta.34 内测版本' : releaseCandidate === 'beta33' ? 'Beta.33 内测版本' : releaseCandidate === 'beta32' ? 'Beta.32 内测版本' : releaseCandidate === 'beta31' ? 'Beta.31 内测版本' : releaseCandidate === 'beta30' ? 'Beta.30 内测版本' : releaseCandidate === 'beta29' ? 'Beta.29 内测版本' : releaseCandidate === 'beta28' ? 'Beta.28 内测版本' : releaseCandidate === 'beta27' ? 'Beta.27 内测版本' : releaseCandidate === 'beta26' ? 'Beta.26 内测版本' : releaseCandidate === 'beta24' ? 'Beta.24 内测版本' : releaseCandidate === 'beta23' ? 'Beta.23 正式版本' : releaseCandidate === 'beta22' ? 'Beta.22 正式版本' : `Beta.21 ${releaseCandidate.toUpperCase()} 内测版本`), 'INVALID_RELEASE_NOTES')
   requireThat(typeof metadata.ANDROID_PUBLISHED_AT === 'string'
     && Number.isFinite(Date.parse(metadata.ANDROID_PUBLISHED_AT)), 'INVALID_PUBLISHED_AT')
   if (releaseCandidate === 'rc11') {
@@ -805,6 +808,32 @@ function validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta
     requireThat(metadata.ANDROID_APK_SIZE === beta49Pin.size, 'INVALID_BETA49_APK_SIZE')
     requireThat(JSON.stringify(notes) === JSON.stringify(beta49Pin.releaseNotes), 'INVALID_BETA49_RELEASE_NOTES')
   }
+  if (releaseCandidate === 'beta50') {
+    requireThat(JSON.stringify(Object.keys(beta50Pin).sort()) === JSON.stringify([
+      'builtSource', 'mobileCommit', 'releaseNotes', 'rollback', 'sha256', 'size', 'sourceFile', 'versionCode', 'versionName',
+    ]), 'BETA50_ARTIFACT_PIN_NOT_READY')
+    requireThat(beta50Pin.versionName === '1.0.0-beta.50' && beta50Pin.versionCode === 63
+      && typeof beta50Pin.builtSource === 'string' && /^[a-f0-9]{40}$/.test(beta50Pin.builtSource) && beta50Pin.builtSource === beta50Pin.mobileCommit
+      && typeof beta50Pin.mobileCommit === 'string' && /^[a-f0-9]{40}$/i.test(beta50Pin.mobileCommit)
+      && typeof beta50Pin.sourceFile === 'string' && /^ECFC-[A-Za-z0-9.-]+\.apk$/.test(beta50Pin.sourceFile)
+      && typeof beta50Pin.sha256 === 'string' && /^[A-F0-9]{64}$/.test(beta50Pin.sha256)
+      && Number.isSafeInteger(beta50Pin.size) && beta50Pin.size >= 10000000 && beta50Pin.size <= 500000000
+      && Array.isArray(beta50Pin.releaseNotes) && beta50Pin.releaseNotes.length === 6
+      && beta50Pin.releaseNotes.every((note) => typeof note === 'string' && note.length > 0 && note.length <= 500),
+    'BETA50_ARTIFACT_PIN_NOT_READY')
+    const rollback = beta50Pin.rollback
+    requireThat(rollback && typeof rollback === 'object' && !Array.isArray(rollback)
+      && JSON.stringify(Object.keys(rollback).sort()) === JSON.stringify(['objectKey', 'sha256', 'size', 'versionCode'])
+      && rollback.versionCode === 62
+      && typeof rollback.objectKey === 'string'
+      && /^android\/releases\/ECFC-1\.0\.0-beta\.49-internal-code62-[a-f0-9]{40}-run\d+-attempt[1-9]\d*\.apk$/.test(rollback.objectKey)
+      && typeof rollback.sha256 === 'string' && /^[A-F0-9]{64}$/.test(rollback.sha256)
+      && Number.isSafeInteger(rollback.size) && rollback.size >= 10000000 && rollback.size <= 500000000,
+    'BETA50_ROLLBACK_PIN_INVALID')
+    requireThat(metadata.ANDROID_APK_SHA256 === beta50Pin.sha256, 'INVALID_BETA50_APK_SHA256')
+    requireThat(metadata.ANDROID_APK_SIZE === beta50Pin.size, 'INVALID_BETA50_APK_SIZE')
+    requireThat(JSON.stringify(notes) === JSON.stringify(beta50Pin.releaseNotes), 'INVALID_BETA50_RELEASE_NOTES')
+  }
 }
 
 function validateExpectedCurrentMetadata(source, expectedCurrentMetadata) {
@@ -949,8 +978,8 @@ function createProtectedBackup(sharedDir, envPath, originalStat, originalContent
   return backupPath
 }
 
-export function configureAndroidVersionEnv({ appDir, expectedProductionSha, metadata, expectedCurrentMetadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta26Pin, beta27Pin, beta28Pin, beta29Pin, beta30Pin, beta31Pin, beta32Pin, beta33Pin, beta34Pin, beta35Pin, beta36Pin, beta37Pin, beta38Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin, now = new Date() }) {
-  validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta26Pin, beta27Pin, beta28Pin, beta29Pin, beta30Pin, beta31Pin, beta32Pin, beta33Pin, beta34Pin, beta35Pin, beta36Pin, beta37Pin, beta38Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin)
+export function configureAndroidVersionEnv({ appDir, expectedProductionSha, metadata, expectedCurrentMetadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta26Pin, beta27Pin, beta28Pin, beta29Pin, beta30Pin, beta31Pin, beta32Pin, beta33Pin, beta34Pin, beta35Pin, beta36Pin, beta37Pin, beta38Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin, beta50Pin, now = new Date() }) {
+  validateMetadata(metadata, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta26Pin, beta27Pin, beta28Pin, beta29Pin, beta30Pin, beta31Pin, beta32Pin, beta33Pin, beta34Pin, beta35Pin, beta36Pin, beta37Pin, beta38Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin, beta50Pin)
   if (metadata.ANDROID_VERSION_CODE === 33) {
     requireThat(expectedCurrentMetadata && expectedCurrentMetadata.ANDROID_VERSION_CODE === 32
       && String(expectedCurrentMetadata.ANDROID_APK_SHA256).toUpperCase() === RC12_APK_SHA256
@@ -1119,6 +1148,12 @@ export function configureAndroidVersionEnv({ appDir, expectedProductionSha, meta
       && String(expectedCurrentMetadata.ANDROID_APK_SHA256).toUpperCase() === beta49Pin.rollback.sha256
       && expectedCurrentMetadata.ANDROID_APK_SIZE === beta49Pin.rollback.size, 'BETA49_CODE61_CAS_BASELINE_REQUIRED')
   }
+  if (metadata.ANDROID_VERSION_CODE === 63) {
+    requireThat(beta50Pin && expectedCurrentMetadata && expectedCurrentMetadata.ANDROID_VERSION_CODE === 62
+      && expectedCurrentMetadata.ANDROID_VERSION_NAME === '1.0.0-beta.49'
+      && String(expectedCurrentMetadata.ANDROID_APK_SHA256).toUpperCase() === beta50Pin.rollback.sha256
+      && expectedCurrentMetadata.ANDROID_APK_SIZE === beta50Pin.rollback.size, 'BETA50_CODE62_CAS_BASELINE_REQUIRED')
+  }
   validateProductionRelease(appDir, expectedProductionSha)
   const root = path.resolve(appDir)
   const sharedDir = path.join(root, 'shared')
@@ -1140,6 +1175,7 @@ export function configureAndroidVersionEnv({ appDir, expectedProductionSha, meta
   if (metadata.ANDROID_VERSION_CODE === 60) requireThat(dotenv.parse(original).ANDROID_APK_COS_KEY === beta47Pin.rollback.objectKey, 'BETA47_CODE59_ROLLBACK_SOURCE_MISMATCH')
   if (metadata.ANDROID_VERSION_CODE === 61) requireThat(dotenv.parse(original).ANDROID_APK_COS_KEY === beta48Pin.rollback.objectKey, 'BETA48_CODE60_ROLLBACK_SOURCE_MISMATCH')
   if (metadata.ANDROID_VERSION_CODE === 62) requireThat(dotenv.parse(original).ANDROID_APK_COS_KEY === beta49Pin.rollback.objectKey, 'BETA49_CODE61_ROLLBACK_SOURCE_MISMATCH')
+  if (metadata.ANDROID_VERSION_CODE === 63) requireThat(dotenv.parse(original).ANDROID_APK_COS_KEY === beta50Pin.rollback.objectKey, 'BETA50_CODE62_ROLLBACK_SOURCE_MISMATCH')
   validateExpectedCurrentMetadata(original.toString('utf8'), expectedCurrentMetadata)
   const updated = replaceMetadataLines(original.toString('utf8'), metadata)
   const backupPath = createProtectedBackup(sharedDir, envPath, envStat, original, now)
@@ -1293,9 +1329,9 @@ function validateCode36RollbackBaseline(metadata) {
   requireThat(Date.parse(metadata.ANDROID_PUBLISHED_AT || '') === Date.parse('2026-11-17T17:30:43.000Z'), 'ROLLBACK_SOURCE_PUBLISHED_AT_INVALID')
 }
 
-export function restoreAndroidVersionEnv({ appDir, expectedProductionSha, backupName, targetVersionCode, code30BackupObjectKey, expectedCurrentMetadata, expectedCurrentObjectKey, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin, now = new Date() }) {
+export function restoreAndroidVersionEnv({ appDir, expectedProductionSha, backupName, targetVersionCode, code30BackupObjectKey, expectedCurrentMetadata, expectedCurrentObjectKey, rc13Pin, rc14Pin, beta22Pin, beta23Pin, beta24Pin, beta39Pin, beta40Pin, beta41Pin, beta43Pin, beta44Pin, beta45Pin, beta46Pin, beta47Pin, beta48Pin, beta49Pin, beta50Pin, now = new Date() }) {
   const rollbackVersionCode = targetVersionCode
-  requireThat(rollbackVersionCode === 30 || rollbackVersionCode === 31 || rollbackVersionCode === 32 || rollbackVersionCode === 33 || rollbackVersionCode === 34 || rollbackVersionCode === 35 || rollbackVersionCode === 36 || rollbackVersionCode === 52 || rollbackVersionCode === 53 || rollbackVersionCode === 54 || rollbackVersionCode === 56 || rollbackVersionCode === 57 || rollbackVersionCode === 58 || rollbackVersionCode === 59 || rollbackVersionCode === 60 || rollbackVersionCode === 61, 'INVALID_ROLLBACK_TARGET')
+  requireThat(rollbackVersionCode === 30 || rollbackVersionCode === 31 || rollbackVersionCode === 32 || rollbackVersionCode === 33 || rollbackVersionCode === 34 || rollbackVersionCode === 35 || rollbackVersionCode === 36 || rollbackVersionCode === 52 || rollbackVersionCode === 53 || rollbackVersionCode === 54 || rollbackVersionCode === 56 || rollbackVersionCode === 57 || rollbackVersionCode === 58 || rollbackVersionCode === 59 || rollbackVersionCode === 60 || rollbackVersionCode === 61 || rollbackVersionCode === 62, 'INVALID_ROLLBACK_TARGET')
   requireThat(rollbackVersionCode === 30
     ? typeof code30BackupObjectKey === 'string'
     : !code30BackupObjectKey, 'INVALID_ROLLBACK_TARGET')
@@ -1431,6 +1467,20 @@ export function restoreAndroidVersionEnv({ appDir, expectedProductionSha, backup
     }
     validateMetadata(candidate, ...Array(27).fill(undefined), beta49Pin)
     requireThat(candidate.ANDROID_VERSION_CODE === 62, 'ROLLBACK_CURRENT_VERSION_CODE_MISMATCH')
+  } else if (rollbackVersionCode === 62) {
+    requireThat(expectedCurrentMetadata && expectedCurrentMetadata.ANDROID_VERSION_CODE === 63, 'BETA50_ROLLBACK_CAS_BASELINE_REQUIRED')
+    requireThat(typeof expectedCurrentObjectKey === 'string'
+      && /^android\/releases\/ECFC-1\.0\.0-beta\.50-internal-code63-[0-9a-f]{40}-run\d+-attempt[1-9]\d*\.apk$/.test(expectedCurrentObjectKey), 'BETA50_ROLLBACK_OBJECT_KEY_INVALID')
+    validateExpectedCurrentMetadata(currentContents.toString('utf8'), expectedCurrentMetadata)
+    requireThat(currentMetadata.ANDROID_APK_COS_KEY === expectedCurrentObjectKey, 'ANDROID_BASELINE_MISMATCH:ANDROID_APK_COS_KEY')
+    const candidate = { ...currentMetadata,
+      ANDROID_VERSION_CODE: Number(currentMetadata.ANDROID_VERSION_CODE),
+      ANDROID_MINIMUM_VERSION_CODE: Number(currentMetadata.ANDROID_MINIMUM_VERSION_CODE),
+      ANDROID_FORCE_UPDATE: currentMetadata.ANDROID_FORCE_UPDATE === 'false' ? false : currentMetadata.ANDROID_FORCE_UPDATE === 'true' ? true : null,
+      ANDROID_APK_SIZE: Number(currentMetadata.ANDROID_APK_SIZE),
+    }
+    validateMetadata(candidate, ...Array(28).fill(undefined), beta50Pin)
+    requireThat(candidate.ANDROID_VERSION_CODE === 63, 'ROLLBACK_CURRENT_VERSION_CODE_MISMATCH')
   } else if (rollbackVersionCode === 52) {
     requireThat(expectedCurrentMetadata && expectedCurrentMetadata.ANDROID_VERSION_CODE === 53, 'BETA40_ROLLBACK_CAS_BASELINE_REQUIRED')
     requireThat(typeof expectedCurrentObjectKey === 'string'
@@ -1626,6 +1676,17 @@ export function restoreAndroidVersionEnv({ appDir, expectedProductionSha, backup
     requireThat(original.ANDROID_VERSION_CODE === 61 && original.ANDROID_APK_COS_KEY === beta49Pin.rollback.objectKey
       && original.ANDROID_APK_SHA256 === beta49Pin.rollback.sha256 && original.ANDROID_APK_SIZE === beta49Pin.rollback.size,
     'BETA49_ROLLBACK_SOURCE_MISMATCH')
+  } else if (rollbackVersionCode === 62) {
+    const original = { ...originalMetadata,
+      ANDROID_VERSION_CODE: Number(originalMetadata.ANDROID_VERSION_CODE),
+      ANDROID_MINIMUM_VERSION_CODE: Number(originalMetadata.ANDROID_MINIMUM_VERSION_CODE),
+      ANDROID_FORCE_UPDATE: originalMetadata.ANDROID_FORCE_UPDATE === 'false' ? false : originalMetadata.ANDROID_FORCE_UPDATE === 'true' ? true : null,
+      ANDROID_APK_SIZE: Number(originalMetadata.ANDROID_APK_SIZE),
+    }
+    validateMetadata(original, ...Array(27).fill(undefined), beta49Pin)
+    requireThat(original.ANDROID_VERSION_CODE === 62 && original.ANDROID_APK_COS_KEY === beta50Pin.rollback.objectKey
+      && original.ANDROID_APK_SHA256 === beta50Pin.rollback.sha256 && original.ANDROID_APK_SIZE === beta50Pin.rollback.size,
+    'BETA50_ROLLBACK_SOURCE_MISMATCH')
   } else if (rollbackVersionCode === 52) {
     const original = { ...originalMetadata,
       ANDROID_VERSION_CODE: Number(originalMetadata.ANDROID_VERSION_CODE),
@@ -1648,13 +1709,13 @@ export function restoreAndroidVersionEnv({ appDir, expectedProductionSha, backup
   else validateRollbackBaseline(originalMetadata)
 
   const restoredMetadata = Object.fromEntries(METADATA_KEYS.map((key) => [key, originalMetadata[key]]))
-  restoredMetadata.ANDROID_VERSION_NAME = rollbackVersionCode === 58 ? '1.0.0-beta.45' : rollbackVersionCode === 60 ? '1.0.0-beta.47' : rollbackVersionCode === 61 ? '1.0.0-beta.48' : rollbackVersionCode === 59 ? '1.0.0-beta.46' : rollbackVersionCode === 57 ? '1.0.0-beta.44' : rollbackVersionCode === 56 ? '1.0.0-beta.43' : rollbackVersionCode === 54 ? '1.0.0-beta.41' : rollbackVersionCode === 53 ? '1.0.0-beta.40' : rollbackVersionCode === 52 ? '1.0.0-beta.39' : rollbackVersionCode === 36 ? '1.0.0-beta.23' : rollbackVersionCode === 35 ? '1.0.0-beta.22' : '1.0.0-beta.21'
+  restoredMetadata.ANDROID_VERSION_NAME = rollbackVersionCode === 58 ? '1.0.0-beta.45' : rollbackVersionCode === 60 ? '1.0.0-beta.47' : rollbackVersionCode === 61 ? '1.0.0-beta.48' : rollbackVersionCode === 62 ? '1.0.0-beta.49' : rollbackVersionCode === 59 ? '1.0.0-beta.46' : rollbackVersionCode === 57 ? '1.0.0-beta.44' : rollbackVersionCode === 56 ? '1.0.0-beta.43' : rollbackVersionCode === 54 ? '1.0.0-beta.41' : rollbackVersionCode === 53 ? '1.0.0-beta.40' : rollbackVersionCode === 52 ? '1.0.0-beta.39' : rollbackVersionCode === 36 ? '1.0.0-beta.23' : rollbackVersionCode === 35 ? '1.0.0-beta.22' : '1.0.0-beta.21'
   restoredMetadata.ANDROID_VERSION_CODE = rollbackVersionCode
   restoredMetadata.ANDROID_MINIMUM_VERSION_CODE = 19
   restoredMetadata.ANDROID_FORCE_UPDATE = false
   restoredMetadata.ANDROID_APK_COS_KEY = rollbackVersionCode === 30 ? code30BackupObjectKey : originalMetadata.ANDROID_APK_COS_KEY
-  restoredMetadata.ANDROID_APK_SHA256 = (rollbackVersionCode === 52 || rollbackVersionCode === 53 || rollbackVersionCode === 54 || rollbackVersionCode === 56 || rollbackVersionCode === 57 || rollbackVersionCode === 58 || rollbackVersionCode === 59 || rollbackVersionCode === 60 || rollbackVersionCode === 61) ? originalMetadata.ANDROID_APK_SHA256 : rollbackVersionCode === 36 ? BETA23_APK_SHA256 : rollbackVersionCode === 35 ? BETA22_APK_SHA256 : rollbackVersionCode === 34 ? RC14_APK_SHA256 : rollbackVersionCode === 33 ? RC13_APK_SHA256 : rollbackVersionCode === 32 ? RC12_APK_SHA256 : rollbackVersionCode === 31 ? RC11_APK_SHA256 : CODE30_APK_SHA256
-  restoredMetadata.ANDROID_APK_SIZE = (rollbackVersionCode === 52 || rollbackVersionCode === 53 || rollbackVersionCode === 54 || rollbackVersionCode === 56 || rollbackVersionCode === 57 || rollbackVersionCode === 58 || rollbackVersionCode === 59 || rollbackVersionCode === 60 || rollbackVersionCode === 61) ? Number(originalMetadata.ANDROID_APK_SIZE) : rollbackVersionCode === 36 ? BETA23_APK_SIZE : rollbackVersionCode === 35 ? BETA22_APK_SIZE : rollbackVersionCode === 34 ? RC14_APK_SIZE : rollbackVersionCode === 33 ? RC13_APK_SIZE : rollbackVersionCode === 32 ? RC12_APK_SIZE : rollbackVersionCode === 31 ? RC11_APK_SIZE : CODE30_APK_SIZE
+  restoredMetadata.ANDROID_APK_SHA256 = (rollbackVersionCode === 52 || rollbackVersionCode === 53 || rollbackVersionCode === 54 || rollbackVersionCode === 56 || rollbackVersionCode === 57 || rollbackVersionCode === 58 || rollbackVersionCode === 59 || rollbackVersionCode === 60 || rollbackVersionCode === 61 || rollbackVersionCode === 62) ? originalMetadata.ANDROID_APK_SHA256 : rollbackVersionCode === 36 ? BETA23_APK_SHA256 : rollbackVersionCode === 35 ? BETA22_APK_SHA256 : rollbackVersionCode === 34 ? RC14_APK_SHA256 : rollbackVersionCode === 33 ? RC13_APK_SHA256 : rollbackVersionCode === 32 ? RC12_APK_SHA256 : rollbackVersionCode === 31 ? RC11_APK_SHA256 : CODE30_APK_SHA256
+  restoredMetadata.ANDROID_APK_SIZE = (rollbackVersionCode === 52 || rollbackVersionCode === 53 || rollbackVersionCode === 54 || rollbackVersionCode === 56 || rollbackVersionCode === 57 || rollbackVersionCode === 58 || rollbackVersionCode === 59 || rollbackVersionCode === 60 || rollbackVersionCode === 61 || rollbackVersionCode === 62) ? Number(originalMetadata.ANDROID_APK_SIZE) : rollbackVersionCode === 36 ? BETA23_APK_SIZE : rollbackVersionCode === 35 ? BETA22_APK_SIZE : rollbackVersionCode === 34 ? RC14_APK_SIZE : rollbackVersionCode === 33 ? RC13_APK_SIZE : rollbackVersionCode === 32 ? RC12_APK_SIZE : rollbackVersionCode === 31 ? RC11_APK_SIZE : CODE30_APK_SIZE
   restoredMetadata.ANDROID_RELEASE_NOTES = originalMetadata.ANDROID_RELEASE_NOTES
   restoredMetadata.ANDROID_PUBLISHED_AT = originalMetadata.ANDROID_PUBLISHED_AT
 
@@ -1797,6 +1858,21 @@ function main() {
     console.log('ANDROID_METADATA_KEYS_RESTORED=' + result.changedKeys.length)
     console.log('CODE62_ENV_BACKUP_CREATED=' + path.basename(result.backupPath))
     console.log('ANDROID_METADATA_ROLLBACK_TO_CODE61_ATOMIC=YES')
+    return
+  }
+  if (operation === 'rollback-code62') {
+    const encoded = process.env.ANDROID_RELEASE_ROLLBACK_B64 ?? ''
+    requireThat(/^[A-Za-z0-9+/]+={0,2}$/.test(encoded), 'INVALID_ROLLBACK_METADATA_ENCODING')
+    let rollback
+    try { rollback = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) } catch { throw new Error('INVALID_ROLLBACK_METADATA_ENCODING') }
+    const result = restoreAndroidVersionEnv({ appDir: PRODUCTION_APP_DIR, expectedProductionSha,
+      backupName: rollback.backupName, targetVersionCode: 62,
+      expectedCurrentMetadata: rollback.expectedCurrentMetadata, expectedCurrentObjectKey: rollback.expectedCurrentObjectKey,
+      beta49Pin: rollback.beta49Pin, beta50Pin: rollback.beta50Pin })
+    console.log('PRODUCTION_SHA_VERIFIED=' + expectedProductionSha)
+    console.log('ANDROID_METADATA_KEYS_RESTORED=' + result.changedKeys.length)
+    console.log('CODE63_ENV_BACKUP_CREATED=' + path.basename(result.backupPath))
+    console.log('ANDROID_METADATA_ROLLBACK_TO_CODE62_ATOMIC=YES')
     return
   }
   if (operation === 'rollback-code52') {
@@ -2126,6 +2202,13 @@ function main() {
     try { beta49Pin = JSON.parse(Buffer.from(pinEncoded, 'base64').toString('utf8')) }
     catch { throw new Error('BETA49_ARTIFACT_PIN_NOT_READY') }
   }
+  let beta50Pin
+  if (metadata?.ANDROID_VERSION_CODE === 63) {
+    const pinEncoded = process.env.ANDROID_BETA50_ARTIFACT_PIN_B64 ?? ''
+    requireThat(/^[A-Za-z0-9+/]+={0,2}$/.test(pinEncoded), 'BETA50_ARTIFACT_PIN_NOT_READY')
+    try { beta50Pin = JSON.parse(Buffer.from(pinEncoded, 'base64').toString('utf8')) }
+    catch { throw new Error('BETA50_ARTIFACT_PIN_NOT_READY') }
+  }
   const result = configureAndroidVersionEnv({
     appDir: PRODUCTION_APP_DIR,
     expectedProductionSha,
@@ -2159,6 +2242,7 @@ function main() {
     beta47Pin,
     beta48Pin,
     beta49Pin,
+    beta50Pin,
   })
   console.log(`PRODUCTION_SHA_VERIFIED=${expectedProductionSha}`)
   console.log(`ANDROID_METADATA_KEYS_UPDATED=${result.changedKeys.length}`)

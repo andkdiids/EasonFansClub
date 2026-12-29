@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.49",
-  "versionCode": 62,
-  "mobileCommit": "b4124caa8484ccd0e38a897668f86ca9ef4cc888",
-  "builtSource": "b4124caa8484ccd0e38a897668f86ca9ef4cc888",
-  "sha256": "99CC5F04C0E13A09E9CE767820C8EF528C1ECA8D14B26E53800D53C835772941",
-  "size": 187890569,
-  "sourceFile": "ECFC-1.0.0-beta.49-angel-gift-b4124ca.apk",
+  "versionName": "1.0.0-beta.50",
+  "versionCode": 63,
+  "mobileCommit": "13a6141c221b576760b5666bc0369ab28eda7705",
+  "builtSource": "13a6141c221b576760b5666bc0369ab28eda7705",
+  "sha256": "8CDA03A3521FB4F79DB9C782F3773F1125D73331E6DA349314FE367A97031C08",
+  "size": 188054409,
+  "sourceFile": "ECFC-1.0.0-beta.50-integrated-native-13a6141.apk",
   "releaseNotes": [
-    "修正執藥開獎時唱片被裁切、黑色扇形及畫面閃爍。",
-    "開獎動畫與結果頁在同一畫面連續呈現，保留原始勳章細節及動態材質。",
-    "改善單抽、五連抽、十連抽揭曉及返回唱片櫃的流程。",
-    "保留原有唱片櫃、CD機試聽及動態勳章。",
-    "優化全屏渲染範圍，不改執藥資產及獎勵規則。",
-    "Beta.49 内测版本"
+    "视频及实况照片封面展示与发布兼容优化",
+    "物料兑换提醒支持全站弹窗及精确跳转",
+    "新增语音评论、成长权限及举报审核适配",
+    "新增执药风云榜与历期执药档案",
+    "變色龍变声器：八种音效、成长解锁与试听",
+    "Beta.50 内测版本"
   ],
   "rollback": {
-    "sha256": "4B948E3889B57628E275474EE0EA88AC1414868B8E3472356B1ED9CE6212A0CD",
-    "size": 187444105,
-    "versionCode": 61,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.48-internal-code61-9552efe45c1be250d95a6a1a501507136183636e-run52353883345-attempt1.apk"
+    "sha256": "99CC5F04C0E13A09E9CE767820C8EF528C1ECA8D14B26E53800D53C835772941",
+    "size": 187890569,
+    "versionCode": 62,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.49-internal-code62-b4124caa8484ccd0e38a897668f86ca9ef4cc888-run52413724531-attempt3.apk"
   }
 }
