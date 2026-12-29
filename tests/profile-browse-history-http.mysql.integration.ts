@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { Readable } from 'node:stream'
+import test from 'node:test'
+
+const database = process.env.POST_BROWSE_HISTORY_TEST_DATABASE_URL
+const url = database ? new URL(database) : null
+if (url && (url.protocol !== 'mysql:' || url.hostname !== '127.0.0.1' || url.port !== '33453' || url.pathname !== '/ecfc_native_browse_history_qa' || url.username !== 'root')) throw new Error('Expected isolated loopback browse QA database')
+
+test('actual HTTP detail permit, native browse history and account/privacy isolation', { skip: !url, timeout: 120000 }, async t => {
+  process.env.DATABASE_URL = database!
+  process.env.AUTH_SECRET = process.env.JWT_SECRET = randomBytes(48).toString('hex')
+  process.env.MOBILE_ACCESS_TOKEN_SECRET = randomBytes(48).toString('hex')
+  const { prisma } = await import('../lib/prisma')
+  assert.equal(await prisma.user.count(), 0, 'expected isolated empty QA database')
+  const { createMobileAccessToken } = await import('../lib/mobile-auth')
+  const { middleware } = await import('../middleware')
+  const { NextRequest } = await import('next/server')
+  const detail = await import('../app/api/posts/[postId]/route')
+  const history = await import('../app/api/profile/view-history/route')
+  const users: string[] = [], posts: string[] = []
+  let board = '', origin = ''
+  const suffix = randomUUID()
+  t.after(async () => {
+    await prisma.post.deleteMany({ where: { id: { in: posts } } })
+    if (board) await prisma.board.deleteMany({ where: { id: board } })
+    await prisma.user.deleteMany({ where: { id: { in: users } } })
+    await prisma.$disconnect()
+  })
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const headers = new Headers()
+      for (const [name,value] of Object.entries(incoming.headers)) if (typeof value === 'string') headers.set(name,value)
+      const request = new Request(origin + incoming.url, {
+        method: incoming.method, headers, ...(incoming.method === 'GET' || incoming.method === 'HEAD' ? {} : { body: Readable.toWeb(incoming) as ReadableStream, duplex: 'half' }),
+      } as RequestInit)
+      const ingress = await middleware(new NextRequest(request.url, { method: request.method, headers }))
+      const path = new URL(request.url).pathname
+      const postId = /^\/api\/posts\/([^/]+)$/.exec(path)?.[1]
+      const response = ingress.headers.get('x-middleware-next') !== '1' ? ingress
+        : path === '/api/profile/view-history' && request.method === 'GET' ? await history.GET(request)
+        : path === '/api/profile/view-history' && request.method === 'POST' ? await history.POST(request)
+        : postId && request.method === 'GET' ? await detail.GET(request, { params: Promise.resolve({ postId }) })
+        : new Response(null, { status: 404 })
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers))
+      outgoing.end(Buffer.from(await response.arrayBuffer()))
+    } catch(error) { console.error('isolated history fixture', error); outgoing.destroy() }
+  })
+  await new Promise<void>(resolve => server.listen(0,'127.0.0.1',resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const addr = server.address()
+  assert.ok(addr && typeof addr === 'object')
+  origin = 'http://127.0.0.1:' + addr.port
+  const seed = async (label: string) => {
+    const name = 'browse-http-' + suffix + '-' + label
+    const user = await prisma.user.create({ data: { username: name, usernameNormalized: name, nickname: name, passwordHash: 'fixture-only', Profile: { create: { displayName: name } } } })
+    users.push(user.id)
+    const session = await prisma.mobileAuthSession.create({ data: { userId: user.id, refreshTokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now()+900000) } })
+    return { id: user.id, token: await createMobileAccessToken(user.id,session.id), session: session.id }
+  }
+  const a = await seed('a'), b = await seed('b'), author = await seed('author')
+  board = (await prisma.board.create({ data: { name: 'browse-' + suffix, slug: 'browse-' + suffix } })).id
+  const createPost = async (title: string, owner = author.id) => {
+    const row = await prisma.post.create({ data: { authorId: owner, boardId: board, title, content: title, publishedAt: new Date(), status: 'PUBLISHED', publicationStatus: 'PUBLISHED', moderationStatus: 'APPROVED' } })
+    posts.push(row.id); return row.id
+  }
+  const post = await createPost('qa public history canary')
+  const request = async (path: string, token?: string, body?: object) => {
+    const response = await fetch(origin + path, { method: body ? 'POST' : 'GET', headers: { ...(token ? { authorization:'Bearer '+token } : {}), ...(body ? { 'content-type':'application/json' } : {}) }, ...(body ? { body:JSON.stringify(body) } : {}) })
+    return { status: response.status, cache: response.headers.get('cache-control'), data: await response.json().catch(() => null) }
+  }
+  const base = '/api/profile/view-history'
+  const visit = await request('/api/posts/' + post, a.token)
+  assert.equal(visit.status, 200)
+  const permit = visit.data.post.browsePermit
+  assert.ok(typeof permit === 'string' && permit.length > 40)
+  assert.equal((await request(base)).status, 401)
+  assert.equal((await request(base, 'invalid')).status, 401)
+  assert.equal((await request(base,b.token,{entityType:'POST',entityId:post,browsePermit:permit})).status,403)
+  assert.equal((await request(base,a.token,{entityType:'POST',entityId:post})).status,403)
+  const write = { entityType:'POST',entityId:post,browsePermit:permit,userId:b.id }
+  const repeated = await Promise.all([request(base,a.token,write),request(base,a.token,write)])
+  assert.ok(repeated.every(r=>r.status===200))
+  assert.equal(await prisma.profilePostViewHistory.count({where:{userId:a.id,postId:post}}),1)
+  assert.equal(await prisma.profilePostViewHistory.count({where:{userId:b.id,postId:post}}),0)
+  assert.equal((await prisma.post.findUniqueOrThrow({where:{id:post}})).viewCount,0)
+  const own = await request(base+'?page=1',a.token), empty = await request(base+'?userId='+a.id,b.token)
+  assert.equal(own.status,200); assert.match(own.cache||'',/private, no-store/)
+  assert.deepEqual(own.data.items.map((x:{entityId:string})=>x.entityId),[post])
+  assert.deepEqual(empty.data.items,[])
+  assert.deepEqual((await request(base+'?entityType=SALON',a.token)).data,{items:[],pagination:{page:1,pageSize:20,hasMore:false},supportedTypes:['POST']})
+  const ownPrivate = await createPost('qa owner private',a.id)
+  await prisma.post.update({where:{id:ownPrivate},data:{visibility:'PRIVATE'}})
+  const privatePermit = (await request('/api/posts/'+ownPrivate,a.token)).data.post.browsePermit
+  assert.equal((await request(base,a.token,{entityType:'POST',entityId:ownPrivate,browsePermit:privatePermit})).status,200)
+  assert.equal((await request('/api/posts/'+ownPrivate,b.token)).status,404)
+  await prisma.post.update({where:{id:post},data:{visibility:'PRIVATE'}})
+  assert.equal((await request(base,a.token,write)).status,404)
+  assert.ok(!JSON.stringify((await request(base,a.token)).data).includes('qa public history canary'))
+  // Seed supplemental real rows for deterministic pagination/search independently of throttled visits.
+  for(let i=0;i<22;i++){
+    const p = await createPost('qa page searchable '+i)
+    await prisma.profilePostViewHistory.create({data:{userId:a.id,postId:p,viewedAt:new Date(Date.now()-i*1000)}})
+  }
+  const search1 = (await request(base+'?entityType=POST&q=searchable&page=1',a.token)).data
+  const search2 = (await request(base+'?entityType=POST&q=searchable&page=2',a.token)).data
+  assert.equal(search1.items.length,20); assert.equal(search1.pagination.hasMore,true)
+  assert.equal(search2.items.length,2); assert.equal(search2.pagination.hasMore,false)
+  assert.equal(new Set([...search1.items,...search2.items].map((x:{id:string})=>x.id)).size,22)
+  await prisma.post.update({where:{id:ownPrivate},data:{isDeleted:true}})
+  assert.deepEqual((await request(base+'?q=owner',a.token)).data.items,[])
+  await prisma.mobileAuthSession.update({where:{id:a.session},data:{revokedAt:new Date()}})
+  assert.equal((await request(base,a.token)).status,401)
+})

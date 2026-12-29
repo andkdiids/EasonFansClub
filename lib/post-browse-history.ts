@@ -4,6 +4,16 @@ import { POST_VIEW_WINDOW_MS } from '@/lib/post-views'
 
 const MAX_LOCAL_KEYS = 4096
 
+export async function persistAccountPostBrowse(db: Pick<PrismaClient, '$executeRaw'>, userId: string, postId: string, now: number) {
+  const viewedAt = new Date(now)
+  const cutoff = new Date(now - POST_VIEW_WINDOW_MS)
+  await db.$executeRaw`
+    INSERT INTO ProfilePostViewHistory (id, userId, postId, viewedAt)
+    VALUES (${randomUUID()}, ${userId}, ${postId}, ${viewedAt})
+    ON DUPLICATE KEY UPDATE viewedAt = IF(viewedAt <= ${cutoff}, ${viewedAt}, viewedAt)
+  `
+}
+
 // Hash-key cache only. Unlike the public count cookie, this records the first
 // verified request from an account even when that request does not count again.
 export function createPostBrowseRecorder() {
@@ -18,15 +28,9 @@ export function createPostBrowseRecorder() {
     }
     const retryAfter = now + POST_VIEW_WINDOW_MS
     eligibleAfter.set(key, retryAfter)
-    const viewedAt = new Date(now)
-    const cutoff = new Date(now - POST_VIEW_WINDOW_MS)
     try {
       // Atomic across workers; a stale request must not move history backwards.
-      await db.$executeRaw`
-        INSERT INTO ProfilePostViewHistory (id, userId, postId, viewedAt)
-        VALUES (${randomUUID()}, ${userId}, ${postId}, ${viewedAt})
-        ON DUPLICATE KEY UPDATE viewedAt = IF(viewedAt <= ${cutoff}, ${viewedAt}, viewedAt)
-      `
+      await persistAccountPostBrowse(db, userId, postId, now)
     } catch {
       // A deleted post/account or unavailable table cannot break public views.
       // Avoid logging user/post IDs or SQL parameters.
