@@ -4,7 +4,7 @@ import { publicImageUrl } from '@/lib/images'
 import { toStoredMediaUrl } from '@/lib/media-url'
 import { uploadToCos, deleteFromCos } from '@/lib/tencent-cos'
 import { prisma } from '@/lib/prisma'
-import { enforceApiRateLimit, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { invalidateCurrentUserCache } from '@/lib/auth'
 import { isDefaultAvatarUrl } from '@/lib/default-avatars'
 import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
@@ -46,7 +46,9 @@ function cosPathFromUrl(url?: string | null) {
 
 
 export async function POST(request: Request) {
-  const guard = await requireUser()
+  const invalidOrigin = rejectInvalidRequestOrigin(request)
+  if (invalidOrigin) return invalidOrigin
+  const guard = await requireRequestUser(request)
 
   if (!guard.user) {
     return guard.response
