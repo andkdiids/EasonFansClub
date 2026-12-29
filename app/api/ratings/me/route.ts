@@ -11,5 +11,5 @@ export async function GET(request: Request) {
   const rawTarget = params.get('target')
   const target = rawTarget === 'song' || rawTarget === 'album' ? rawTarget : undefined
   const page = Math.max(Number(params.get('page') || 1) || 1, 1)
-  return NextResponse.json(await getMyRatings({ userId: guard.user.id, target, page }), { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
+  return NextResponse.json(await getMyRatings({ userId: guard.user.id, target, page }), { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }

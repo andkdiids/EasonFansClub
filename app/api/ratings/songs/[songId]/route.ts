@@ -30,7 +30,7 @@ export async function GET(request: Request, { params }: Context) {
     const viewer = auth.user
     const detail = await getSongRatingDetail(songId, viewer?.id || null, parseRatingReviewSort(new URL(request.url).searchParams.get('sort')))
     if (!detail) return NextResponse.json({ message: '歌曲不存在或暂未公开' }, { status: 404 })
-    return NextResponse.json(detail, { headers: { 'Cache-Control': viewer ? 'private, no-store' : 'public, max-age=15, s-maxage=30, stale-while-revalidate=60', Vary: 'Cookie' } })
+    return NextResponse.json(detail, { headers: { 'Cache-Control': viewer ? 'private, no-store' : 'public, max-age=15, s-maxage=30, stale-while-revalidate=60', Vary: 'Cookie, Authorization' } })
   } catch (error) {
     return errorResponse(error)
   }

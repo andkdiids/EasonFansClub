@@ -9,5 +9,5 @@ export async function GET(request: Request) {
   if (!guard.user) return guard.response
   const type = parsePersonalRankingType(new URL(request.url).searchParams.get('type'))
   const ranking = await getPersonalRanking(guard.user.id, type)
-  return NextResponse.json(ranking, { headers: { 'Cache-Control': 'private, no-store' } })
+  return NextResponse.json(ranking, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }

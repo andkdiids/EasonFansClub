@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import sharp, { type Metadata } from 'sharp'
 import { publicImageUrl } from '@/lib/images'
-import { enforceApiRateLimit, requireAdmin, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, requireAdmin, requireRequestUser } from '@/lib/security'
 import { SiteMediaStorageError, uploadSiteImage } from '@/lib/site-media-storage'
 import { createImageVariants, ImageNormalizeError, isAnimatedImageInput } from '@/lib/image-webp'
 import { uploadImageVariantFamily } from '@/lib/image-variant-upload'
@@ -21,7 +21,7 @@ function imageContentType(format?: string | null) {
 
 export async function POST(request: Request) {
   const scope = new URL(request.url).searchParams.get('scope')
-  const guard = scope === 'admin' ? await requireAdmin('today_manage') : await requireUser()
+  const guard = scope === 'admin' ? await requireAdmin('today_manage', request) : await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
     endpoint: '/api/uploads/today-image',

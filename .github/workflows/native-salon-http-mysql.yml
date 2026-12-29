@@ -1,0 +1,44 @@
+name: Native salon HTTP MySQL QA
+on:
+  pull_request:
+    paths:
+      - 'middleware.ts'
+      - 'app/api/salon/**'
+      - 'lib/salon.ts'
+      - 'lib/salon-shared.ts'
+      - 'tests/native-salon-http.mysql.integration.ts'
+      - '.github/workflows/native-salon-http-mysql.yml'
+permissions:
+  contents: read
+jobs:
+  native-salon-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-native-salon-ci-only
+          MYSQL_DATABASE: ecfc_native_salon_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33439:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:isolated-native-salon-ci-only@127.0.0.1:33439/ecfc_native_salon_qa
+      NATIVE_SALON_HTTP_QA: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - run: pnpm exec tsx --test tests/native-salon-http.mysql.integration.ts
