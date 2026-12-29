@@ -115,6 +115,38 @@ function serializeReply(reply: ReplyRecord, likedIds: Set<string>, voice?:VoiceM
 }
 
 type SerializedReply = ReturnType<typeof serializeReply>
+type SerializedReplyTree = SerializedReply & { replies?: SerializedReplyTree[] }
+
+/** A focused reply and every ancestor must still be visible and belong to this
+ * post. Do not expose orphaned/cyclic/deep chains or bypass normal root scope.
+ * The existing public-post and authenticated-viewer checks are applied first. */
+async function focusReplyChain(postId: string, focusId: string): Promise<ReplyRecord[]> {
+  const chain: ReplyRecord[] = []
+  const seen = new Set<string>()
+  let id: string | null = focusId
+  while (id && chain.length < 12) {
+    if (seen.has(id)) return []
+    seen.add(id)
+    const row: ReplyRecord | null = await prisma.reply.findFirst({
+      where: { id, postId, isDeleted: false, ...topicVisibleReplyAuthor },
+      select: replySelect,
+    })
+    if (!row) return []
+    chain.unshift(row)
+    id = row.parentId
+  }
+  return id ? [] : chain
+}
+
+/** Match getPostReplyOrderBy exactly, including its stable id tie-break. */
+function repliesBeforeFocusedRoot(root: ReplyRecord, sort: ReturnType<typeof parsePostReplySort>, direction: ReturnType<typeof parsePostReplyDirection>): Prisma.ReplyWhereInput {
+  const timeOrder: Prisma.ReplyWhereInput[] = sort !== 'hot' && direction === 'desc'
+    ? [{ createdAt: { gt: root.createdAt } }, { createdAt: root.createdAt, id: { gt: root.id } }]
+    : [{ createdAt: { lt: root.createdAt } }, { createdAt: root.createdAt, id: { lt: root.id } }]
+  return sort === 'hot'
+    ? { OR: [{ likeCount: { gt: root.likeCount } }, { likeCount: root.likeCount, OR: timeOrder }] }
+    : { OR: timeOrder }
+}
 
 export async function GET(request: Request, { params }: Params) {
   const auth = await resolveRequestAuth(request)
@@ -126,12 +158,18 @@ export async function GET(request: Request, { params }: Params) {
   const direction = parsePostReplyDirection(searchParams.get('direction'), searchParams.get('sort'))
   const pageSize = Math.min(POST_REPLY_PAGE_SIZE, Math.max(1, Number(searchParams.get('pageSize')) || POST_REPLY_PAGE_SIZE))
   const page = Math.max(1, Number(searchParams.get('page')) || 1)
+  const focusId = searchParams.get('focus')
+  // Focus is a notification-only, viewer-authorized projection. Ordinary
+  // public paginated comment reads keep their existing contract.
+  const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
+  if (focusId !== null && !viewer) return NextResponse.json({ message: '请先登录' }, { status: 401, headers: privateHeaders })
+  if (focusId !== null && !/^[A-Za-z0-9_-]{1,191}$/.test(focusId)) return NextResponse.json({ message: '评论定位参数无效' }, { status: 400, headers: privateHeaders })
 
   const post = await prisma.post.findFirst({
-    where: { ...publicPostWhere(), id: postId },
+    where: { ...publicPostWhere(), id: postId, ...(focusId ? topicVisibleReplyAuthor : {}) },
     select: { id: true },
   })
-  if (!post) return NextResponse.json({ message: '帖子不存在' }, { status: 404 })
+  if (!post) return NextResponse.json({ message: '帖子不存在' }, { status: 404, ...(focusId ? {headers:privateHeaders}: {}) })
 
   const topicActivity = await prisma.activity.findFirst({
     where: { activityPostId: postId, type: 'TOPIC_ACTIVITY' },
@@ -148,14 +186,20 @@ export async function GET(request: Request, { params }: Params) {
   if (requestedTopicPlatform && !configuredTopicPlatform) return NextResponse.json({ message: '话题平台筛选不正确' }, { status: 400 })
   const topicPlatformKey = configuredTopicPlatform?.platformKey || null
 
-  const rootWhere: Prisma.ReplyWhereInput = {
+  const rootVisibilityWhere: Prisma.ReplyWhereInput = {
     postId,
     parentId: null,
-    isPinned: false,
     isDeleted: false,
     ...topicVisibleReplyAuthor,
     ...topicActivityReviewReplyWhere(topicActivity?.id, canReviewTopicActivity ? requestedTopicStatus as TopicReviewStatus | null : null, topicPlatformKey, topicDiscussionOnly),
   }
+  const rootWhere: Prisma.ReplyWhereInput = { ...rootVisibilityWhere, isPinned: false }
+  const focusChain = focusId ? await focusReplyChain(postId, focusId) : []
+  const candidateFocusRoot = focusChain[0]
+  const focusRoot = candidateFocusRoot && await prisma.reply.findFirst({
+    where: { AND: [rootVisibilityWhere, { id: candidateFocusRoot.id }] },
+    select: replySelect,
+  })
   const total = await prisma.reply.count({ where: rootWhere })
   const reviewGroups = canReviewTopicActivity && topicActivity
     ? await prisma.topicActivitySubmission.groupBy({ by: ['status'], where: { activityId: topicActivity.id, ...topicActivityReviewSubmissionScopeWhere(topicPlatformKey, topicDiscussionOnly), Comment: { is: { postId, parentId: null, isDeleted: false, ...topicVisibleReplyAuthor } } }, _count: { _all: true } })
@@ -163,10 +207,11 @@ export async function GET(request: Request, { params }: Params) {
   const reviewScopeWhere = topicActivityReviewReplyWhere(topicActivity?.id, null, topicPlatformKey, topicDiscussionOnly)
   const reviewCounts = reviewGroups ? topicReviewCountsFromGroups(reviewGroups, await prisma.reply.count({ where: { postId, parentId: null, isDeleted: false, ...reviewScopeWhere, ...topicVisibleReplyAuthor } })) : null
   const totalPages = getPostReplyTotalPages(total, pageSize)
-  const safePage = Math.min(page, totalPages)
+  const focusPage = focusRoot && !focusRoot.isPinned ? Math.floor(await prisma.reply.count({ where: { AND: [rootWhere, repliesBeforeFocusedRoot(focusRoot, sort, direction)] } }) / pageSize) + 1 : 1
+  const safePage = Math.min(focusRoot ? focusPage : page, totalPages)
   const [pinned, roots] = await Promise.all([
     prisma.reply.findFirst({
-      where: { ...rootWhere, isPinned: true },
+      where: { ...rootWhere, isPinned: true, ...(focusRoot?.isPinned ? { id: focusRoot.id } : {}) },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: replySelect,
     }),
@@ -179,8 +224,9 @@ export async function GET(request: Request, { params }: Params) {
     }),
   ])
 
-  const rootIds = roots.map((reply) => reply.id)
-  const children = rootIds.length
+  const rootIds = [...roots.map((reply) => reply.id), ...(focusRoot?.isPinned && pinned ? [pinned.id] : [])]
+  const visibleFocus = Boolean(focusRoot && (pinned?.id === focusRoot.id || roots.some(row => row.id === focusRoot.id)))
+  const pageChildren = rootIds.length
     ? await prisma.reply.findMany({
         where: {
           postId,
@@ -193,16 +239,27 @@ export async function GET(request: Request, { params }: Params) {
         select: replySelect,
       })
     : []
+  // Only the authorized chain can bypass the normal page child count cap.
+  // The root still has to be selected by the ordinary page/filter query.
+  const children = [...new Map([...pageChildren, ...(visibleFocus ? focusChain.slice(1) : [])].map(row => [row.id, row])).values()]
   const allReplies = [...(pinned ? [pinned] : []), ...roots, ...children]
   const likedIds = viewer && allReplies.length
     ? new Set((await prisma.replyLike.findMany({ where: { userId: viewer.id, replyId: { in: allReplies.map((reply) => reply.id) } }, select: { replyId: true } })).map((like) => like.replyId))
     : new Set<string>()
   const voiceByReply=await voiceMetadataForVisibleReplies(prisma,postId,allReplies.map(row=>row.id),viewer?.id)
-  const childrenByParent = new Map<string, SerializedReply[]>()
+  const childrenByParent = new Map<string, ReplyRecord[]>()
   for (const child of children) {
     const list = childrenByParent.get(child.parentId || '') || []
-    list.push(serializeReply(child, likedIds,voiceByReply.get(child.id)))
+    list.push(child)
     childrenByParent.set(child.parentId || '', list)
+  }
+  const serializeFocusedBranch = (reply: ReplyRecord, ancestors: ReadonlySet<string>): SerializedReplyTree => {
+    const serialized = serializeReply(reply, likedIds, voiceByReply.get(reply.id))
+    const nextAncestors = new Set([...ancestors, reply.id])
+    const descendants = (childrenByParent.get(reply.id) || []).filter(child => !nextAncestors.has(child.id))
+    return descendants.length && nextAncestors.size < 12
+      ? { ...serialized, replies: descendants.map(child => serializeFocusedBranch(child, nextAncestors)) }
+      : serialized
   }
   const topicSubmissions = topicActivity && allReplies.length
     ? await prisma.topicActivitySubmission.findMany({
@@ -267,13 +324,14 @@ export async function GET(request: Request, { params }: Params) {
         } : {}),
         ...(canReviewTopicActivity ? { formSubmissionCount: formCountByUser.get(submission.userId) || 0 } : {}),
       } } : {}),
-      replies: childrenByParent.get(reply.id) || [],
+      replies: (childrenByParent.get(reply.id) || []).filter(child => child.id !== reply.id).map(child => serializeFocusedBranch(child, new Set([reply.id]))),
     }
   }
 
   return NextResponse.json({
     replies: roots.map(serializeRoot),
     pinned: pinned ? serializeRoot(pinned) : null,
+    ...(focusId ? { focus: visibleFocus && focusRoot ? { status: 'found', id: focusId, rootId: focusRoot.id } : { status: 'unavailable' } } : {}),
     page: safePage,
     pageSize,
     total,

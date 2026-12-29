@@ -61,7 +61,7 @@ function dateWhere(range: RecentActivityRange, now = new Date()) {
   return start && end ? { createdAt: { gte: start, lt: end } } : {}
 }
 
-function visiblePostWhere(viewerId: string, now: Date): Prisma.PostWhereInput {
+export function visiblePostWhere(viewerId: string, now: Date): Prisma.PostWhereInput {
   return {
     ...publicPostWhere,
     visibility: { in: ['PUBLIC', 'PRIVATE'] },
@@ -73,7 +73,7 @@ function visiblePostWhere(viewerId: string, now: Date): Prisma.PostWhereInput {
   }
 }
 
-const activityPostSelect = {
+export const activityPostSelect = {
   id: true,
   title: true,
   content: true,
@@ -138,7 +138,7 @@ export type RecentActivityPage = Readonly<{
   unavailableMessage?: string
 }>
 
-function mapPost(row: ActivityPostRow): RecentActivityPost {
+export function mapPost(row: ActivityPostRow): RecentActivityPost {
   const publicContent = publicContentImageMarkers(row.content)
   const richContent = row.moderationStatus === 'VIOLATION' ? null : row.richContent
   const summarySource = postContentPlainText(publicContent, richContent)

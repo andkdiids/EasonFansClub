@@ -2,6 +2,7 @@ import { readPostReviewMembership, recordPostReviewTransition, isPostReviewAggre
 import { parseRejectedPostRecoveryScope } from '@/lib/rejected-post-retention'
 import { validateScopedDynamicReferences } from '@/lib/scoped-dynamic-content'
 import { randomUUID } from 'node:crypto'
+import { createPostBrowsePermit } from '@/lib/post-browse-permit'
 import { Prisma } from '@prisma/client'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { NextResponse } from 'next/server'
@@ -405,6 +406,7 @@ export async function GET(request: Request, { params }: Params) {
       board: withForumBoardDisplayName(Board),
       topics: PostTopic.map(({ Topic }) => Topic),
       likedByMe: viewerLikedPost,
+      browsePermit: viewer && request.headers.has('authorization') ? createPostBrowsePermit(viewer.id, postId) : undefined,
       media: PostMedia.map((media) => ({
         ...media,
         url: publicImageUrl(media.url) || media.url,
