@@ -26,12 +26,18 @@ const baseline = {campaign,upcomingCampaign,campaignOptions:[{...campaign,availa
 const archiveFixture={...baseline,campaign:{...campaign,duplicateRecycleEnabled:true,collection:{collectionComplete:true,visibleBadges:[
   {id:'public',isOwned:true,isHidden:false,visibility:'PUBLIC'},
   {id:'public-two',isOwned:false,isHidden:false,visibility:'PUBLIC'},
-  {id:'hidden-earned',isOwned:true,isHidden:true,visibility:'PUBLIC'},
+  {id:'hidden-earned',isOwned:true,isHidden:true,visibility:'SECRET'},
   {id:'collection-reward',isOwned:true,isHidden:true,isReward:true,visibility:'PUBLIC'},
 ]}},duplicate:{total:1,required:3,recyclableCount:0,recyclableTypeCount:0,recyclableReward:0,byBadge:[{badgeId:'public',badgeName:'本期勋章',quantity:1,imageUrl:null}]},duplicateArchive:[
   {campaignId:'old-round',title:'历期药柜',total:5,required:2,recycleEnabled:true,unavailableReason:null,recyclableCount:4,recyclableReward:26,recyclableTypeCount:1,byBadge:[{badgeId:'old-badge',badgeName:'历期勋章',quantity:5,imageUrl:null}]},
   {campaignId:'closed-round',title:'回收已结束期',total:3,required:null,recycleEnabled:false,unavailableReason:'主题结束后不再回收余药',recyclableCount:0,recyclableReward:0,recyclableTypeCount:0,byBadge:[{badgeId:'closed-badge',badgeName:'已截止勋章',quantity:3,imageUrl:null}]},
 ]}
+const cabinetFixture = (owned:number, hidden:boolean) => ({...baseline,campaign:{...campaign,collection:{collectionComplete:owned===9&&hidden,visibleBadges:[
+  ...Array.from({length:9},(_,i)=>({id:'public-'+i,isOwned:i<owned,isHidden:false,visibility:'PUBLIC'})),
+  ...(hidden?[{id:'hidden-earned-private',isOwned:true,isHidden:true,visibility:'SECRET'}]:[]),
+  ...(owned===9&&hidden?[{id:'collection-reward',isOwned:true,isHidden:true,isReward:true,visibility:'SECRET'}]:[]),
+]}}})
+const cabinetFixtures = { empty:cabinetFixture(0,false), 'public-complete':cabinetFixture(9,false), 'hidden-partial':cabinetFixture(5,true), 'hidden-complete':cabinetFixture(9,true) }
 const secondRound={...campaign,id:'round-two',title:'隔离环境 · 第二主题'}
 const thirdRound={...campaign,id:'round-three',title:'隔离环境 · 第三主题'}
 const altOptions=[...baseline.campaignOptions,{...secondRound,availability:'AVAILABLE'},{...thirdRound,availability:'AVAILABLE'}]
@@ -46,7 +52,7 @@ async function loadBundle(base?:string):Promise<Bundle>{
   const crowded={...baseline,campaign:{...campaign,cabinet:[...campaign.cabinet,...Array.from({length:16},(_,i)=>({...publicBadge,id:'extra-'+i,name:'测试款 '+(i+1)}))]}}
   const target=resolve('components/AngelGiftClient.tsx')
   const result=await esbuild.build({
-    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={location.search.includes('archive')?"+JSON.stringify(archiveFixture)+":location.search.includes('crowded')?"+JSON.stringify(crowded)+":location.search.includes('multi')?"+JSON.stringify({...baseline,campaignOptions:altOptions})+":"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
+    stdin:{contents:"import React from 'react'; import { createRoot } from 'react-dom/client'; import { AngelGiftClient } from './components/AngelGiftClient'; createRoot(document.getElementById('root')).render(<AngelGiftClient initialData={location.search.includes('cabinet=')?("+JSON.stringify(cabinetFixtures)+")[new URLSearchParams(location.search).get('cabinet')]:location.search.includes('archive')?"+JSON.stringify(archiveFixture)+":location.search.includes('crowded')?"+JSON.stringify(crowded)+":location.search.includes('multi')?"+JSON.stringify({...baseline,campaignOptions:altOptions})+":"+JSON.stringify(baseline)+"} />);",resolveDir:process.cwd(),loader:'tsx'},
     write:false,bundle:true,platform:'browser',outdir:'fixture-out',jsx:'automatic',external:['/badge-foil/*','/fonts/*'],
     loader:{'.css':'local-css'},define:{'process.env.NODE_ENV':'"production"'},
     alias:{'@':process.cwd(),'next/link':'./tests/fixtures/memoir-browser-link.tsx','next/image':'./tests/fixtures/memoir-browser-image.tsx'},
@@ -289,7 +295,7 @@ test('Angel Gift real browser: geometry, server gated reveal, explicit replay an
   if(evidence)await writeFile(join(evidence,'layout.json'),JSON.stringify(measurements,null,2))
 })
 
-test('public cabinet count and all outstanding rounds use original round-bound recycle', {skip:!qa,timeout:120000}, async()=>{
+test('revealed cabinet count and all outstanding rounds use original round-bound recycle', {skip:!qa,timeout:120000}, async()=>{
   const bundle=await loadBundle(), css=await loadCss()
   for(const engine of [chromium,webkit]){
     const browser=await engine.launch()
@@ -319,9 +325,9 @@ test('public cabinet count and all outstanding rounds use original round-bound r
           return r.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><main id="root"></main><script src="/app.js"></script></body></html>'})
         })
         await page.goto(origin+'/?archive')
-        const cabinet=page.locator('[aria-label="公开勋章收集进度"]')
+        const cabinet=page.locator('[aria-label="勋章收集进度"]')
         await cabinet.waitFor()
-        assert.match(await cabinet.innerText(),/1\s*\/\s*2/)
+        assert.match(await cabinet.innerText(),/2\s*\/\s*3/)
         const total=page.locator('[aria-label="全部未回收余药"]')
         assert.match(await total.innerText(),/9/)
         const history=page.locator('.angel-gift-duplicate-round').filter({hasText:'历期药柜'})
@@ -346,6 +352,11 @@ test('public cabinet count and all outstanding rounds use original round-bound r
         const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)
         assert.ok(overflow<=1)
         if(evidence){await mkdir(evidence,{recursive:true});await page.locator('.angel-gift-duplicate-panel').screenshot({path:join(evidence,'archive-'+engine.name()+'-'+width+'.png')})}
+        for(const [state,expected] of [['empty','0/9'],['public-complete','9/9'],['hidden-partial','6/10'],['hidden-complete','10/10']]){
+          await page.goto(origin+'/?cabinet='+state)
+          await cabinet.waitFor()
+          assert.equal((await cabinet.innerText()).replace(/\s/g,''),expected,engine.name()+' '+width+' '+state)
+        }
         await context.close()
       }
     }finally{await browser.close()}

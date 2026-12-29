@@ -24,12 +24,15 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const receiptRoute = await import('../app/api/angel-gift/draw-result/route')
   const recycleAllRoute = await import('../app/api/angel-gift/recycle/all/route')
   const rankingRoute = await import('../app/api/angel-gift/ranking/route')
+  const {middleware}=await import('../middleware')
+  const {NextRequest}=await import('next/server')
   const adminRankingRoute = await import('../app/api/admin/angel-gift/ranking/route')
   t.after(async () => { await prisma.$disconnect() })
   assert.equal(await prisma.user.count(), 0, 'requires isolated empty fixture')
   assert.equal(await prisma.pharmacyCampaign.count(), 0, 'requires isolated empty fixture')
   // Real socket with actual route handlers and actual Prisma/auth modules.
-  // No production middleware proxy is involved. A test-only transport can drop
+  // Ranking reads pass through the actual Next middleware before the route.
+  // Other historical draw tests keep their existing direct route transport. A test-only transport can drop
   // the response after the route commits, faithfully modeling a lost receipt.
   let origin = ''
   let dropped = 0
@@ -42,6 +45,13 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
       } as RequestInit)
       const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
       const ranking = incoming.url?.startsWith('/api/angel-gift/ranking?') && incoming.method==='GET'
+      if(ranking){
+        const ingress=await middleware(new NextRequest(request.url,{method:'GET',headers}))
+        if(ingress.headers.get('x-middleware-next')!=='1'){
+          outgoing.writeHead(ingress.status,Object.fromEntries(ingress.headers))
+          outgoing.end(Buffer.from(await ingress.arrayBuffer()));return
+        }
+      }
       const adminRanking=incoming.url?.startsWith('/api/admin/angel-gift/ranking?')&&incoming.method==='GET'
       const readCabinet = incoming.url?.startsWith('/api/angel-gift?') && incoming.method==='GET'
       const recycleAll = incoming.url === '/api/angel-gift/recycle/all' && incoming.method === 'POST'
@@ -320,10 +330,19 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.deepEqual(await prisma.user.findMany({where:{id:{in:scope}},select:{id:true,points:true},orderBy:{id:'asc'}}),beforeSeal)
   assert.equal(await prisma.pointLog.count({where:{userId:{in:scope}}}),beforeSealLogs)
   // Ranking DTOs via real authenticated HTTP; public boards must not expose private costs or hidden configuration.
-  const rankGet=async(token:string,query:string)=>{const response=await fetch(origin+'/api/angel-gift/ranking?'+query,{headers:{authorization:'Bearer '+token}});return {status:response.status,body:await response.json(),cache:response.headers.get('cache-control')}}
+  const rankGet=async(token:string,query:string)=>{const response=await fetch(origin+'/api/angel-gift/ranking?'+query,{headers:token?{authorization:'Bearer '+token}:{}});return {status:response.status,body:await response.json(),cache:response.headers.get('cache-control'),vary:response.headers.get('vary')}}
   assert.equal((await rankGet(a.token,'kind=BLACK&campaignId='+limitedRound.id)).status,404)
   process.env.ANGEL_GIFT_RANKING_READ_ENABLED='1'
   assert.equal((await rankGet('invalid-token','kind=BLACK')).status,401)
+  assert.equal((await rankGet('','scope=summary')).status,401)
+  for(const [owner,other] of [[a,b],[b,a]]){
+    const result=await rankGet(owner.token,'scope=summary&campaignId='+historicalRound.id+'&userId='+other.id)
+    assert.equal(result.status,200,'native summary crosses actual Next middleware and route guard')
+    assert.match(result.cache||'',/private.*no-store/)
+    assert.match(result.vary||'',/Cookie/i);assert.match(result.vary||'',/Authorization/i)
+    assert.deepEqual(result.body.data,{lifetimeDraws:await prisma.pharmacyDraw.count({where:{userId:owner.id}}),periodDraws:await prisma.pharmacyDraw.count({where:{userId:owner.id,campaignId:historicalRound.id}})})
+  }
+  console.log('NATIVE_RANKING_MIDDLEWARE_HTTP_TWO_ACCOUNT_SUMMARY=PASS')
   const sealedBoard=await rankGet(a.token,'kind=BLACK&campaignId='+historicalRound.id)
   assert.equal(sealedBoard.status,200);assert.match(sealedBoard.cache||'',/no-store/)
   assert.deepEqual(sealedBoard.body.data.rows.map((x:{rank:number,score:number})=>[x.rank,x.score]),[[1,5],[2,2],[2,2]])
@@ -649,6 +668,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
 
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
+  assert.equal((await rankGet(loser.token,'scope=summary')).status,401,'revoked Bearer reaches and is denied by route-level ranking auth')
   assert.equal((await post('invalid-token', body)).status, 401)
   console.log('HTTP verified: lost-response recovery, 10 parallel original-key retries, 100 last-serial contenders, identity isolation, revoked-token denial')
 })

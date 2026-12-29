@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CS
 import { fitAvatarFrameLayerForAvatar, resolveAvatarFrameForAvatar, type AvatarFramePublicInfo } from '@/lib/avatar-frame'
 import { getCachedAvatarFrame, subscribeAvatarFrameCache } from '@/lib/avatar-frame-client'
 import { AvatarFrameEffects } from '@/components/avatar/AvatarFrameEffects'
+import { useAccountMediaURL } from '@/components/WebAccountMedia'
 import { AVATAR_FRAME_EFFECT_PNG_MOTION, readAvatarFrameEffectsPreference, subscribeAvatarFrameEffectsPreference, type AvatarFrameEffectScene, type AvatarFrameEffectsMode, type AvatarFrameEffectPngOverlay } from '@/lib/avatar-frame-effects'
 import { effectPngBox } from '@/lib/avatar-frame-effect-png-geometry'
 
@@ -62,6 +63,7 @@ function FramePngOverlays({ overlays, side, size, left, top, scene, mode, paused
  */
 export function AvatarFrameLayer({ frame, size, centeredIn = size, maxCanvasSize, scene = 'profile', effectsMode, paused = false }: Readonly<{ frame: AvatarFramePublicInfo; size: number; centeredIn?: number; maxCanvasSize?: number; scene?: AvatarFrameEffectScene; effectsMode?: AvatarFrameEffectsMode; paused?: boolean }>) {
   const host = useRef<HTMLSpanElement>(null)
+  const frameImageUrl = useAccountMediaURL(frame.imageUrl)
   const box = maxCanvasSize === undefined
     ? resolveAvatarFrameForAvatar(size, frame)
     : fitAvatarFrameLayerForAvatar(size, maxCanvasSize, frame)
@@ -86,10 +88,10 @@ export function AvatarFrameLayer({ frame, size, centeredIn = size, maxCanvasSize
     >
       {frame.effects?.enabled && frame.effects.effects.some(effect => effect.enabled !== false) && (
         <AvatarFrameEffects host={host} config={frame.effects} scene={scene} mode={effectsMode}
-          paused={paused} imageUrl={frame.imageUrl} size={box.frameSize} />
+          paused={paused} imageUrl={frameImageUrl} size={box.frameSize} />
       )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={frame.imageUrl} alt="" draggable={false} loading="lazy" decoding="async" />
+      <img src={frameImageUrl} alt="" draggable={false} loading="lazy" decoding="async" />
     </span>
     {overlayProps && <FramePngOverlays {...overlayProps} side="FRONT" />}
     </>

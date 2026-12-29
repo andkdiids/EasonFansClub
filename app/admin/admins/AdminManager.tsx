@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { adminPermissionGroups } from '@/lib/admin-permission-config'
+import { adminPermissionCategories, adminPermissionGroups } from '@/lib/admin-permission-config'
 import type { AdminPermissionKey } from '@/lib/admin-permission-config'
 import styles from './AdminManager.module.css'
 
@@ -174,7 +174,9 @@ export function AdminManager({
       {mode==='person'?<div className={styles.list}>{visible.map(user=>personCard(user))}{!visible.length?<p className={styles.muted}>没有符合条件的管理员。</p>:null}</div>:
         <div className={styles.list}>
           <label className={styles.field}>选择功能<select value={permissionKey} onChange={event=>{setPermissionKey(event.target.value as AdminPermissionKey);setReview(false)}} disabled={busy}>
-            {adminPermissionGroups.map(item=><option key={item.key} value={item.key}>{item.label}{canChangeModule(item.key)?'':'（只读）'}</option>)}
+            {adminPermissionCategories.map(category=><optgroup key={category.title} label={category.title}>
+              {category.items.map(item=><option key={item.key} value={item.key}>{item.label}{canChangeModule(item.key)?'':'（只读）'}</option>)}
+            </optgroup>)}
           </select></label>
           <p className={styles.muted}>{adminPermissionGroups.find(item=>item.key===permissionKey)?.description}</p>
           <div className={styles.counts} role="status">当前已授权 {sorted.filter(user=>user.role==='SUPER_ADMIN'||user.permissions.includes(permissionKey)).length} 人 · 待新增 {added} · 待撤销 {removed}</div>
@@ -237,11 +239,14 @@ function PermissionCard({user,draft,expanded,dirty,canChange,canChangeModule,can
     </button>
     {expanded?<div className={styles.personBody}>
       <p className={styles.muted}>创建时间：{new Date(user.createdAt).toLocaleString('zh-CN',{hour12:false})}{!canChange?' · 当前账号仅可查看':''}</p>
-      <div className={styles.permissionGrid}>
-        <label className={styles.permission}><input type="checkbox" checked={superAdmin||draft.canPlayFullMusic} disabled={!canChange||!canManageMusic||busy} onChange={event=>onDraft({...draft,canPlayFullMusic:event.target.checked})}/><span><strong>允许完整播放音乐</strong><small>开启后，该管理员可播放 EasMusic 完整音频。</small></span></label>
-        {adminPermissionGroups.map(permission=><label key={permission.key} className={styles.permission}><input type="checkbox" checked={superAdmin||draft.permissions.includes(permission.key)} disabled={!canChange||!canChangeModule(permission.key)||busy}
-          onChange={event=>onDraft({...draft,permissions:event.target.checked?[...new Set([...draft.permissions,permission.key])]:draft.permissions.filter(key=>key!==permission.key)})}/>
-          <span><strong>{permission.label}</strong><small>{permission.description}</small></span></label>)}
+      <label className={styles.permission}><input type="checkbox" checked={superAdmin||draft.canPlayFullMusic} disabled={!canChange||!canManageMusic||busy} onChange={event=>onDraft({...draft,canPlayFullMusic:event.target.checked})}/><span><strong>允许完整播放音乐</strong><small>开启后，该管理员可播放 EasMusic 完整音频。</small></span></label>
+      <div className={styles.permissionCategories}>
+        {adminPermissionCategories.map(category=><details key={category.title} className={styles.permissionCategory} open={category.title==='审核管理'}>
+          <summary>{category.title}<span>{superAdmin?category.items.length:category.items.filter(item=>draft.permissions.includes(item.key)).length} / {category.items.length}</span></summary>
+          <div className={styles.permissionGrid}>{category.items.map(permission=><label key={permission.key} className={styles.permission}><input type="checkbox" checked={superAdmin||draft.permissions.includes(permission.key)} disabled={!canChange||!canChangeModule(permission.key)||busy}
+            onChange={event=>onDraft({...draft,permissions:event.target.checked?[...new Set([...draft.permissions,permission.key])]:draft.permissions.filter(key=>key!==permission.key)})}/>
+            <span><strong>{permission.label}</strong><small>{permission.description}</small></span></label>)}</div>
+        </details>)}
       </div>
       <div className={styles.actions}>
         {dirty?<button type="button" disabled={busy} onClick={onCancel}>撤销本次修改</button>:null}

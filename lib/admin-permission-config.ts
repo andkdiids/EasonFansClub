@@ -46,6 +46,25 @@ export type AdminPermissionKey = (typeof adminPermissionGroups)[number]['key']
 
 export const allAdminPermissionKeys = adminPermissionGroups.map((item) => item.key)
 
+// Display-only categorisation. The original keys, grants, role checks and
+// API contracts are unchanged. Every key belongs to exactly one group.
+const permissionCategoryKeys: ReadonlyArray<{title:string;keys:readonly AdminPermissionKey[]}> = [
+  { title:'审核管理',keys:['voice_review','voice_manage','post_manage','reply_manage','clinic_manage','avatar_frame_manage','avatar_frame_violation_manage','sticker_manage','banned_word_manage','cantonese_review'] },
+  { title:'社区内容与创作',keys:['social_manage','board_manage','daily_message_manage','today_manage','studio_manage','notification_manage','birthday_messages_manage'] },
+  { title:'活动与物料',keys:['activity_manage','activity_lottery_shipping','material_redemption_manage','redemption_code_manage'] },
+  { title:'EasMusic 与文化馆',keys:['music_manage','rating_manage','culture_manage'] },
+  { title:'娱乐与成长',keys:['entertainment_manage','achievement_manage','angel_gift_manage','growth_manage'] },
+  { title:'视觉与导航',keys:['home_manage','nav_manage','site_config_manage'] },
+  { title:'数据与反馈',keys:['stats_view','feedback_manage','changelog_manage'] },
+  { title:'敏感管理 · 按现有授权',keys:['user_manage','user_delete','checkin_manage','user_reward_manage','account_security_manage','beta_access_manage','admin_manage'] },
+]
+
+const permissionByKey = new Map(adminPermissionGroups.map(item => [item.key,item]))
+export const adminPermissionCategories = permissionCategoryKeys.map(category => ({
+  title:category.title,
+  items:category.keys.map(key => permissionByKey.get(key)!),
+}))
+
 export const adminModulePermissions: Record<string, AdminPermissionKey> = {
   '/admin/dashboard': 'stats_view',
   '/admin/users': 'user_manage',
