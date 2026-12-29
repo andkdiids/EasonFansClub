@@ -2,7 +2,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { requireAdminPage } from '@/components/AdminAccess'
 
-import { allAdminPermissionKeys, adminPermissionGroups, isSuperAdmin } from '@/lib/admin-permissions'
+import { allAdminPermissionKeys, isSuperAdmin } from '@/lib/admin-permissions'
+import { adminPermissionCategories } from '@/lib/admin-permission-config'
 import { prisma } from '@/lib/prisma'
 import { parseUidParam, formatUid } from '@/lib/uid'
 
@@ -69,8 +70,10 @@ export default async function AdminDetailPage({ params }: PageProps) {
 
         <section className="rounded-[28px] border border-sky-100 bg-white/85 p-6 shadow-sm">
           <h2 className="text-2xl font-black text-brand-950">当前拥有的权限</h2>
-          <div className="mt-5 grid gap-3 md:grid-cols-2">
-            {adminPermissionGroups.map((permission) => {
+          <div className="mt-4 grid gap-3">
+            {adminPermissionCategories.map(category => <details key={category.title} className="rounded-lg border border-[var(--border)] p-3" open={category.title==='审核管理'}>
+              <summary className="cursor-pointer font-bold">{category.title} · {category.items.filter(permission=>enabledKeys.has(permission.key)).length} / {category.items.length}</summary>
+              <div className="mt-3 grid gap-2 md:grid-cols-2">{category.items.map((permission) => {
               const enabled = enabledKeys.has(permission.key)
               return (
                 <div key={permission.key} className={`rounded-2xl p-4 ${enabled ? 'bg-emerald-50' : 'bg-slate-50'}`}>
@@ -78,7 +81,7 @@ export default async function AdminDetailPage({ params }: PageProps) {
                   <p className="mt-2 text-sm font-bold leading-6 text-slate-500">{permission.description}</p>
                 </div>
               )
-            })}
+            })}</div></details>)}
           </div>
         </section>
       </main>
