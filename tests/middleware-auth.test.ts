@@ -262,6 +262,7 @@ test('Angel Gift GET/POST routes let Bearer reach the shared route guard and ret
   const routes: Array<[string, string]> = [
     ['/api/angel-gift', 'GET'],
     ['/api/angel-gift/history', 'GET'],
+    ['/api/angel-gift/ranking', 'GET'],
     ['/api/angel-gift', 'POST'],
     ['/api/angel-gift/recycle', 'POST'],
     ['/api/angel-gift/recycle/all', 'POST'],
@@ -277,6 +278,10 @@ test('Angel Gift GET/POST routes let Bearer reach the shared route guard and ret
   }
   const unrelated = await middleware(makeMutationRequest('/api/rc10-unlisted-private-probe', 'POST', { bearer: 'valid-mobile-access-token' }))
   assert.equal(unrelated.status, 401, 'Angel Gift allowlist does not open unrelated APIs')
+  for (const [path,method] of [['/api/angel-gift/ranking','POST'],['/api/angel-gift/ranking','PATCH'],['/api/angel-gift/ranking/other','GET'],['/api/angel-gift/rankings','GET']]) {
+    const denied=await middleware(makeMutationRequest(path,method,{bearer:'mobile-access-token'}))
+    assert.equal(denied.status,401,`${method} ${path} remains protected by existing middleware`)
+  }
 })
 
 test('Gift redemption order reads and exchange pass Bearer to route guards without opening unrelated routes', async () => {
