@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server'
 import { claimOfficialAvatarFrame, OfficialFrameClaimError } from '@/lib/official-frame-claim'
-import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
-const headers = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
+const headers = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
 export async function POST(request: Request, { params }: { params: Promise<{ frameId: string }> }) {
   const origin = rejectInvalidRequestOrigin(request)
   if (origin) return origin
-  const auth = await requireUser()
+  const auth = await requireRequestUser(request)
   if (!auth.user) return auth.response
   const { frameId } = await params
   const input = await request.json().catch(() => null)

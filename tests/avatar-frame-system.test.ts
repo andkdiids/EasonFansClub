@@ -125,9 +125,9 @@ test('用户与后台接口：各自独立鉴权，收藏馆不能读他人数�
   const adminGrants = read('app/api/admin/avatar-frames/[frameId]/grants/route.ts')
   const upload = read('app/api/admin/avatar-frames/upload/route.ts')
 
-  assert.match(collection, /requireUser\(\)/)
+  assert.match(collection, /requireRequestUser\(request\)/)
   assert.doesNotMatch(collection, /searchParams|uid/)
-  assert.match(equip, /requireUser\(\)/)
+  assert.match(equip, /requireRequestUser\(request\)/)
   assert.match(equip, /rejectInvalidRequestOrigin\(request\)/)
   assert.match(equip, /equipAvatarFrame\(guard\.user\.id, userAvatarFrameId\)/)
   assert.match(publicFrame, /where: \{ id: frameId, status: 'ACTIVE' \}/)
