@@ -21,7 +21,7 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
   const tag=randomUUID().replaceAll('-','')
   const mk=async(label:string,role:'ADMIN'|'USER')=>db.user.create({data:{username:tag+label,usernameNormalized:tag+label,nickname:label,passwordHash:'fixture-only',role,Profile:{create:{displayName:label}}}})
   const [owner,peer]=await Promise.all([mk('reviewer','ADMIN'),mk('normal','USER')])
-  await db.adminPermission.create({data:{userId:owner.id,permissionKey:'post_manage',enabled:true}})
+  await db.adminPermission.createMany({data:[{userId:owner.id,permissionKey:'post_manage',enabled:true},{userId:owner.id,permissionKey:'music_manage',enabled:true}]})
   const board=await db.board.create({data:{name:tag,slug:tag}})
   const post=await prisma.$transaction(async tx=>{
     const row=await tx.post.create({data:{title:'fixture',content:'fixture',authorId:peer.id,boardId:board.id,moderationStatus:'PENDING'}})
@@ -36,7 +36,7 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     db.notification.create({data:{recipientId:peer.id,type:'SYSTEM',title:'newer read',createdAt:new Date(Date.now()-30000),isRead:true,readAt:new Date()}}),
   ])
   // Exercise real SQL NULL semantics with both ordinary and classified rows.
-  const [peerAdmin,peerActivity,peerBirthday,peerDuel,peerGreeting,peerFeedback,peerRestricted]=await Promise.all([
+  const [peerAdmin,peerActivity,peerBirthday,peerDuel,peerGreeting,peerFeedback,peerRestricted,peerRestrictedNoKey]=await Promise.all([
     db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'ordinary admin result',link:'/posts/fixture'}}),
     db.notification.create({data:{recipientId:peer.id,type:'ACTIVITY',title:'linkless activity'}}),
     db.notification.create({data:{recipientId:peer.id,type:'BIRTHDAY_GREETING',title:'linkless birthday'}}),
@@ -44,6 +44,7 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     db.notification.create({data:{recipientId:peer.id,type:'BIRTHDAY_GREETING',title:'birthday application',link:'/user/1234'}}),
     db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'legacy feedback',key:'feedback-new:'+tag}}),
     db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'restricted review',key:'concert-review:'+tag,link:'/admin/music/concerts/contributions'}}),
+    db.notification.create({data:{recipientId:peer.id,type:'ADMIN',title:'restricted keyless review',link:'/admin/music/concerts/contributions?submission='+tag}}),
   ])
   const [broadcast,update]=await Promise.all([
     db.systemNotification.create({data:{createdById:owner.id,title:'fixture broadcast',content:'fixture',type:'SYSTEM'}}),
@@ -110,7 +111,7 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
       const unread=await json(base+'?category=system&unread=1&pageSize=20',headers)
       assert.equal(unread.total,5);assert.equal(unread.items.length,5);assert.equal(unread.items.some((x:{id:string})=>x.id===peerNewer.id),false)
       const all=await json(base+'?category=all&pageSize=20',headers)
-      assert.equal(all.total,all.items.length);assert.equal(all.items.some((x:{id:string})=>x.id===peerRestricted.id),false)
+      assert.equal(all.total,all.items.length);assert.equal(all.items.some((x:{id:string})=>x.id===peerRestricted.id||x.id===peerRestrictedNoKey.id),false)
       for(const [category,ids] of [['application',[peerDuel.id,peerGreeting.id]],['feedback',[peerFeedback.id]]] as const){
         const result=await json(base+'?category='+category+'&pageSize=20',headers)
         assert.equal(result.total,ids.length);assert.deepEqual(result.items.map((x:{id:string})=>x.id).sort(),[...ids].sort())
@@ -224,5 +225,92 @@ test('real isolated Next HTTP: native notification summary and clear preserve ac
     assert.ok(timeRank.items.some((x:{readAt:unknown})=>Boolean(x.readAt)),'legacy time order remains available')
     console.log('WEB_UNREAD_FIRST_REAL_HTTP_MYSQL_PASS')
     console.log('NATIVE_NOTIFICATION_REAL_HTTP_MYSQL_PASS')
+  }finally{await Promise.all([db.$disconnect(),prisma.$disconnect()])}
+})
+
+test('real HTTP: historical review notifications follow individual current permission and never leak to other categories or mutation routes',{
+  skip:process.env.NATIVE_NOTIFICATION_HTTP_QA!=='1',timeout:180000,
+},async()=>{
+  const database=process.env.DATABASE_URL!
+  const url=new URL(database)
+  assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'33393');assert.equal(url.pathname,'/ecfc_native_notification_qa')
+  const db=new PrismaClient({datasourceUrl:database})
+  const {authCookieName,createSessionToken,getCurrentUserById}=await import('../lib/auth')
+  const {getMobileUserById,issueMobileSession}=await import('../lib/mobile-auth')
+  const {loadRealtimeUnreadSummary}=await import('../lib/realtime')
+  const {prisma}=await import('../lib/prisma')
+  const tag=randomUUID().replaceAll('-','')
+  const mk=(label:string)=>db.user.create({data:{username:tag+label,usernameNormalized:tag+label,nickname:label,passwordHash:'fixture-only',role:'ADMIN',Profile:{create:{displayName:label}}}})
+  const [post,other]=await Promise.all([mk('post'),mk('other')])
+  await db.adminPermission.createMany({data:[
+    {userId:post.id,permissionKey:'post_manage',enabled:true},
+    ...['studio_manage','music_manage','avatar_frame_manage','voice_review'].map(permissionKey=>({userId:other.id,permissionKey,enabled:true})),
+  ]})
+  const auth=async(id:string)=>{
+    const user=await getCurrentUserById(id),mobile=await getMobileUserById(id);assert.ok(user&&mobile)
+    return [{Cookie:authCookieName+'='+await createSessionToken(user)},{Authorization:'Bearer '+(await issueMobileSession(mobile)).accessToken}] as Record<string,string>[]
+  }
+  const [ph,oh]=await Promise.all([auth(post.id),auth(other.id)])
+  const base='http://127.0.0.1:32222/api/notifications'
+  const call=(headers:Record<string,string>,path='',method='GET',body?:unknown)=>fetch(base+path,{method,headers:{...headers,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})
+  const get=async(headers:Record<string,string>,path:string)=>{const r=await call(headers,path);assert.equal(r.status,200,await r.clone().text());return r.json()}
+  const seed=async(recipientId:string)=>{
+    const definitions=[
+      {type:'REVIEW',key:'salon-review:'+tag,link:'/admin/review?type=salon&targetId='+tag},
+      {type:'REVIEW',key:'creator-review:'+tag,link:'/admin/review?type=creation&targetId='+tag},
+      {type:'ADMIN',key:'concert-review:'+tag,link:'/admin/music/concerts/contributions?submission='+tag},
+      {type:'REVIEW',key:'avatar-frame-review:'+tag,link:'/admin/review?type=creation&targetId='+tag},
+      {type:'REVIEW',key:'sticker-pack-review:'+tag,link:'/admin/review?type=sticker&targetId='+tag},
+      {type:'REVIEW',key:'today-review:'+tag,link:'/admin/review?type=today&targetId='+tag},
+      {type:'REVIEW',key:'unknown-review:'+tag,link:'/admin/review'},
+      {type:'REVIEW',key:'concert-review:wrong:'+tag,link:'/admin/review?type=salon&targetId='+tag},
+      {type:'ADMIN',key:'creator-review:legacy:'+tag,link:'/admin/studio?projectId='+tag},
+      {type:'SYSTEM',key:'voice-report-aggregate:v1',link:'/admin/voice-comments/reports?status=PENDING'},
+      {type:'SYSTEM',key:'frame-review:'+tag+':approved',link:'/market/avatar-frames/'+tag},
+      {type:'ADMIN',key:'studio-review:'+tag+':APPROVED',link:'/studio/project/'+tag},
+      {type:'ADMIN',key:'sticker-pack-review:'+tag+':approved',link:'/profile/stickers'},
+      {type:'ADMIN',key:null,link:'/admin/music/concerts/contributions?submission='+tag},
+      {type:'ADMIN',key:null,link:'/admin/studio?projectId='+tag},
+      {type:'REVIEW',key:'concert-review:reordered:'+tag,link:'/admin/review?targetId='+tag+'&type=concert'},
+      {type:'ADMIN',key:null,link:'/admin/studio'},
+      {type:'ADMIN',key:null,link:'/admin/review?type=concert&targetId='+tag},
+    ] as const
+    return Promise.all(definitions.map((definition,i)=>db.notification.create({data:{...definition,recipientId,title:'permission fixture '+i,content:'fixture confidential '+i}})))
+  }
+  const [pRows,oRows]=await Promise.all([seed(post.id),seed(other.id)])
+  const ids=(rows:typeof pRows,indexes:number[])=>indexes.map(i=>rows[i].id).sort()
+  async function verify(headers:Record<string,string>,rows:typeof pRows,reviewIndexes:number[],systemIndexes:number[],accountId:string){
+    const page=await get(headers,'?category=all&order=time&pageSize=50')
+    const review=await get(headers,'?category=review&order=time&pageSize=50')
+    const system=await get(headers,'?category=system&order=time&pageSize=50')
+    const summary=await get(headers,'/unread-summary')
+    const expected=ids(rows,[...reviewIndexes,...systemIndexes])
+    assert.deepEqual(page.items.filter((n:{id:string})=>rows.some(r=>r.id===n.id)).map((n:{id:string})=>n.id).sort(),expected)
+    assert.deepEqual(review.items.filter((n:{id:string})=>rows.some(r=>r.id===n.id)).map((n:{id:string})=>n.id).sort(),ids(rows,reviewIndexes))
+    assert.deepEqual(system.items.filter((n:{id:string})=>rows.some(r=>r.id===n.id)).map((n:{id:string})=>n.id).sort(),ids(rows,systemIndexes))
+    assert.equal(page.total,page.items.length);assert.equal(review.total,review.items.length);assert.equal(review.unreadCount,summary.review);assert.equal(system.unreadCount,summary.system)
+    assert.deepEqual(summary,await loadRealtimeUnreadSummary(accountId))
+    assert.equal((await get(headers,'/unread-count')).count,summary.total)
+    for(const row of rows.filter(r=>!expected.includes(r.id))){
+      assert.equal(page.items.some((n:{id:string})=>n.id===row.id),false)
+      assert.equal((await call(headers,'/'+row.id+'/read','POST',{source:'personal',createdAt:row.createdAt.toISOString()})).status,404)
+    }
+  }
+  try {
+    await verify(ph[0],pRows,[0],[10,11,12,16],post.id)
+    await verify(oh[1],oRows,[1,2,3,8,13,15,17],[9,10,11,12,16],other.id)
+    assert.equal((await call(ph[1],'/'+oRows[1].id+'/read','POST',{source:'personal',createdAt:oRows[1].createdAt.toISOString()})).status,404)
+    // Revoke studio/music/voice while frame permission remains; no relogin,
+    // cache invalidation, worker drain, deletion or bulk read required.
+    await db.adminPermission.updateMany({where:{userId:other.id,permissionKey:{in:['studio_manage','music_manage','voice_review']}},data:{enabled:false}})
+    await verify(oh[0],oRows,[3],[10,11,12,16],other.id)
+    assert.equal((await call(oh[1],'','PATCH',{all:true})).status,200)
+    const hidden=oRows.filter((_,i)=>![3,10,11,12,16].includes(i))
+    assert.equal(await db.notification.count({where:{id:{in:hidden.map(r=>r.id)},readAt:null}}),hidden.length)
+    const selected=await call(oh[1],'','DELETE',{ids:[...hidden.map(r=>r.id),pRows[0].id]});assert.equal(selected.status,200);assert.equal((await selected.json()).deleted,0)
+    const cleared=await call(oh[1],'','DELETE',{all:true});assert.equal(cleared.status,200)
+    assert.equal(await db.notification.count({where:{id:{in:hidden.map(r=>r.id)},readAt:null}}),hidden.length)
+    assert.equal(await db.notification.count({where:{id:{in:pRows.map(r=>r.id)}}}),pRows.length)
+    console.log('REVIEW_NOTIFICATION_PERMISSION_REAL_HTTP_PASS')
   }finally{await Promise.all([db.$disconnect(),prisma.$disconnect()])}
 })

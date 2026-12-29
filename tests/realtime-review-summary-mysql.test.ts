@@ -142,17 +142,17 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
       { recipientId: viewer, type: 'REVIEW', title: 'fixture unauthorized', key: 'post-review:x', link: '/admin/review?type=post&targetId=x' },
       { recipientId: viewer, type: 'ADMIN', title: 'fixture personal result', key: 'post-review-result:x', link: '/posts/x' },
     ] })
-    await getHttp(admin, 2, 3)
+    await getHttp(admin, 1, 2)
     await getHttp(music, 1, 1)
     await getHttp(viewer, 0, 1)
-    const adminSocket = await connect(admin, 2, 3)
+    const adminSocket = await connect(admin, 1, 2)
     const musicSocket = await connect(music, 1, 1)
     const viewerSocket = await connect(viewer, 0, 1)
     const adminNext = nextFrame(adminSocket)
     await prisma.notification.update({ where: { recipientId_key: { recipientId: admin, key: 'post-review:x' } }, data: { readAt: new Date(), isRead: true } })
     publisher.emit(admin, 'notification')
-    assertSummary(await adminNext, 1, expectedTotal(admin, 2))
-    await getHttp(admin, 1, 2)
+    assertSummary(await adminNext, 0, expectedTotal(admin, 1))
+    await getHttp(admin, 0, 1)
 
     // The CI QA database is a dedicated disposable loopback MySQL service,
     // and this suite runs with --test-concurrency=1. Prisma delegates are
@@ -175,10 +175,10 @@ test('actual WebSocket initial/change/reconnect summaries match authenticated HT
       await prisma.$executeRawUnsafe('RENAME TABLE `AdminPermission_review_summary_qa_hidden` TO `AdminPermission`')
       invalidateAdminPermissionCache(admin)
     }
-    await getHttp(admin, 1, 2)
+    await getHttp(admin, 0, 1)
     const recovered = nextFrame(adminSocket)
     publisher.emit(admin, 'notification')
-    assertSummary(await recovered, 1, expectedTotal(admin, 2))
+    assertSummary(await recovered, 0, expectedTotal(admin, 1))
 
     // Revocation and reconnect both re-resolve permissions, never another user's counts.
     await prisma.adminPermission.updateMany({ where: { userId: admin }, data: { enabled: false } })

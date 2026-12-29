@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getUnreadSummaryAfterCurrentLoad, listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, parseNotificationCategory } from '@/lib/notifications'
 import { POST_REVIEW_AGGREGATE_KEY, legacyPostReviewWhere } from '@/lib/post-review-aggregate'
+import { getNotificationReviewAccess, notificationReviewVisibilityWhere } from '@/lib/notification-review-access'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
@@ -167,7 +168,8 @@ export async function DELETE(request: Request) {
       || (clearAll ? 'ids' in body : !validIds || ('all' in body && body.all !== false))) {
       return NextResponse.json({ ok: false, code: 'EXPLICIT_CLEAR_INTENT_REQUIRED' }, { status: 400, headers: privateHeaders })
     }
-    const clearable = { AND: [{ OR: [{ key: null }, { key: { not: POST_REVIEW_AGGREGATE_KEY } }] }, { OR: [{ key: null }, { link: null }, { NOT: legacyPostReviewWhere }] }] }
+    const access=await getNotificationReviewAccess(guard.user.id)
+    const clearable = { AND: [notificationReviewVisibilityWhere(access),{ OR: [{ key: null }, { key: { not: POST_REVIEW_AGGREGATE_KEY } }] }, { OR: [{ key: null }, { link: null }, { NOT: legacyPostReviewWhere }] }] }
     if (clearAll) {
       const result = await prisma.notification.deleteMany({
         where: { recipientId: guard.user.id, ...clearable },
