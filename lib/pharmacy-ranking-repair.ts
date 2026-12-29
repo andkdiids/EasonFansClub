@@ -3,8 +3,8 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { createAdminActionAudit,adminAuditOperations } from '@/lib/admin-audit'
 import { applyPharmacyRankingBatch,emptyPharmacyRankingState,pharmacyCompetitionRanks,pharmacyRankingPoints,type PharmacyRankingState } from '@/lib/pharmacy-ranking-core'
-import { recoverLegacyPharmacyUser } from '@/lib/pharmacy-ranking-history'
-import { rankingProjectionFields,readPharmacyRankingSnapshot } from '@/lib/pharmacy-ranking-projection'
+import { recoverLegacyPharmacyUser,legacyDebitClusters,replayProvenLegacyPharmacyClusters } from '@/lib/pharmacy-ranking-history'
+import { rankingProjectionFields,readPharmacyRankingSnapshot,readPharmacyRankingState } from '@/lib/pharmacy-ranking-projection'
 import { readPharmacyRankingPointBands,writeFinalBoard } from '@/lib/pharmacy-ranking-settlement'
 
 const MAX_DRAW_ROWS=20_000,MAX_PARTICIPANTS=5_000,MAX_AUDIT_BYTES=4*1024*1024
@@ -28,7 +28,7 @@ function comparableProjection(row:StoredProjection|ReturnType<typeof rankingProj
  return {state,evidence,actualDraws,cost,collected,completionOrdinal,completedAt,firstDrawAt,lastDrawAt,fortuneScore,blackScore}
 }
 
-async function reconstruct(tx:Db,input:RepairInput,snapshot:ReturnType<typeof readPharmacyRankingSnapshot>){
+async function reconstruct(tx:Db,input:RepairInput,snapshot:ReturnType<typeof readPharmacyRankingSnapshot>,proveActiveLegacy=false){
  const source=await tx.pharmacyDraw.findMany({where:{campaignId:input.campaignId,userId:input.userId},take:MAX_DRAW_ROWS+1,select:{
   id:true,idempotencyKey:true,drawAt:true,drawCost:true,badgeId:true,prizeType:true,isDuplicate:true,balanceBefore:true,balanceAfter:true,rankingOrdinal:true,
   PointLogs:{where:{action:'PHARMACY_DRAW_COST'},select:{userId:true,points:true,before:true,after:true}},
@@ -39,8 +39,19 @@ async function reconstruct(tx:Db,input:RepairInput,snapshot:ReturnType<typeof re
   if((draw.drawCost===0?logs.length>1:logs.length!==1)||logs.some(row=>row.userId!==input.userId||row.points!==-draw.drawCost||row.before-row.after!==draw.drawCost))throw Error('RANKING_REPAIR_LEDGER_MISMATCH')
  }
  const legacy=source.filter(row=>row.rankingOrdinal===null)
- let state:PharmacyRankingState=legacy.length?recoverLegacyPharmacyUser(legacy,snapshot).state:emptyPharmacyRankingState(snapshot.evidence)
  const modern=source.filter(row=>row.rankingOrdinal!==null),byId=new Map(modern.map(row=>[row.id,row])),used=new Set<string>()
+ let state:PharmacyRankingState=legacy.length?recoverLegacyPharmacyUser(legacy,snapshot).state:emptyPharmacyRankingState(snapshot.evidence)
+ if(proveActiveLegacy){
+  if(!legacy.length||legacy.some(row=>row.PointLogs.length!==1||row.PointLogs[0].before!==row.balanceBefore||row.PointLogs[0].after!==row.balanceAfter))throw Error('RANKING_ACTIVE_ORDER_UNPROVEN')
+  const clusters=legacyDebitClusters(legacy)
+  if(!clusters?.length||clusters.length>100)throw Error('RANKING_ACTIVE_ORDER_UNPROVEN')
+  for(const cluster of clusters){
+   const knownIds=[...cluster.batches.flat().map(row=>row.id),...modern.map(row=>row.id)]
+   const other=await tx.pointLog.findFirst({where:{userId:input.userId,createdAt:{gte:cluster.from,lte:cluster.to},points:{not:0},OR:[{pharmacyDrawId:null},{pharmacyDrawId:{notIn:knownIds}}]},select:{id:true}})
+   if(other)throw Error('RANKING_ACTIVE_ORDER_UNPROVEN')
+  }
+  state=replayProvenLegacyPharmacyClusters(clusters,snapshot)
+ }
  const events=await tx.pharmacyRankingDrawBatch.findMany({where:{campaignId:input.campaignId,userId:input.userId},orderBy:{firstOrdinal:'asc'},take:MAX_DRAW_ROWS+1})
  for(const event of events){
   if(!event.processedAt||event.firstOrdinal!==state.actualDraws+1||!Array.isArray(event.drawIds)||event.drawIds.length!==event.drawCount||![1,5,10].includes(event.drawCount))throw Error('RANKING_REPAIR_ORDER_EVIDENCE')
@@ -115,4 +126,43 @@ export async function repairSealedPharmacyRankingUser(input:RepairInput){
   await createAdminActionAudit(tx,{operatorId:input.operatorId,action:'UPDATE_SETTING',operationType:adminAuditOperations.ANGEL_GIFT_CAMPAIGN_UPDATE,targetType:'PHARMACY_RANKING_RECONSTRUCTION',targetId:input.campaignId,targetUserId:input.userId,reason,metadata:JSON.parse(stable({...audit,confirmation})) as Prisma.InputJsonValue})
   return {status:'APPLIED' as const,draws:rebuilt.state.actualDraws,participants:projections.length,beforeRows:beforeBoard.length,afterRows:afterBoard.length}
  },{maxWait:3000,timeout:30_000})
+}
+
+/** Active-period only: rederive a previously completed legacy participant from
+ * the immutable target snapshot, proven debit order and all captured events.
+ * User -> campaign locks fence draws, projection and settlement. No writes to
+ * source draws, asset ownership, balances, or settled history. */
+export async function repairActiveLegacyPharmacyRankingUser(input:RepairInput){
+ if(process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED!=='1')throw Error('RANKING_REPAIR_DISABLED')
+ const reason=input.reason.trim()
+ if(!input.operatorId||!input.userId||!input.campaignId||reason.length<5||reason.length>500)throw Error('RANKING_REPAIR_INVALID_SCOPE')
+ return prisma.$transaction(async tx=>{
+  const actor=await tx.user.findUnique({where:{id:input.operatorId},select:{role:true,status:true,isDeleted:true}})
+  if(!actor||actor.status!=='ACTIVE'||actor.isDeleted||!(actor.role==='SUPER_ADMIN'||actor.role==='ADMIN'&&await tx.adminPermission.findFirst({where:{userId:input.operatorId,permissionKey:'angel_gift_manage',enabled:true},select:{id:true}})))throw Error('RANKING_REPAIR_FORBIDDEN')
+  await tx.$queryRaw`SELECT id FROM User WHERE id=${input.userId} FOR UPDATE`
+  await tx.$queryRaw`SELECT id FROM PharmacyCampaign WHERE id=${input.campaignId} FOR UPDATE`
+  const period=await tx.pharmacyRankingPeriod.findUnique({where:{campaignId:input.campaignId},include:{Campaign:{select:{status:true,startsAt:true,endsAt:true}}}})
+  const now=new Date()
+  if(!period||period.sealedAt||!period.backfillComplete||period.targetEvidence!=='VERIFIED'||!['ACTIVE','SCHEDULED','PAUSED'].includes(period.Campaign.status)||
+   period.Campaign.startsAt&&period.Campaign.startsAt>now||period.Campaign.endsAt&&period.Campaign.endsAt<=now)throw Error('RANKING_ACTIVE_REPAIR_PERIOD_INVALID')
+  const snapshot=readPharmacyRankingSnapshot(period)
+  const original=await tx.pharmacyRankingUserPeriod.findUnique({where:{campaignId_userId:{campaignId:input.campaignId,userId:input.userId}}})
+  if(!original||original.evidence==='VERIFIED')return {status:'NO_CHANGE' as const}
+  if(!snapshot.targets.length||original.collected!==snapshot.targets.length||original.completionOrdinal!==null)return {status:'UNPROVEN' as const}
+  if(await tx.pharmacyRankingDrawBatch.count({where:{campaignId:input.campaignId,userId:input.userId,processedAt:null}}))return {status:'WAITING_EVENTS' as const}
+  let rebuilt:Awaited<ReturnType<typeof reconstruct>>
+  try{rebuilt=await reconstruct(tx,input,snapshot,true)}catch(e){if(e instanceof Error&&e.message==='RANKING_ACTIVE_ORDER_UNPROVEN')return {status:'UNPROVEN' as const};throw e}
+  const next=rankingProjectionFields(rebuilt.state)
+  if(next.completionOrdinal===null||next.evidence!=='VERIFIED'||next.actualDraws!==original.actualDraws||next.cost!==original.cost||
+   next.collected!==original.collected||stable(readPharmacyRankingState(original.state).obtainedBadgeIds)!==stable(rebuilt.state.obtainedBadgeIds))throw Error('RANKING_ACTIVE_REPAIR_SOURCE_MISMATCH')
+  const audit={scope:'PHARMACY_RANKING_ACTIVE_LEGACY_RECONSTRUCTION',sourceDigest:rebuilt.sourceDigest,drawIds:rebuilt.sourceIds,
+   before:comparableProjection(original),after:comparableProjection(next),ruleVersion:period.ruleVersion,evidence:'EXCLUSIVE_DEBIT_CLUSTERS_AND_CAPTURED_ORDINALS',reason}
+  if(Buffer.byteLength(stable(audit),'utf8')>MAX_AUDIT_BYTES)throw Error('RANKING_REPAIR_AUDIT_LIMIT')
+  const confirmation=digest({operatorId:input.operatorId,userId:input.userId,campaignId:input.campaignId,reason,audit})
+  if(input.confirmation===undefined)return {status:'PREVIEW' as const,confirmation,actualDraws:next.actualDraws,completionOrdinal:next.completionOrdinal}
+  if(input.confirmation!==confirmation)throw Error('RANKING_REPAIR_CONFIRMATION_CHANGED')
+  await tx.pharmacyRankingUserPeriod.update({where:{campaignId_userId:{campaignId:input.campaignId,userId:input.userId}},data:next})
+  await createAdminActionAudit(tx,{operatorId:input.operatorId,action:'UPDATE_SETTING',operationType:adminAuditOperations.ANGEL_GIFT_CAMPAIGN_UPDATE,targetType:'PHARMACY_RANKING_ACTIVE_LEGACY_RECONSTRUCTION',targetId:input.campaignId,targetUserId:input.userId,reason,metadata:JSON.parse(stable({...audit,confirmation})) as Prisma.InputJsonValue})
+  return {status:'APPLIED' as const,actualDraws:next.actualDraws,completionOrdinal:next.completionOrdinal}
+ },{maxWait:3000,timeout:12_000,isolationLevel:'ReadCommitted'})
 }

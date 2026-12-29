@@ -56,3 +56,45 @@ export function recoverLegacyPharmacyUser(rows: readonly HistoricalPharmacyDraw[
   }
   return {state,orderEvidence}
 }
+
+// Earlier production writers set drawAt/createdAt before the locked transaction
+// (30s timeout, at most 12s admission wait). Use a conservative two-minute
+// separation; within overlapping windows never trust timestamps or random IDs.
+export const ACTIVE_LEGACY_ORDER_WINDOW_MS=120_000
+export type LegacyDebitCluster={batches:HistoricalPharmacyDraw[][];from:Date;to:Date}
+export function legacyDebitClusters(rows:readonly HistoricalPharmacyDraw[]):LegacyDebitCluster[]|null{
+ const groups:HistoricalPharmacyDraw[][][]=[]
+ for(const batch of historicalDrawBatches(rows)){
+  const group=groups.at(-1),previous=group?.at(-1)
+  if(!group||!previous||batch[0].drawAt.getTime()-previous[0].drawAt.getTime()>ACTIVE_LEGACY_ORDER_WINDOW_MS)groups.push([batch])
+  else group.push(batch)
+ }
+ const clusters:LegacyDebitCluster[]=[]
+ for(const group of groups){
+  // Only a strictly decreasing, contiguous debit chain can disambiguate
+  // overlapping requests. Free draws, net credits and other mutations are
+  // deliberately not interpreted as order evidence.
+  if(group.some(batch=>batch.some(row=>row.prizeType!=='BADGE'||row.drawCost<=0||row.balanceBefore-row.balanceAfter!==row.drawCost||row.balanceAfter<0)))return null
+  const ordered=[...group].sort((a,b)=>b[0].balanceBefore-a[0].balanceBefore)
+  if(ordered.some((batch,i)=>i>0&&ordered[i-1].at(-1)!.balanceAfter!==batch[0].balanceBefore))return null
+  clusters.push({batches:ordered,from:new Date(group[0][0].drawAt.getTime()-ACTIVE_LEGACY_ORDER_WINDOW_MS),
+   to:new Date(group.at(-1)![0].drawAt.getTime()+ACTIVE_LEGACY_ORDER_WINDOW_MS)})
+ }
+ return clusters
+}
+
+/** Only the caller's verified, exclusive ledger windows authorize this replay.
+ * Unlike the legacy display fallback, the ordered committed results can lock
+ * the first-completion ordinal. The immutable target snapshot is still required. */
+export function replayProvenLegacyPharmacyClusters(clusters:readonly LegacyDebitCluster[],snapshot:PharmacyRankingSnapshot){
+ if(snapshot.evidence!=='VERIFIED'||!snapshot.targets.length)throw Error('RANKING_ACTIVE_ORDER_UNPROVEN')
+ let state=emptyPharmacyRankingState('VERIFIED')
+ for(const {batches} of clusters)for(const batch of batches){
+  const base=state.actualDraws+1
+  state=applyPharmacyRankingBatch(state,snapshot,batch.map((row,index)=>({
+   id:row.id,ordinal:base+index,drawAt:row.drawAt.toISOString(),cost:row.drawCost,
+   badgeId:row.badgeId,duplicateReward:row.isDuplicate,
+  })))
+ }
+ return state
+}

@@ -616,6 +616,56 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   console.log('Isolated matched capture HTTP latency ms',JSON.stringify({baselinePerf,capturePerf}))
   // Fail only a material regression, not noise on a shared GitHub runner; examine measured p95 in release review.
   assert.ok(capturePerf.p95<=Math.max(baselinePerf.p95*3,baselinePerf.p95+1000),'capture adds material isolated latency')
+
+  // Real active-period legacy completion repair: two legacy requests (1+5),
+  // then captured requests. A first-complete score stays at draw 1 forever.
+  const repairOwner=await seed(),repairOther=await seed()
+  const repairBadge=await prisma.badge.create({data:{name:'Active legacy lock QA',code:'HTTP_ACTIVE_LEGACY_LOCK',slug:'http-active-legacy-lock'}})
+  const activeRepairRound=await prisma.pharmacyCampaign.create({data:{title:'HTTP active legacy lock fixture',status:'ACTIVE',drawCost:7,...window,
+   PharmacyPrize:{create:{type:'BADGE',badgeId:repairBadge.id,weight:100,createdAt:new Date(window.startsAt.getTime()-1000),updatedAt:new Date(window.startsAt.getTime()-1000)}}}})
+  process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED='0'
+  assert.equal((await post(repairOwner.token,{campaignId:activeRepairRound.id,drawCount:1,idempotencyKey:randomUUID()})).status,200)
+  await new Promise(resolve=>setTimeout(resolve,5))
+  assert.equal((await post(repairOwner.token,{campaignId:activeRepairRound.id,drawCount:5,idempotencyKey:randomUUID()})).status,200)
+  assert.equal((await initializeHistoricalPharmacyRankingPeriod(activeRepairRound.id)).evidence,'VERIFIED')
+  await backfillPharmacyRankingPeriod(activeRepairRound.id,25)
+  assert.equal((await backfillPharmacyRankingPeriod(activeRepairRound.id,25)).complete,true)
+  process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED='1'
+  assert.equal((await post(repairOwner.token,{campaignId:activeRepairRound.id,drawCount:1,idempotencyKey:randomUUID()})).status,200)
+  const repairEvent=await prisma.pharmacyRankingDrawBatch.findFirstOrThrow({where:{campaignId:activeRepairRound.id,userId:repairOwner.id}})
+  const {repairActiveLegacyPharmacyRankingUser}=await import('../lib/pharmacy-ranking-repair')
+  const activeRepairInput={operatorId:admin.id,userId:repairOwner.id,campaignId:activeRepairRound.id,reason:'verified active legacy debit proof QA'}
+  await assert.rejects(repairActiveLegacyPharmacyRankingUser(activeRepairInput),/DISABLED/)
+  process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED='1'
+  await assert.rejects(repairActiveLegacyPharmacyRankingUser({...activeRepairInput,operatorId:repairOther.id}),/FORBIDDEN/)
+  assert.equal((await repairActiveLegacyPharmacyRankingUser(activeRepairInput)).status,'WAITING_EVENTS')
+  assert.equal(await projectPharmacyRankingBatch(repairEvent.id),'APPLIED')
+  const sourceActiveBefore=await prisma.pharmacyDraw.findMany({where:{campaignId:activeRepairRound.id},orderBy:{id:'asc'}})
+  const activeBalanceBefore=(await prisma.user.findUniqueOrThrow({where:{id:repairOwner.id}})).points
+  const activeLedgerBefore=await prisma.pointLog.count({where:{userId:repairOwner.id}})
+  const activePreview=await repairActiveLegacyPharmacyRankingUser(activeRepairInput)
+  assert.equal(activePreview.status,'PREVIEW')
+  if(activePreview.status!=='PREVIEW')throw Error('Expected active proof')
+  assert.deepEqual([activePreview.actualDraws,activePreview.completionOrdinal],[7,1])
+  await assert.rejects(repairActiveLegacyPharmacyRankingUser({...activeRepairInput,confirmation:'bad'}),/CONFIRMATION_CHANGED/)
+  const activeApplied=await Promise.all([repairActiveLegacyPharmacyRankingUser({...activeRepairInput,confirmation:activePreview.confirmation}),repairActiveLegacyPharmacyRankingUser({...activeRepairInput,confirmation:activePreview.confirmation})])
+  assert.deepEqual(activeApplied.map(x=>x.status).sort(),['APPLIED','NO_CHANGE'])
+  assert.deepEqual(await prisma.pharmacyDraw.findMany({where:{campaignId:activeRepairRound.id},orderBy:{id:'asc'}}),sourceActiveBefore)
+  assert.equal((await prisma.user.findUniqueOrThrow({where:{id:repairOwner.id}})).points,activeBalanceBefore)
+  assert.equal(await prisma.pointLog.count({where:{userId:repairOwner.id}}),activeLedgerBefore)
+  assert.equal(await prisma.adminAction.count({where:{targetType:'PHARMACY_RANKING_ACTIVE_LEGACY_RECONSTRUCTION',targetId:activeRepairRound.id,targetUserId:repairOwner.id}}),1)
+  assert.equal((await post(repairOwner.token,{campaignId:activeRepairRound.id,drawCount:5,idempotencyKey:randomUUID()})).status,200)
+  const newActiveEvent=await prisma.pharmacyRankingDrawBatch.findFirstOrThrow({where:{campaignId:activeRepairRound.id,userId:repairOwner.id,processedAt:null}})
+  assert.equal(await projectPharmacyRankingBatch(newActiveEvent.id),'APPLIED')
+  const activeLocked=await prisma.pharmacyRankingUserPeriod.findUniqueOrThrow({where:{campaignId_userId:{campaignId:activeRepairRound.id,userId:repairOwner.id}}})
+  assert.deepEqual([activeLocked.actualDraws,activeLocked.completionOrdinal,activeLocked.fortuneScore,activeLocked.blackScore],[12,1,1,1])
+  for(const kind of ['FORTUNE','BLACK']){
+   const result=await rankGet(repairOwner.token,'kind='+kind+'&campaignId='+activeRepairRound.id)
+   assert.equal(result.status,200);assert.equal(result.body.data.my.score,1);assert.equal(result.body.data.my.actualDraws,12);assert.equal(result.body.data.my.locked,true)
+  }
+  process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED='0'
+  console.log('REAL_ACTIVE_LEGACY_FIRST_COMPLETION_LOCK_AND_AUDIT=PASS')
+
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
   assert.equal((await rankGet(loser.token,'scope=summary')).status,401,'revoked Bearer reaches and is denied by route-level ranking auth')
