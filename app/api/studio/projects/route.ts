@@ -6,7 +6,7 @@ import { NextResponse } from 'next/server'
 import sharp from 'sharp'
 import { getStudioTool } from '@/lib/studio/tools'
 import { prisma } from '@/lib/prisma'
-import { rejectInvalidRequestOrigin, requireUser, sanitizeText } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser, sanitizeText } from '@/lib/security'
 import { parseStudioThumbnail } from '@/lib/studio/thumbnail'
 import { uploadSiteImage } from '@/lib/site-media-storage'
 import { normalizeBeadProjectData } from '@/lib/studio/beads/compat'
@@ -109,7 +109,7 @@ function projectView(project: { id: string; toolSlug: string; title: string; des
 }
 
 export async function GET(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const page=Math.min(100000,Math.max(1,Number(new URL(request.url).searchParams.get('page'))||1))
   const projects = await prisma.studioProject.findMany({
@@ -118,13 +118,13 @@ export async function GET(request: Request) {
     take: 100,skip:(Math.trunc(page)-1)*100,
     include:{FrameSubmissions:{orderBy:{version:'desc'},take:1,select:{status:true,rejectReason:true,submittedAt:true,finalAssetId:true,version:true}},FrameMarketProduct:{select:{id:true,listed:true,saleCount:true,violationDisabled:true}}},
   })
-  return NextResponse.json({page,hasMore:projects.length===100,projects:projects.map((project) => ({...projectView(project),...(project.toolSlug==='avatar-frame'?{frameSubmission:project.FrameSubmissions?.[0]??null,frameProduct:project.FrameMarketProduct??null,thumbnailUrl:project.FrameSubmissions?.[0]?'/api/studio/frame-assets/'+project.FrameSubmissions[0].finalAssetId:null}:{})})) }, { headers: { 'Cache-Control': 'private, no-store' } })
+  return NextResponse.json({page,hasMore:projects.length===100,projects:projects.map((project) => ({...projectView(project),...(project.toolSlug==='avatar-frame'?{frameSubmission:project.FrameSubmissions?.[0]??null,frameProduct:project.FrameMarketProduct??null,thumbnailUrl:project.FrameSubmissions?.[0]?'/api/studio/frame-assets/'+project.FrameSubmissions[0].finalAssetId:null}:{})})) }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }
 
 export async function POST(request: Request) {
   const originError = rejectInvalidRequestOrigin(request)
   if (originError) return originError
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   let body: Record<string, unknown>
   let rawText = ''
@@ -139,6 +139,8 @@ export async function POST(request: Request) {
   }
   const toolSlug = typeof body.toolSlug === 'string' ? body.toolSlug.trim() : ''
   if (toolSlug === 'avatar-frame') return errorResponse('FRAME_WORKFLOW_REQUIRED', '头像框请使用专用草稿与审核流程', 409)
+  const nativeSave = /^Bearer\s+/i.test(request.headers.get('authorization') || '')
+  if (nativeSave && toolSlug !== 'beads') return errorResponse('TOOL_UNAVAILABLE', '当前 App 仅支持拼豆作品云端保存', 400)
   const tool = getStudioTool(toolSlug)
   if (!tool || !tool.enabled || (tool.status !== 'AVAILABLE' && tool.status !== 'BETA')) return errorResponse('TOOL_UNAVAILABLE', '创作工具暂不可用', 400)
   const data = parseData(body.data, toolSlug)
@@ -185,15 +187,17 @@ export async function POST(request: Request) {
       const view = result.saved ? { ...project, thumbnailUrl: result.marker } : project
       return NextResponse.json(
         { ok: true, project: projectView(view, true), previewSaved: result.saved },
-        { headers: { 'Cache-Control': 'private, no-store' } },
+        { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } },
       )
     }
     // A rollout pause must not replace a guarded thumbnail with a legacy public object.
-    const uploadedThumbnail = project.thumbnailUrl?.startsWith('studio-thumb:') ? null : await uploadStudioThumbnail(thumbnailUrl, guard.user.id, project.id, existing?.thumbnailUrl || null)
+    // A native save never creates a new public thumbnail while private writes are paused.
+    const nativeBeadSave = toolSlug === 'beads' && nativeSave
+    const uploadedThumbnail = nativeBeadSave || project.thumbnailUrl?.startsWith('studio-thumb:') ? null : await uploadStudioThumbnail(thumbnailUrl, guard.user.id, project.id, existing?.thumbnailUrl || null)
     const persistedProject = uploadedThumbnail ? await prisma.studioProject.update({ where: { id: project.id }, data: { thumbnailUrl: uploadedThumbnail } }) : project
     return NextResponse.json(
       { ok: true, project: projectView(persistedProject, true), previewSaved: Boolean(uploadedThumbnail) },
-      { headers: { 'Cache-Control': 'private, no-store' } },
+      { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } },
     )
   } catch (error) {
     const meta = projectMetadata(data)

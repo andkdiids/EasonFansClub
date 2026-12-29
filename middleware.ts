@@ -191,6 +191,8 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
+  if (pathname === '/api/studio/projects' && ['GET','POST'].includes(request.method)) return true
+  if (request.method === 'GET' && new RegExp(`^/api/studio/projects/${socialId}(?:/thumbnail)?$`).test(pathname)) return true
   // Exact avatar-frame user endpoints; their handlers independently authenticate the mobile session.
   if (request.method === 'GET' && (pathname === '/api/avatar-frames' || pathname === '/api/avatar-frames/offers' || pathname === '/api/market/avatar-frames')) return true
   if (['POST', 'DELETE'].includes(request.method) && pathname === '/api/avatar-frames/equip') return true
