@@ -1,0 +1,48 @@
+name: Native remaining media upload HTTP MySQL QA
+on:
+  pull_request:
+    paths:
+      - 'middleware.ts'
+      - 'app/api/uploads/**'
+      - 'app/api/music/live/attendance/**'
+      - 'lib/my-live-photos.ts'
+      - 'app/api/voice-comment/upload/**'
+      - 'lib/voice-comment-resource.ts'
+      - 'app/api/media/live-photo/**'
+      - 'lib/live-photo-service.ts'
+      - 'tests/native-remaining-upload-http.mysql.integration.ts'
+      - '.github/workflows/native-remaining-upload-http-mysql.yml'
+permissions:
+  contents: read
+jobs:
+  native-remaining-upload-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-native-remaining-upload-ci-only
+          MYSQL_DATABASE: ecfc_remaining_upload_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33437:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:isolated-native-remaining-upload-ci-only@127.0.0.1:33437/ecfc_remaining_upload_qa
+      NATIVE_REMAINING_UPLOAD_HTTP_QA: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - run: pnpm exec tsx --test tests/native-remaining-upload-http.mysql.integration.ts
