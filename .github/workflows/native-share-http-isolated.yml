@@ -1,0 +1,42 @@
+name: Native share action isolated HTTP QA
+on:
+  push:
+    branches: ['qa/native-share-http-20261229']
+    paths:
+      - 'tests/native-share-http.mysql.integration.ts'
+      - '.github/workflows/native-share-http-isolated.yml'
+permissions:
+  contents: read
+jobs:
+  share-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-native-share-ci-only
+          MYSQL_DATABASE: ecfc_share_http_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33437:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:isolated-native-share-ci-only@127.0.0.1:33437/ecfc_share_http_qa
+      SHARE_HTTP_MYSQL_QA: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - name: Real native share HTTP isolation and idempotency
+        run: pnpm exec tsx --test tests/native-share-http.mysql.integration.ts
