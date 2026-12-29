@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.51",
-  "versionCode": 64,
-  "mobileCommit": "56af2c9946c0b4f5e58b4375f5eb8223d7637f78",
-  "builtSource": "56af2c9946c0b4f5e58b4375f5eb8223d7637f78",
-  "sha256": "4456B98297A027E13FC2D8EE43AD73398DEEA27CC363DD33E5DB0330D649AF98",
-  "size": 188062601,
-  "sourceFile": "ECFC-1.0.0-beta.51-angel-v11-56af2c9.apk",
+  "versionName": "1.0.0-beta.52",
+  "versionCode": 65,
+  "mobileCommit": "38193aa49e2eceb7df496fe32170c1117e86a09b",
+  "builtSource": "38193aa49e2eceb7df496fe32170c1117e86a09b",
+  "sha256": "DA10632C0D8FE4BA02996AA8A9A86FDEF9C11549D9FAC11903E9C24136AD6033",
+  "size": 188074889,
+  "sourceFile": "ECFC-1.0.0-beta.52-integrated-native-38193aa.apk",
   "releaseNotes": [
-    "修复天使的礼物卡池上下滑动时的跟随偏移",
-    "抽奖时保留页面原有滚动位置",
-    "修复执药动画的完整圆周旋转",
-    "天使的礼物固定竖屏显示，不跟随手机横向旋转",
-    "提高执药风云榜与执药档案入口的异常恢复稳定性",
-    "Beta.51 内测版本"
+    "修复天使的礼物卡池滚动时的相对晃动",
+    "优化卡池滚动与渲染更新，保留原有唱片材质和动画",
+    "优化执药风云榜及我的执药档案布局",
+    "修复今天只做一件事页面无法下滑",
+    "修复分享帖子后每日任务无法完成",
+    "Beta.52 内测版本"
   ],
   "rollback": {
-    "sha256": "8CDA03A3521FB4F79DB9C782F3773F1125D73331E6DA349314FE367A97031C08",
-    "size": 188054409,
-    "versionCode": 63,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.50-internal-code63-13a6141c221b576760b5666bc0369ab28eda7705-run52452663380-attempt1.apk"
+    "sha256": "4456B98297A027E13FC2D8EE43AD73398DEEA27CC363DD33E5DB0330D649AF98",
+    "size": 188062601,
+    "versionCode": 64,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.51-internal-code64-56af2c9946c0b4f5e58b4375f5eb8223d7637f78-run52506520500-attempt1.apk"
   }
 }
