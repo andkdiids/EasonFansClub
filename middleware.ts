@@ -191,6 +191,13 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
+  // Exact avatar-frame user endpoints; their handlers independently authenticate the mobile session.
+  if (request.method === 'GET' && (pathname === '/api/avatar-frames' || pathname === '/api/avatar-frames/offers' || pathname === '/api/market/avatar-frames')) return true
+  if (['POST', 'DELETE'].includes(request.method) && pathname === '/api/avatar-frames/equip') return true
+  if (request.method === 'POST' && new RegExp(`^/api/avatar-frames/${socialId}/claim$`).test(pathname)) return true
+  if (request.method === 'GET' && new RegExp(`^/api/market/avatar-frames/${socialId}$`).test(pathname)) return true
+  if (request.method === 'POST' && new RegExp(`^/api/market/avatar-frames/${socialId}/purchase$`).test(pathname)) return true
+  if (request.method === 'GET' && /^\/api\/market\/avatar-frames\/purchases\/[A-Za-z0-9_-]{8,100}$/.test(pathname)) return true
   if (request.method === 'GET' && new RegExp(`^/api/anywhere-door(?:/${socialId}(?:/comments)?)?$`).test(pathname)) return true
   if (request.method === 'POST' && new RegExp(`^/api/anywhere-door/${socialId}/(?:like|comments)$`).test(pathname)) return true
   if (request.method === 'DELETE' && new RegExp(`^/api/anywhere-door/comments/${socialId}$`).test(pathname)) return true

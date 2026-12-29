@@ -1,11 +1,8 @@
 import gridStyles from './MarketProductGrid.module.css'
-import { Prisma } from '@prisma/client'
 import { FRAME_MARKET_CARD, FRAME_MARKET_PREVIEW, FrameMarketPreview } from '@/components/market/FrameMarketPreview'
-import { prisma } from '@/lib/prisma'
 import { toPublicInfo } from '@/lib/avatar-frame-service'
-import { visibleSeriesOffers } from '@/lib/avatar-frame-series'
-import { readOfficialFrameProgress } from '@/lib/official-frame-evidence'
-import { frameOfferIsClaimable, officialFrameOfferSchema, type OfficialFrameCondition } from '@/lib/official-frame-offer'
+import type { OfficialFrameCondition } from '@/lib/official-frame-offer'
+import { getOfficialFrameOffers } from '@/lib/official-frame-catalog'
 import { ClaimOfficialFrameButton } from './ClaimOfficialFrameButton'
 
 const descriptions: Record<OfficialFrameCondition['kind'], string> = {
@@ -16,35 +13,7 @@ const descriptions: Record<OfficialFrameCondition['kind'], string> = {
 }
 export async function OfficialFrameOffers({ userId, avatar, nickname, search }: { userId: string; avatar: string | null; nickname: string; search: string }) {
   const now = new Date()
-  const frames = await prisma.avatarFrame.findMany({
-    include: { Series: { select: { id: true, name: true, version: true } } },
-    where: { status: 'ACTIVE', MarketProduct: null, AND: [
-      { officialOffer: { not: Prisma.DbNull } },
-      { officialOffer: { path: '$.visible', equals: true } },
-      { officialOffer: { path: '$.enabled', equals: true } },
-      visibleSeriesOffers(userId),
-    ], ...(search ? { OR: [{ name: { contains: search } }, { description: { contains: search } }] } : {}) },
-    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-    take: 48,
-  })
-  const ids = frames.map(item => item.id)
-  if (!ids.length) return null
-  const owned = await prisma.userAvatarFrame.findMany({ where: { userId, avatarFrameId: { in: ids }, OR: [{ sourceType: 'OFFICIAL' }, { AvatarFrame: { seriesId: { not: null } } }] },
-    select: { avatarFrameId: true, status: true, expiresAt: true } })
-  const rights = new Map(owned.map(row => [row.avatarFrameId, row]))
-  const offers = []
-  // Bound concurrent reads per page; the claim rechecks current eligibility inside its transaction.
-  for (let i = 0; i < frames.length; i += 4) {
-    const batch = await Promise.all(frames.slice(i, i + 4).map(async frame => {
-      const parsed = officialFrameOfferSchema.safeParse(frame.officialOffer)
-      if (!parsed.success || !parsed.data.enabled || !parsed.data.visible) return null
-      const offer = parsed.data
-      const current = rights.get(frame.id)
-      const progress = current ? null : await readOfficialFrameProgress(prisma, userId, offer, now)
-      return { frame, offer, current, progress, valid: frameOfferIsClaimable(offer, now) }
-    }))
-    for (const value of batch) if (value) offers.push(value)
-  }
+  const offers = await getOfficialFrameOffers(userId, search, now)
   if (!offers.length) return null
   return <section className="space-y-2" aria-label="官方头像框">
     <h2 className="font-bold">官方头像框</h2>

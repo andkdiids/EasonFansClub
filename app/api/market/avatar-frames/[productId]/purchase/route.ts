@@ -1,12 +1,12 @@
 import { readFrameJson } from '@/lib/studio/frame-request'
 import { frameMarketMessage } from '@/lib/frame-market-messages'
 import { NextResponse } from 'next/server'
-import { requireUser, rejectInvalidRequestOrigin, enforceApiRateLimit } from '@/lib/security'
+import { requireRequestUser, rejectInvalidRequestOrigin, enforceApiRateLimit } from '@/lib/security'
 import { purchaseFrame, FrameMarketError } from '@/lib/avatar-frame-market'
 export const runtime='nodejs'
 export async function POST(request:Request,{params}:{params:Promise<{productId:string}>}){
  const origin=rejectInvalidRequestOrigin(request);if(origin)return origin
- const guard=await requireUser();if(!guard.user)return guard.response
+ const guard=await requireRequestUser(request);if(!guard.user)return guard.response
  const limited=await enforceApiRateLimit(request,guard.user.id,{endpoint:'/api/market/avatar-frames/purchase',ip:{limit:90,windowSeconds:60},user:{limit:30,windowSeconds:60}});if(limited)return limited
  let body:Record<string,unknown>
  try{body=await readFrameJson(request,4096);if(!body||typeof body!=='object'||Array.isArray(body))throw Error()}catch{return NextResponse.json({code:'INVALID_REQUEST'},{status:400})}
@@ -16,7 +16,7 @@ export async function POST(request:Request,{params}:{params:Promise<{productId:s
  try{
   const {productId}=await params
   const result=await purchaseFrame({buyerId:guard.user.id,productId,durationDays:body.durationDays as 30|60,requestKey,expectedRuleVersion:body.ruleVersion as number})
-  return NextResponse.json(result,{status:result.duplicate?200:201,headers:{'Cache-Control':'no-store'}})
+  return NextResponse.json(result,{status:result.duplicate?200:201,headers:{'Cache-Control':'private, no-store',Vary:'Cookie, Authorization'}})
  }catch(error){
   const insufficient=error instanceof RangeError&&error.message==='REGISTRATION_FEE_INSUFFICIENT'
   const code=error instanceof FrameMarketError?error.code:insufficient?'INSUFFICIENT_BALANCE':'PURCHASE_FAILED'
