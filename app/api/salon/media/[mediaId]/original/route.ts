@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { getCurrentUser } from '@/lib/auth'
+import { resolveRequestAuth } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
 import { supportsOriginal } from '@/lib/salon'
 import { getCosObject } from '@/lib/tencent-cos'
@@ -33,6 +33,10 @@ export async function GET(request: Request, context: RouteContext) {
   const { mediaId } = await context.params
   if (!mediaIdPattern.test(mediaId)) return NextResponse.json({ message: '图片标识无效' }, { status: 400 })
 
+  const auth = await resolveRequestAuth(request)
+  if (auth.response) return auth.response
+  const user = auth.user
+
   const media = await prisma.salonPostMedia.findUnique({
     where: { id: mediaId },
     select: {
@@ -58,7 +62,6 @@ export async function GET(request: Request, context: RouteContext) {
   if (!media) return NextResponse.json({ message: '原图不存在' }, { status: 404 })
   if (!supportsOriginal(media.post.category)) return NextResponse.json({ message: '该分类不提供原图' }, { status: 404 })
 
-  const user = await getCurrentUser()
   const isOwner = user?.id === media.post.userId
   const canModerate = Boolean(user && await hasAdminPermission(user, 'post_manage').catch(() => false))
   const isPublic = media.post.status === 'APPROVED'
@@ -88,7 +91,7 @@ export async function GET(request: Request, context: RouteContext) {
       'Content-Type': mimeType,
       'Content-Length': String(body.byteLength),
       'Content-Disposition': `${mode === 'view' ? 'inline' : 'attachment'}; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
-      'Cache-Control': 'private, no-store, max-age=0',
+      'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization',
       'X-Content-Type-Options': 'nosniff',
     },
   })

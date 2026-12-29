@@ -3,10 +3,10 @@ import { getCurrentUser } from '@/lib/auth'
 import { isSuperAdmin } from '@/lib/admin-permissions'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeMany } from '@/lib/realtime'
-import { requireUser, sanitizeText } from '@/lib/security'
+import { requireRequestUser, sanitizeText } from '@/lib/security'
 import { getTodayMonthDay, isTodayEventType, parseTodayDate } from '@/lib/today'
 import { parseTodayImageInput } from '@/lib/today-image-url'
-import { getTodayEventRecords } from '@/lib/today-events'
+import { getTodayArchiveEventRecords, getTodayEventRecords } from '@/lib/today-events'
 import { BANNED_WORD_MESSAGE, CONTENT_CONTAINS_BANNED_WORD, checkBannedWords } from '@/lib/content-moderation'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { createManyNotifications } from '@/lib/notification-write'
@@ -14,7 +14,27 @@ import { buildReviewCenterUrl } from '@/lib/review-center'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+const privateArchiveHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
+
+export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams
+  const archive = params.get('archive') === '1'
+  // The historical archive is available only to an authenticated user, as on
+  // the existing standalone Web page. Native tokens never fall back to Cookies.
+  if (archive || request.headers.has('authorization')) {
+    const guard = await requireRequestUser(request)
+    if (!guard.user) return guard.response
+    if (archive) {
+      const date = parseTodayDate(params.get('date'))
+      if (!date) return NextResponse.json({ message: '请选择有效日期' }, { status: 400, headers: privateArchiveHeaders })
+      // Keep the standalone archive's fail-loud reads and image variants.
+      const events = await getTodayArchiveEventRecords(date.date)
+      return NextResponse.json({ date: { month: date.month, day: date.day }, events, canSubmit: true }, { headers: privateArchiveHeaders })
+    }
+    const { month, day } = getTodayMonthDay()
+    const events = await getTodayEventRecords()
+    return NextResponse.json({ date: { month, day }, events, canSubmit: true }, { headers: privateArchiveHeaders })
+  }
   const { month, day } = getTodayMonthDay()
   const events = await getTodayEventRecords()
   // A database/auth service outage must not become canSubmit:false. That
@@ -24,11 +44,11 @@ export async function GET() {
     date: { month, day },
     events,
     canSubmit: Boolean(user),
-  }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } })
+  }, { headers: privateArchiveHeaders })
 }
 
 export async function POST(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const body = await request.json().catch(() => null)

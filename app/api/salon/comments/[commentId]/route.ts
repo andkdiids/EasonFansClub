@@ -2,12 +2,12 @@ import { NextResponse } from 'next/server'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { collectSalonCommentThreadIds } from '@/lib/salon'
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { requireRequestUser } from '@/lib/security'
 
 type RouteContext = { params: Promise<{ commentId: string }> }
 
-export async function DELETE(_request: Request, context: RouteContext) {
-  const guard = await requireUser()
+export async function DELETE(request: Request, context: RouteContext) {
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { commentId } = await context.params
   const comment = await prisma.salonComment.findUnique({ where: { id: commentId }, select: { id: true, postId: true, authorId: true, isDeleted: true } })

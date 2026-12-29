@@ -12,5 +12,5 @@ export async function GET(request: Request) {
   const query = sanitizeText(params.get('q'), 100)
   const page = Math.max(Number(params.get('page') || 1) || 1, 1)
   const result = await searchPersonalRankingOptions(guard.user.id, type, query, page)
-  return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store' } })
+  return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }

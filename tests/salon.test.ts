@@ -174,8 +174,8 @@ test('沙龙访客页面和只读 API 绕过通用登录中间件，写操作仍
   assert.match(middleware, /'\/salon'/)
   assert.ok(middleware.includes("if (/^\\/salon\\/[^/]+$/.test(pathname)) return true"))
   assert.ok(middleware.includes("if (/^\\/api\\/salon\\/posts\\/[^/]+\\/comments$/.test(pathname)) return true"))
-  assert.match(postRoute, /const guard = await requireUser\(\)/)
-  assert.match(commentsRoute, /const guard = await requireUser\(\)/)
+  assert.match(postRoute, /const guard = await requireRequestUser\(request\)/)
+  assert.match(commentsRoute, /const guard = await requireRequestUser\(request\)/)
 })
 
 test('沙龙页面和接口使用缩略图首屏、原图详情与固定数量分页', () => {

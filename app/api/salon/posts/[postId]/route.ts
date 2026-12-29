@@ -3,30 +3,31 @@ import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { createAdminActionAudit, adminAuditOperations } from '@/lib/admin-audit'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { getCurrentUser } from '@/lib/auth'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { createSalonReviewNotifications, salonReviewNotificationKey } from '@/lib/salon-review-notifications'
 import { getSalonPostForViewer, normalizeSalonConcertSelection, parseSalonCategory, SALON_CATEGORY_CONFIG, type SalonCategoryValue } from '@/lib/salon'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeMany } from '@/lib/realtime'
-import { requireUser, sanitizeText } from '@/lib/security'
+import { requireRequestUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
 import { completeTask, grantGrowthReward } from '@/lib/growth-tasks/service'
 
 type RouteContext = { params: Promise<{ postId: string }> }
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
   const { postId } = await context.params
-  const user = await getCurrentUser()
+  const auth = await resolveRequestAuth(request)
+  if (auth.response) return auth.response
+  const user = auth.user
   const canModerate = Boolean(user && await hasAdminPermission(user, 'post_manage').catch(() => false))
   const post = await getSalonPostForViewer(postId, user?.id, canModerate)
   if (!post) return NextResponse.json({ ok: false, message: '作品不存在或当前不可查看' }, { status: 404 })
-  return NextResponse.json({ ok: true, post }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({ ok: true, post }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
-  const guard = await requireUser()
+export async function DELETE(request: Request, context: RouteContext) {
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { postId } = await context.params
   const post = await prisma.salonPost.findUnique({ where: { id: postId }, select: { id: true, userId: true } })
@@ -42,7 +43,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
 }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { postId } = await context.params
   const body = await request.json().catch(() => null) as Record<string, unknown> | null

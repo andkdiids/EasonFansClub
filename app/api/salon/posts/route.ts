@@ -23,7 +23,7 @@ import { createSalonReviewNotifications } from '@/lib/salon-review-notifications
 import { prisma } from '@/lib/prisma'
 import { deleteFromCos } from '@/lib/tencent-cos'
 import { emitRealtimeMany } from '@/lib/realtime'
-import { enforceApiRateLimit, requireUser, sanitizeText } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { SiteMediaStorageError, uploadSiteImage } from '@/lib/site-media-storage'
 
@@ -103,17 +103,19 @@ export async function GET(request: Request) {
   } else if (rawCursor && !decodeSalonCursor(rawCursor)) {
     return NextResponse.json({ message: '沙龙游标无效' }, { status: 400 })
   }
-  const user = await requireUser().then((result) => result.user).catch(() => null)
+  const auth = await resolveRequestAuth(request)
+  if (auth.response) return auth.response
+  const user = auth.user
   const data = await getSalonPosts(filters, user?.id, {
     mode: requestedMode === 'recommend' ? 'recommend' : undefined,
     feedSeed: recommendationSeed,
   })
   const categoryCounts = rawCursor ? undefined : await getSalonCategoryCounts()
-  return NextResponse.json({ ...data, ...(categoryCounts ? { categoryCounts } : {}) }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({ ...data, ...(categoryCounts ? { categoryCounts } : {}) }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
 }
 
 export async function POST(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
     endpoint: '/api/salon/posts',

@@ -191,6 +191,14 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
+  // Salon handlers resolve the mobile session and retain owner/moderator checks.
+  if (pathname === '/api/salon/posts' && ['GET', 'POST'].includes(request.method)) return true
+  if (pathname === '/api/salon/posts/mine' && request.method === 'GET') return true
+  if (request.method === 'GET' && new RegExp(`^/api/salon/posts/${socialId}(?:/comments)?$`).test(pathname)) return true
+  if (request.method === 'GET' && new RegExp(`^/api/salon/media/${socialId}/original$`).test(pathname)) return true
+  if (request.method === 'POST' && new RegExp(`^/api/salon/posts/${socialId}/(?:like|comments|view)$`).test(pathname)) return true
+  if (['PATCH', 'DELETE'].includes(request.method) && new RegExp(`^/api/salon/posts/${socialId}$`).test(pathname) && pathname !== '/api/salon/posts/mine') return true
+  if (request.method === 'DELETE' && new RegExp(`^/api/salon/comments/${socialId}$`).test(pathname)) return true
   if (pathname === '/api/studio/projects' && ['GET','POST'].includes(request.method)) return true
   if (request.method === 'GET' && new RegExp(`^/api/studio/projects/${socialId}(?:/thumbnail)?$`).test(pathname)) return true
   if (request.method === 'POST' && ['/api/studio/avatar-frame/projects','/api/studio/avatar-frame/submit','/api/studio/avatar-frame/optimize','/api/studio/frame-assets'].includes(pathname)) return true
@@ -228,6 +236,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/angel-gift/history'
       || pathname === '/api/angel-gift/ranking'
       || pathname === '/api/home'
+      || pathname === '/api/today'
       || pathname === '/api/activities'
       || pathname === '/api/activities/me/registrations'
       || /^\/api\/activities\/[^/]+$/.test(pathname)
@@ -337,6 +346,8 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/angel-gift/recycle/all'
       || pathname === '/api/feedback'
       || pathname === '/api/uploads/feedback-image'
+      || pathname === '/api/today'
+      || (pathname === '/api/uploads/today-image' && request.nextUrl.searchParams.get('scope') !== 'admin')
       || pathname === '/api/uploads/profile-image'
       || /^\/api\/material-redemptions\/[^/]+\/exchange$/.test(pathname)
       || pathname === '/api/account/security/password/change'

@@ -13,8 +13,7 @@ import {
 } from '@/lib/post-views'
 import { buildSalonFeedWhere } from '@/lib/salon'
 import { prisma } from '@/lib/prisma'
-import { getCurrentUser } from '@/lib/auth'
-import { rejectInvalidRequestOrigin } from '@/lib/security'
+import { rejectInvalidRequestOrigin, resolveRequestAuth } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +27,9 @@ export async function POST(request: Request, context: { params: Promise<{ postId
   const { postId } = await context.params
   if (!postIdPattern.test(postId)) return NextResponse.json({ message: '作品标识无效' }, { status: 400 })
 
-  const user = await getCurrentUser()
+  const auth = await resolveRequestAuth(request)
+  if (auth.response) return auth.response
+  const user = auth.user
   const cookieStore = await cookies()
   let anonymousId = cookieStore.get(POST_VIEWER_COOKIE)?.value
   if (!user && !anonymousId) anonymousId = randomUUID()
@@ -58,7 +59,7 @@ export async function POST(request: Request, context: { params: Promise<{ postId
       return NextResponse.json({ message: '作品不存在或不可用' }, { status: 404 })
     }
 
-    const response = NextResponse.json({ viewCount: post.viewCount || 0, counted: shouldIncrement }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+    const response = NextResponse.json({ viewCount: post.viewCount || 0, counted: shouldIncrement }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
     response.cookies.set(POST_VIEW_HISTORY_COOKIE, serializePostViewHistory(recordPostView(history, key, now)), {
       httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 24,
     })

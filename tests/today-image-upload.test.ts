@@ -32,7 +32,7 @@ test('编辑图片区分保留、删除和替换，保存期间不能重复提�
 
 test('今日图片上传接口要求登录或今日内容管理权限，并复用现有处理和 COS 上传工具', () => {
   const uploadRoute = read('app/api/uploads/today-image/route.ts')
-  assert.match(uploadRoute, /scope === 'admin' \? await requireAdmin\('today_manage'\) : await requireUser\(\)/)
+  assert.match(uploadRoute, /scope === 'admin' \? await requireAdmin\('today_manage', request\) : await requireRequestUser\(request\)/)
   assert.match(uploadRoute, /isTodayImageMimeType\(mimeType\)/)
   assert.match(uploadRoute, /TODAY_IMAGE_MAX_FILE_SIZE/)
   assert.match(uploadRoute, /sharp\(input, \{ animated: true, failOn: 'none', limitInputPixels: 30_000_000 \}/)
