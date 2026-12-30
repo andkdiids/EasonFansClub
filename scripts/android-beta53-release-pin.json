@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.53",
+  "versionCode": 66,
+  "mobileCommit": "6867b532fcb055c570245764be7f2c7e177635f1",
+  "builtSource": "6867b532fcb055c570245764be7f2c7e177635f1",
+  "sha256": "A4A5918B4E9943F7B8080A58794324A4C35400C09DE6188560F405C589EF5FB1",
+  "size": 188181385,
+  "sourceFile": "ECFC-1.0.0-beta.53-integrated-native-6867b53.apk",
+  "releaseNotes": [
+    "新增头像框收藏、装备、官方领取及跳蚤市场",
+    "新增头像框创作者收益查询",
+    "修复账号切换时上传会话与草稿隔离",
+    "通知中心支持语音直接回复",
+    "修复隐藏勋章系列收藏进度显示",
+    "Beta.53 内测版本"
+  ],
+  "rollback": {
+    "sha256": "DA10632C0D8FE4BA02996AA8A9A86FDEF9C11549D9FAC11903E9C24136AD6033",
+    "size": 188074889,
+    "versionCode": 65,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.52-internal-code65-38193aa49e2eceb7df496fe32170c1117e86a09b-run52565949083-attempt1.apk"
+  }
+}
