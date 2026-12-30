@@ -470,7 +470,11 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     const refreshed=await fetch(backendOrigin+'/api/mobile/auth/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({refreshToken:nativeAuth.refreshToken})})
     assert.equal(refreshed.status,200)
     const rotated=await refreshed.json();assert.equal(typeof rotated.accessToken,'string');assert.notEqual(rotated.refreshToken,nativeAuth.refreshToken)
+    assert.equal(rotated.user.id,a.id)
     nativeHeaders.authorization='Bearer '+rotated.accessToken
+    const meAfterRefresh=await fetch(backendOrigin+'/api/mobile/auth/me',{headers:nativeHeaders})
+    assert.equal(meAfterRefresh.status,200)
+    assert.deepEqual(rotated.user,(await meAfterRefresh.json()).user)
     await nativeMe()
     const nativeCheckin=await fetch(backendOrigin+'/api/checkin',{headers:nativeHeaders})
     assert.equal(nativeCheckin.status,200);assert.equal((await nativeCheckin.json()).points,a.points)

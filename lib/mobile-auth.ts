@@ -248,6 +248,7 @@ export async function rotateMobileRefreshToken(refreshToken: string, now = new D
     accessTokenExpiresAt: new Date(now.getTime() + MOBILE_ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString(),
     refreshToken: nextRefreshToken,
     refreshTokenExpiresAt: nextExpiresAt.toISOString(),
+    user: rotated.user,
   }
 }
 

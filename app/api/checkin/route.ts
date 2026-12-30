@@ -288,6 +288,9 @@ export async function POST(request: Request) {
   let result
   try {
     result = await retryDailyTransactionConflict(() => prisma.$transaction(async (tx) => {
+    // Take the shared User lock before any child FK insert, preventing lock upgrades
+    // when the same account claims its prescription at the same time.
+    await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${user.id} FOR UPDATE`
     // 不再链式读取昨日记录的连签数加一;按全部签到记录(含今日)统一重算
     const existingKeys = await tx.checkIn.findMany({
       where: { userId: user.id },

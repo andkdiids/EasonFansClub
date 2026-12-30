@@ -306,6 +306,9 @@ async function selectDefaultDrawLyric(tx: Prisma.TransactionClient, userId: stri
 async function createDrawTransaction(userId: string, dateKey: string, now: Date, reservation: SpecialPrescriptionReservation | null) {
   return prisma.$transaction(async (tx) => {
     const special = await resolveSpecialPrescription(tx, dateKey, now)
+    // Keep the existing special-day lock order; serialize this account before creating
+    // any child records that otherwise take a shared foreign-key lock on User.
+    await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${userId} FOR UPDATE`
     if (special && reservation?.revision !== special.day.revision) throw new Error('SPECIAL_PRESCRIPTION_REVISION_CHANGED')
     const settled = special ? reservation : null
     const normalLyric = settled ? null : await selectDefaultDrawLyric(tx, userId, dateKey)
