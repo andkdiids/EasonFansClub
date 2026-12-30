@@ -10,7 +10,7 @@ async function main() {
  const db=new URL(process.env.DATABASE_URL || '')
  assert.equal(db.protocol,'mysql:');assert.equal(db.hostname,'127.0.0.1');assert.equal(db.pathname,'/birthday_rewards_qa')
  assert.equal(process.env.GITHUB_ACTIONS,'true')
- const now=new Date(), dateKey=getBeijingDateKey(now), [_,month,day]=dateKey.split('-').map(Number)
+ const now=new Date(), dateKey=getBeijingDateKey(now), [,month,day]=dateKey.split('-').map(Number)
  const zodiac=getCurrentZodiacSign(now)
  assert.ok(zodiac)
  const days=Array.from({length:12},(_,i)=>i+1).flatMap(m=>Array.from({length:28},(_,i)=>({m,d:i+1})))

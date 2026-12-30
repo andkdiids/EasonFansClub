@@ -171,7 +171,7 @@ test('daily scans and admin preview/backfill use the current-period grant resolv
   assert.match(backfill, /configuredZodiac !== currentZodiac/)
   assert.match(preview, /mode: type === 'BIRTHDAY_ZODIAC' \? 'ADMIN_BACKFILL' : 'AUTO'/)
   assert.match(preview, /getCurrentZodiacSign\(now, 'Asia\/Shanghai'\) !== configuredZodiac/)
-  assert.match(read('lib/birthday.ts'), /grantCurrentZodiacBadgeRewards\(date\)/)
+  assert.match(read('lib/birthday.ts'), /grantCurrentZodiacBadgeRewards\(date, shouldContinue\)/)
   assert.match(read('lib/birthday.ts'), /evaluateUserAutoBadges\(user\.id, \['BIRTHDAY_TODAY'\], date, `birthday:\$\{dateKey\}`\)/)
   assert.match(read('app/api/auth/login/route.ts'), /triggerBadgeEvaluation\(user\.id, 'USER_LOGIN', randomUUID\(\)\)/)
   assert.match(read('app/profile/page.tsx'), /triggerBadgeEvaluation\(user\.id, 'USER_ACTIVE', getShanghaiDateKey\(\)\)/)

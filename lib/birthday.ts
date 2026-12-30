@@ -163,7 +163,13 @@ export async function sendBirthdayGreeting(userId: string, dateKey = getShanghai
       }),
       { operation: 'birthday-greeting', userId, notificationType: 'BIRTHDAY_GREETING' },
     )
-    if (!created) return false
+    if (!created) {
+      // A concurrent writer may already have delivered the same notification.
+      // Only treat that case as success; otherwise the daily lease must retry.
+      const delivered = await prisma.notification.findFirst({ where: { recipientId: userId, type: 'BIRTHDAY_GREETING', key }, select: { id: true } })
+      if (!delivered) throw new Error('BIRTHDAY_GREETING_UNCONFIRMED')
+      return false
+    }
     emitRealtime(userId, 'notification')
     return true
   } catch (error) {
