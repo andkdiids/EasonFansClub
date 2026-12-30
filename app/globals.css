@@ -11308,7 +11308,7 @@ textarea[data-mention-paint="true"] { -webkit-text-fill-color: transparent; }
   .community-home > .community-content .home-first-row > :is(.home-primary-columns,.home-first-column) > .home-first-row-panel { border:1px solid var(--border); }
   .home-mobile-status-overview .home-status-desktop-only { display:none; }
   .home-mobile-status-overview .home-status-mobile-only { display:inline; }
-  .community-content:has(> .home-first-row:first-child > .home-first-column > .home-mobile-status-overview) { padding-top:12px; }
+  .community-content:has(> .home-dashboard-grid:first-child > .home-first-row > .home-first-column > .home-mobile-status-overview) { padding-top:12px; }
   .home-first-row:has(> .home-first-column > .home-mobile-status-overview) { grid-template-rows:auto; gap:12px; }
   .community-stats.home-checkin-stats.home-first-row-data.home-mobile-status-overview {
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) !important; grid-template-rows:1fr;
