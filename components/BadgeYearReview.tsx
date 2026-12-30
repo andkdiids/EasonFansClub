@@ -197,7 +197,7 @@ export function BadgeYearReview({ review, isCurrent }: { review: Review; isCurre
     </dialog>
     <dialog ref={preview} className={styles.preview} aria-label="勋章详情" onCancel={(event) => { event.preventDefault(); dismissDetail() }}>
       {detail ? <BadgeDetailDialog key={detail.id} badge={detail} tierItems={[]} onClose={dismissDetail} canEquip={false} onEquip={() => undefined} onUnequip={() => undefined} busy={false}
-        museumPreview={detail.status !== 'HIDDEN' && !detail.isGrayed && detail.imageUrl ? <BadgeMuseumPreview name={detail.name} imageUrl={detail.imageUrl} maskUrl={getMuseumFoilMask(detail.imageUrl)} serialEdition={detail.serialEdition} /> : undefined} /> : null}
+        museumPreview={detail.status !== 'HIDDEN' && !detail.isGrayed && detail.imageUrl ? (current)=>current.status!=='HIDDEN'&&!current.isGrayed&&current.imageUrl?<BadgeMuseumPreview name={current.name} imageUrl={current.imageUrl} maskUrl={getMuseumFoilMask(current.imageUrl)} serialEdition={current.serialEdition} />:null : undefined} /> : null}
     </dialog>
   </div>
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { rejectInvalidRequestOrigin, requireAdmin } from '@/lib/security'
 import { BadgeServiceError } from '@/lib/badge-service'
-import { assignHistoricalBadgeSerial, backfillBadgeSerialPage, BadgeEditionConfigError, exportBadgeSerials, listBadgeSerials, loadBadgeEdition, saveBadgeEdition } from '@/lib/badge-serial-admin'
+import { assignHistoricalBadgeSerial, backfillBadgeSerialPage, BadgeEditionConfigError, exportBadgeSerials, listBadgeSerials, loadBadgeEdition, saveBadgeEdition, inspectBadgeSerialSlot, setBadgeSerialEnabled, manageBadgeSerial } from '@/lib/badge-serial-admin'
 
 type Context = { params: Promise<{ badgeId: string }> }
 export const dynamic = 'force-dynamic'
@@ -20,6 +20,7 @@ export async function GET(request: Request, ctx: Context) {
   const { badgeId } = await ctx.params
   const q = new URL(request.url).searchParams
   try {
+    if (q.get('view') === 'slot') return NextResponse.json(await inspectBadgeSerialSlot(badgeId,Number(q.get('serial'))), {headers:noStore})
     if (q.get('view') === 'records') {
       const after = Number(q.get('after') || 0)
       if (!Number.isSafeInteger(after) || after < 0 || after > 0xffffffff) throw new BadgeEditionConfigError('编号分页无效')
@@ -37,7 +38,12 @@ export async function PATCH(request: Request, ctx: Context) {
   if (!guard.user) return guard.response
   const { badgeId } = await ctx.params
   try {
-    await saveBadgeEdition(badgeId, guard.user.id, await request.json().catch(() => null))
+    const body=await request.json().catch(()=>null)
+    if(body?.action==='SET_ENABLED'&&typeof body.enabled==='boolean'&&typeof body.revision==='string'){
+      const edition=await setBadgeSerialEnabled(badgeId,guard.user.id,body.enabled,body.revision)
+      return NextResponse.json({ok:true,revision:edition.updatedAt.toISOString()}, {headers:noStore})
+    }
+    await saveBadgeEdition(badgeId, guard.user.id, body)
     return NextResponse.json({ ok: true }, { headers: noStore })
   } catch (error) { return errorResponse(error) }
 }
@@ -51,6 +57,7 @@ export async function POST(request: Request, ctx: Context) {
   const body = await request.json().catch(() => null)
   if (!body || body.confirmed !== true) return NextResponse.json({ message: '请确认本次操作' }, { status: 400, headers: noStore })
   try {
+    if (['RECALL_NUMBER','CHANGE_NUMBER','SWAP_NUMBERS'].includes(body.action)) return NextResponse.json(await manageBadgeSerial(badgeId,guard.user.id,body),{headers:noStore})
     if (body.action === 'EXPORT') {
       return new Response(await exportBadgeSerials(badgeId, guard.user.id), {
         headers: { ...noStore, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="badge-serial-edition.csv"' },

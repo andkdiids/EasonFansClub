@@ -118,10 +118,10 @@ const USER_BADGE_SELECT = {
 type DbUserBadge = Prisma.UserBadgeGetPayload<{ select: typeof USER_BADGE_SELECT }>
 const BADGE_SERIAL_DISPLAY_SELECT = { enabled: true, kind: true, total: true, digits: true } as const
 const BADGE_SERIAL_BADGE_SELECT = { ...BADGE_COLLECTION_SELECT, serialEdition: { select: BADGE_SERIAL_DISPLAY_SELECT } } as const
-const BADGE_SERIAL_OWNERSHIP_SELECT = { ...USER_BADGE_SELECT, serialSlot: { select: { serial: true } } } as const
+const BADGE_SERIAL_OWNERSHIP_SELECT = { ...USER_BADGE_SELECT, serialSlot: { select: { serial: true, firstObtainedAt: true } } } as const
 const BADGE_PROFILE_SERIAL_SELECT = { ...BADGE_SERIAL_OWNERSHIP_SELECT, Badge: { select: BADGE_SERIAL_BADGE_SELECT } } as const
-function badgeSerialView(edition: Pick<BadgeSerialEdition, 'enabled'|'kind'|'total'|'digits'> | null, serial?: number) {
-  if (!edition?.enabled) return undefined
+function badgeSerialView(edition: Pick<BadgeSerialEdition, 'enabled'|'kind'|'total'|'digits'> | null, serial?: number, owned = false) {
+  if (!edition?.enabled || owned && serial === undefined) return undefined
   const total = edition.kind === 'LIMITED' ? edition.total : null
   if (edition.kind === 'LIMITED' && total === null) return undefined
   return {
@@ -327,7 +327,7 @@ function equippedBadgeView(row: DbUserEquippedBadge, ownership: DbEquippedOwners
   }
 }
 
-function obtainedBadgeView(record: DbUserBadge & { serialSlot?: { serial: number } | null; Badge: DbCollectionBadge & { serialEdition?: Pick<BadgeSerialEdition, 'enabled'|'kind'|'total'|'digits'> | null } }, isEquipped: boolean, ownershipStats?: BadgeOwnershipStats | null, isHighestTier = false, position?: number): BadgeView {
+function obtainedBadgeView(record: DbUserBadge & { serialSlot?: { serial: number; firstObtainedAt?: Date | null } | null; Badge: DbCollectionBadge & { serialEdition?: Pick<BadgeSerialEdition, 'enabled'|'kind'|'total'|'digits'> | null } }, isEquipped: boolean, ownershipStats?: BadgeOwnershipStats | null, isHighestTier = false, position?: number): BadgeView {
   const badge = publicBadge(record.Badge)
   const isGrayed = record.status === 'GRAYED'
   // Keep the public source wording stable: 于「天使的礼物」执药获得.
@@ -340,7 +340,7 @@ function obtainedBadgeView(record: DbUserBadge & { serialSlot?: { serial: number
       obtainedFromAngelGiftCollection: record.sourceType === 'ANGEL_GIFT_COLLECTION',
     }),
     status: 'OBTAINED',
-    obtainedAt: record.obtainedAt.toISOString(),
+    obtainedAt: (record.serialSlot?.firstObtainedAt ?? record.obtainedAt).toISOString(),
     expiresAt: record.expiresAt?.toISOString() || null,
     validityType: record.Badge.validityType,
     validityDays: record.Badge.validityDays,
@@ -352,7 +352,7 @@ function obtainedBadgeView(record: DbUserBadge & { serialSlot?: { serial: number
     ...(isEquipped && typeof position === 'number' ? { position } : {}),
     isHighestTier,
     ownershipStats: ownershipStats || null,
-    ...(record.Badge.serialEdition?.enabled ? { serialEdition: badgeSerialView(record.Badge.serialEdition, record.serialSlot?.serial) } : {}),
+    ...(record.Badge.serialEdition?.enabled ? { serialEdition: badgeSerialView(record.Badge.serialEdition, record.serialSlot?.serial, true) } : {}),
   }
 }
 
@@ -732,7 +732,8 @@ export async function getBadgeDetailForUser(userId: string, badgeId: string, vie
   if (record) {
     if (!decision.canSeeMetadata) return null
     const detail = obtainedBadgeView(record, equippedPosition !== undefined, ownershipStats, false, equippedPosition)
-    detail.serialEdition = badgeSerialView(badge.serialEdition,record.serialSlot?.serial)
+    detail.serialEdition = badgeSerialView(badge.serialEdition,record.serialSlot?.serial,true)
+    detail.obtainedAt = (record.serialSlot?.firstObtainedAt ?? record.obtainedAt).toISOString()
     // Ownership does not make the live progress stale: sustained badges still
     // expose today's server-derived clinic progress in their detail view.
     if (canExposeLiveBadgeProgress(badge)) {
@@ -820,7 +821,7 @@ export async function getBadgeExhibitionGallery(viewerId?: string | null): Promi
         ownershipStats.get(badge.id) || null,
         Boolean(badge.tierGroupCode && badge.tierLevel && highest.get(badge.tierGroupCode) === badge.tierLevel),
         equippedPositions.get(badge.id),
-      ), ...motion, serialEdition: badgeSerialView(badge.serialEdition, owned.serialSlot?.serial)}]
+      ), ...motion, obtainedAt:(owned.serialSlot?.firstObtainedAt ?? owned.obtainedAt).toISOString(), serialEdition: badgeSerialView(badge.serialEdition, owned.serialSlot?.serial,true)}]
     }
     if (decision.renderMode === 'PLACEHOLDER') return hiddenBadgePlaceholder(badge)
     if (!decision.canSeeMetadata) return []
