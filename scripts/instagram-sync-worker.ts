@@ -4,6 +4,7 @@ import { runInstagramSyncWorkerOnce, type InstagramWorkerResult } from '@/lib/in
 import { prisma } from '@/lib/prisma'
 import { startVoiceCommentWorker } from '@/lib/voice-comment-worker'
 import { startPharmacyRankingWorker } from '@/lib/pharmacy-ranking-worker'
+import { startBirthdayRewardWorker } from '@/lib/birthday-reward-worker'
 import { isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 import { runUnlessDeploymentHeld } from '@/lib/instagram/worker-hold'
 import { InstagramAdmissionUnavailableError } from '@/lib/instagram/maintenance-protocol'
@@ -90,6 +91,7 @@ const postVideoLoop = createWebPostVideoLoop(async () => {
 async function main() {
   const stopRanking = startPharmacyRankingWorker()
   const stopVoice = startVoiceCommentWorker()
+  const stopBirthday = startBirthdayRewardWorker()
   const stopWatch = watchWebPostVideoWork(postVideoLoop.wake)
   postVideoLoop.wake()
   try {
@@ -120,6 +122,7 @@ async function main() {
     await postVideoLoop.stop()
     await stopRanking()
     await stopVoice()
+    await stopBirthday()
     await prisma.$disconnect()
   }
 }
