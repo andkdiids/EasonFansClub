@@ -22,6 +22,34 @@ export async function GET(request: Request) {
   if (category && !categories.includes(category)) return json({ message: '无效历史类型' }, 400)
   if (category && category !== 'POST') return json({ items: [], pagination, supportedTypes })
   try {
+    // Opt-in clients render a neutral, non-navigable footprint when access is lost.
+    // Title search and older clients retain their existing visible-only pagination.
+    if (params.get('includeUnavailable') === '1' && !q) {
+      const rows = await prisma.profilePostViewHistory.findMany({
+        where: { userId: auth.user.id },
+        orderBy: [{ viewedAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * RECENT_ACTIVITY_PAGE_SIZE,
+        take: RECENT_ACTIVITY_PAGE_SIZE + 1,
+        select: { id: true, postId: true, viewedAt: true },
+      })
+      const selected = rows.slice(0, RECENT_ACTIVITY_PAGE_SIZE)
+      const visible = selected.length ? await prisma.post.findMany({
+        where: { ...visiblePostWhere(auth.user.id, new Date()), id: { in: selected.map(row => row.postId) } },
+        select: activityPostSelect,
+      }) : []
+      const byId = new Map(visible.map(row => [row.id, mapPost(row)]))
+      return json({
+        supportedTypes,
+        pagination: { ...pagination, hasMore: rows.length > RECENT_ACTIVITY_PAGE_SIZE },
+        items: selected.map(row => {
+          const post = byId.get(row.postId)
+          const identity = { id: row.id, entityType: 'POST', viewedAt: row.viewedAt.toISOString() }
+          // No target identifier, old title, image, author or access reason is exposed.
+          return post ? { ...identity, entityId: post.id, title: post.title, previewUrl: post.imageUrl }
+            : { ...identity, entityId: null, title: '原帖已不可查看', previewUrl: null, unavailable: true }
+        }),
+      })
+    }
     // Apply owner, access and search before skip/take; never expose deleted/private-other details.
     const rows = await prisma.profilePostViewHistory.findMany({
       where: {
