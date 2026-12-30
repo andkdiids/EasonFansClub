@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server'
 import { isMutualFriend } from '@/lib/relation'
 import { prisma } from '@/lib/prisma'
-import { requireUser, sanitizeText } from '@/lib/security'
+import { requireRequestUser, sanitizeText } from '@/lib/security'
 import { normalizeFriendRemark } from '@/lib/friend-display-name'
 
 type RouteContext = { params: Promise<{ userId: string }> }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const viewer = guard.user
 

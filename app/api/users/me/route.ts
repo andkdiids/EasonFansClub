@@ -6,6 +6,7 @@ import { publicImageUrl } from '@/lib/images'
 import { prisma } from '@/lib/prisma'
 import { activeUserBadgeWhere } from '@/lib/badge-validity'
 import { enforceApiRateLimit, requireRequestUser, sanitizeText } from '@/lib/security'
+import { getConnectionCounts } from '@/lib/relation'
 import { normalizeLoginAccount, validateLoginAccountValue, validateNicknameValue } from '@/lib/login-account'
 import { getUsernameChangeAvailability } from '@/lib/username-change'
 import { DEFAULT_PHONE_COUNTRY, getPhoneLookupVariants, isSupportedPhoneCountry, normalizePhoneNumber } from '@/lib/phone-number'
@@ -292,14 +293,14 @@ export async function GET(request: Request) {
         select: {
           Post: true,
           Reply: true,
-          Follow_Follow_followingIdToUser: true,
-          Follow_Follow_followerIdToUser: true,
+
         },
       },
     },
   })
 
   if (!profile) return NextResponse.json({ profile: null })
+  const connectionCounts = await getConnectionCounts(guard.user.id)
   const { Profile, UserBadge, _count, usernameChangedAt, nicknameChangedAt, nicknameFreeChangeUsedAt, nicknameViolationCount } = profile
   const birthdayState = getBirthdayEditState(profile)
   return NextResponse.json({
@@ -363,8 +364,8 @@ export async function GET(request: Request) {
       _count: {
         posts: _count.Post,
         replies: _count.Reply,
-        followers: _count.Follow_Follow_followingIdToUser,
-        following: _count.Follow_Follow_followerIdToUser,
+        followers: connectionCounts.followers,
+        following: connectionCounts.following,
       },
     },
     usernameChange: serializeUsernameChange(usernameChangedAt),
