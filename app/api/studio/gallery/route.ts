@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
+import { resolveStudioViewer } from '@/lib/studio/request-viewer'
 import { enforceApiRateLimit } from '@/lib/security'
 import { listPublicStudioProjects } from '@/lib/studio/public'
 
@@ -17,7 +17,9 @@ export async function GET(request: Request) {
   const page = Number(params.get('page') || 1)
   const pageSize = Number(params.get('pageSize') || 24)
   const toolSlug = params.get('tool')?.trim() || null
-  const viewer = await getCurrentUser().catch(() => null)
+  const auth = await resolveStudioViewer(request)
+  if (auth.response) return auth.response
+  const viewer = auth.user
   const result = await listPublicStudioProjects({ sort, page, pageSize, toolSlug, viewerId: viewer?.id })
   return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization' } })
 }

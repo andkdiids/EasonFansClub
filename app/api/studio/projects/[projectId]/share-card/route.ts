@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { resolveStudioViewer } from '@/lib/studio/request-viewer'
 import { getOrCreatePublicShareCard, isValidShareCardContentId, ShareCardContentNotFoundError } from '@/lib/share-card-service'
 
 export const runtime = 'nodejs'
@@ -7,7 +8,9 @@ export const maxDuration = 60
 
 type RouteContext = { params: Promise<{ projectId: string }> }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
+  const auth = await resolveStudioViewer(request)
+  if (auth.response) return auth.response
   const { projectId } = await context.params
   if (!isValidShareCardContentId(projectId)) return NextResponse.json({ message: '项目标识无效' }, { status: 400 })
   try {

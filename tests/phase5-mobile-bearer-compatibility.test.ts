@@ -162,8 +162,12 @@ test('Badge allowlist is exact and deferred Badge APIs remain excluded', () => {
   for (const approved of ['/api/users/me/badges', '/api/users/me/badge/equip', 'badge-series']) {
     assert.match(allowlist, new RegExp(approved.replaceAll('/', '\\/')), approved)
   }
+  // Only the exact Studio GET rule may mention share-card; Badge share cards remain deferred.
+  const studioShareCardRule = "  if (request.method === 'GET' && new RegExp(`^/api/studio/projects/${socialId}/(?:public|interactions|share-card)$`).test(pathname)) return true"
+  assert.equal(allowlist.split(studioShareCardRule).length, 2)
+  const badgeAllowlist = allowlist.replace(studioShareCardRule, '')
   for (const deferred of ['badge-showcase', 'badge-tasks', 'badges/recent', 'badge-year-review', 'share-card']) {
-    assert.doesNotMatch(allowlist, new RegExp(deferred.replaceAll('/', '\\/')), deferred)
+    assert.doesNotMatch(badgeAllowlist, new RegExp(deferred.replaceAll('/', '\\/')), deferred)
   }
   assert.doesNotMatch(allowlist, /pathname\.startsWith\(['"]\/api\/users\/me\//)
   assert.doesNotMatch(allowlist, /pathname\.startsWith\(['"]\/api\/badge-/)

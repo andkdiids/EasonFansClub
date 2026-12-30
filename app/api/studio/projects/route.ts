@@ -11,9 +11,10 @@ import { parseStudioThumbnail } from '@/lib/studio/thumbnail'
 import { uploadSiteImage } from '@/lib/site-media-storage'
 import { normalizeBeadProjectData } from '@/lib/studio/beads/compat'
 import { CURRENT_BEAD_PROJECT_VERSION } from '@/lib/studio/beads/types'
+import { headCosObject } from '@/lib/tencent-cos'
 import { BEETHOVEN_ARTIST_ID } from '@/lib/studio/artists'
 import { completeTask } from '@/lib/growth-tasks/service'
-import { parseStudioPhysicalCover, publicStudioPhysicalCover } from '@/lib/studio/physical-cover'
+import { parseStudioPhysicalCover, publicStudioPhysicalCover, ownedStudioPhysicalCoverKey } from '@/lib/studio/physical-cover'
 
 export const dynamic = 'force-dynamic'
 
@@ -153,8 +154,15 @@ export async function POST(request: Request) {
   const physicalCoverImage = physicalCover.value
   const requestedId = typeof body.projectId === 'string' ? body.projectId.trim() : ''
   try {
-    const existing = requestedId ? await prisma.studioProject.findFirst({ where: { id: requestedId, userId: guard.user.id }, select: { id: true, thumbnailUrl: true, artistId: true, toolSlug: true } }) : null
+    const existing = requestedId ? await prisma.studioProject.findFirst({ where: { id: requestedId, userId: guard.user.id }, select: { id: true, thumbnailUrl: true, artistId: true, toolSlug: true, physicalCoverImage: true } }) : null
     if (existing && existing.toolSlug !== toolSlug) return errorResponse('PROJECT_TOOL_IMMUTABLE', '不能改变已有作品类型', 409)
+    // Preserve old covers on unchanged saves; all newly supplied native cover
+    // URLs must be existing uploader-generated objects in this account scope.
+    if (nativeSave && physicalCoverImage && physicalCoverImage !== existing?.physicalCoverImage) {
+      const key = ownedStudioPhysicalCoverKey(physicalCoverImage, guard.user.id)
+      if (!key) return errorResponse('INVALID_PHYSICAL_COVER', '实物封面地址无效，请重新上传图片', 400)
+      if (!(await headCosObject(key, 3000))) return errorResponse('INVALID_PHYSICAL_COVER', '实物封面不存在，请重新上传图片', 400)
+    }
     // Core work data is persisted WITHOUT the preview image so a preview/upload
     // failure can never lose the saved work. The preview is attached only after
     // it is successfully generated and uploaded.
@@ -173,7 +181,7 @@ export async function POST(request: Request) {
       },
     })
     const project = existing
-      ? await prisma.studioProject.update({ where: { id: existing.id }, data: { ...(toolSlug === 'beads' && !existing.artistId ? { artistId: BEETHOVEN_ARTIST_ID } : {}), toolSlug, title, description, version: toolSlug === 'beads' ? CURRENT_BEAD_PROJECT_VERSION : 1, data, ...(physicalCoverImage !== undefined ? { physicalCoverImage } : {}), lastOpenedAt: new Date() } })
+      ? await prisma.studioProject.update({ where: { id: existing.id }, data: { ...(toolSlug === 'beads' && !existing.artistId ? { artistId: BEETHOVEN_ARTIST_ID } : {}), toolSlug, title, ...(nativeSave && !Object.hasOwn(body, 'description') ? {} : { description }), version: toolSlug === 'beads' ? CURRENT_BEAD_PROJECT_VERSION : 1, data, ...(physicalCoverImage !== undefined ? { physicalCoverImage } : {}), lastOpenedAt: new Date() } })
       : toolSlug !== 'beads' || typeof prisma.$transaction !== 'function'
         ? await createProject(prisma)
         : await prisma.$transaction(async (tx) => {

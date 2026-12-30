@@ -6,6 +6,7 @@ import { parseUidParam } from '@/lib/uid'
 import { normalizeArtistSlug } from './artists'
 import { normalizeGalleryPage, normalizeGalleryPageSize, clampGalleryPage } from './gallery-pagination'
 import { getStudioTool } from './tools'
+import { publicBeadProjectData } from './beads/public-data'
 import type { StudioArtistSummary, StudioCreatorSummary, StudioGalleryProject, StudioGallerySort } from './types'
 
 export const PUBLIC_STUDIO_PROJECT_WHERE = {
@@ -158,6 +159,23 @@ export async function listPublicStudioProjects(options: PublicStudioProjectListO
     sort,
     toolSlug: selectedTool,
   }
+}
+
+
+/** Public JSON detail deliberately excludes unlisted and private owner drafts. */
+export async function getPublicBeadProject(projectId: string, viewerId?: string | null) {
+  const where = { ...PUBLIC_STUDIO_PROJECT_WHERE, id: projectId, toolSlug: 'beads' }
+  return prisma.$transaction(async db => {
+    const row = await db.studioProject.findFirst({ where, select: gallerySelect })
+    if (!row) return null
+    const data = publicBeadProjectData(row.data)
+    if (!data) return null
+    const [like, favorite] = viewerId ? await Promise.all([
+      db.studioProjectLike.findUnique({ where: { projectId_userId: { projectId, userId: viewerId } }, select: { id: true } }),
+      db.studioProjectFavorite.findUnique({ where: { projectId_userId: { projectId, userId: viewerId } }, select: { id: true } }),
+    ]) : [null, null]
+    return { ...publicProjectSummary(row, Boolean(like), Boolean(favorite)), lastOpenedAt: null, data }
+  })
 }
 
 export async function getPublicCreatorPage(userId: string) {

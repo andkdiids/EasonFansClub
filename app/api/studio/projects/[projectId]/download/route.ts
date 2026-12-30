@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { resolveStudioViewer } from '@/lib/studio/request-viewer'
 import { enforceApiRateLimit, rejectInvalidRequestOrigin } from '@/lib/security'
 import { isValidStudioProjectId, PUBLIC_STUDIO_PROJECT_WHERE } from '@/lib/studio/public'
 
@@ -11,7 +12,9 @@ type RouteContext = { params: Promise<{ projectId: string }> }
 export async function POST(request: Request, context: RouteContext) {
   const originError = rejectInvalidRequestOrigin(request)
   if (originError) return originError
-  const limited = await enforceApiRateLimit(request, null, {
+  const auth = await resolveStudioViewer(request)
+  if (auth.response) return auth.response
+  const limited = await enforceApiRateLimit(request, auth.user?.id ?? null, {
     endpoint: '/api/studio/projects/download',
     ip: { limit: 30, windowSeconds: 60 },
   }, '下载请求过于频繁，请稍后再试')

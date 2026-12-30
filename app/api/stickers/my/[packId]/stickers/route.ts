@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { lockStickerPack } from '@/lib/sticker-pack-access'
+import { requireRequestUser, rejectInvalidRequestOrigin } from '@/lib/security'
 import {
   getStickerUploadErrorResponse,
   sanitizeStickerName,
@@ -20,7 +21,9 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ packId: string }> },
 ) {
-  const guard = await requireUser()
+  const originError = rejectInvalidRequestOrigin(request)
+  if (originError) return originError
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const { packId } = await params
@@ -73,6 +76,7 @@ export async function POST(
     })
 
     const sticker = await prisma.$transaction(async (tx) => {
+      if (!(await lockStickerPack(tx, packId))) throw new Error('STICKER_PACK_NOT_EDITABLE')
       // The status check is repeated inside the write transaction. The file
       // may have been uploaded while another tab submitted the pack.
       const current = await tx.stickerPack.findFirst({
