@@ -12,6 +12,13 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   process.env.DATABASE_URL = database!
   process.env.AUTH_SECRET = process.env.JWT_SECRET = randomBytes(48).toString('hex')
   process.env.MOBILE_ACCESS_TOKEN_SECRET = randomBytes(48).toString('hex')
+  // GET status needs an executable probe path, but this fixture never invokes it or COS.
+  process.env.WEB_POST_VIDEO_PROCESSOR_READY = '1'
+  process.env.WEB_POST_VIDEO_FFPROBE_PATH = process.execPath
+  process.env.POST_COMPOSER_MEDIA_ORDER = '1'
+  for (const prefix of ['WEB_POST_VIDEO_COS_', 'TENCENT_COS_', 'COS_']) {
+    for (const field of ['BUCKET','REGION','SECRET_ID','SECRET_KEY','TOKEN','SESSION_TOKEN']) delete process.env[prefix+field]
+  }
   const { prisma } = await import('../lib/prisma')
   assert.equal(await prisma.user.count(), 0, 'expected isolated empty QA database')
   const { createMobileAccessToken } = await import('../lib/mobile-auth')
@@ -25,10 +32,12 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   const follow = await import('../app/api/users/[userId]/follow/route')
   const remark = await import('../app/api/friends/[userId]/remark/route')
   const me = await import('../app/api/users/me/route')
-  const users: string[] = [], posts: string[] = []
+  const video = await import('../app/api/media/post-video/upload/route')
+  const users: string[] = [], posts: string[] = [], videos: string[] = []
   let board = '', origin = ''
   const suffix = randomUUID()
   t.after(async () => {
+    await prisma.webPostVideoAsset.deleteMany({where:{id:{in:videos}}})
     await prisma.post.deleteMany({ where: { id: { in: posts } } })
     if (board) await prisma.board.deleteMany({ where: { id: board } })
     await prisma.user.deleteMany({ where: { id: { in: users } } })
@@ -51,6 +60,8 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
         : path === '/api/profile/view-history' && request.method === 'GET' ? await history.GET(request)
         : path === '/api/profile/view-history' && request.method === 'POST' ? await history.POST(request)
         : path === '/api/users/me' && request.method === 'GET' ? await me.GET(request)
+        : path === '/api/media/post-video/upload' && request.method === 'GET' ? await video.GET(request)
+        : path === '/api/media/post-video/upload' && request.method === 'POST' ? await video.POST(request)
         : social?.[2] === 'relationship' && request.method === 'GET' ? await relation.GET(request,socialContext)
         : social?.[2] === 'followers' && request.method === 'GET' ? await followers.GET(request,socialContext)
         : social?.[2] === 'following' && request.method === 'GET' ? await following.GET(request,socialContext)
@@ -84,8 +95,21 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   const post = await createPost('qa public history canary')
   const request = async (path: string, token?: string, body?: object, method=body?'POST':'GET', extraHeaders:Record<string,string>={}) => {
     const response = await fetch(origin + path, { method, headers: { ...(token ? { authorization:'Bearer '+token } : {}), ...(body ? { 'content-type':'application/json' } : {}), ...extraHeaders }, ...(body ? { body:JSON.stringify(body) } : {}) })
-    return { status: response.status, cache: response.headers.get('cache-control'), data: await response.json().catch(() => null) }
+    return { status: response.status, cache: response.headers.get('cache-control'), vary: response.headers.get('vary'), data: await response.json().catch(() => null) }
   }
+  const videoBase='/api/media/post-video/upload'
+  const videoId=randomUUID();videos.push(videoId)
+  await prisma.webPostVideoAsset.create({data:{id:videoId,ownerId:a.id,requestId:randomUUID(),state:'READY',rawKey:'web-post-video/raw/'+videoId,reservedBytes:1048576,partBytes:1048576,partCount:1,expiresAt:new Date(Date.now()+60000),nextAttemptAt:new Date(),durationMs:1000,width:320,height:180}})
+  const capability=await request(videoBase,a.token)
+  assert.equal(capability.status,200);assert.equal(capability.data.mediaOrderEnabled,true);assert.match(capability.cache||'',/private.*no-store/);assert.match(capability.vary||'',/Authorization/);assert.equal(capability.data.enabled,false,'no storage is configured in isolated HTTP fixture')
+  const status=await request(videoBase+'?asset='+videoId,a.token);assert.equal(status.status,200);assert.equal(status.data.id,videoId);assert.equal(status.data.state,'READY');assert.equal(status.data.rawKey,undefined);assert.equal(status.data.ownerId,undefined)
+  assert.equal((await request(videoBase+'?asset='+videoId,b.token)).status,404)
+  assert.equal((await request(videoBase+'?asset='+videoId)).status,401)
+  assert.equal((await request(videoBase+'?asset='+videoId,'invalid')).status,401)
+  const beforeVideoCount=await prisma.webPostVideoAsset.count()
+  assert.equal((await request(videoBase,a.token,{action:'reserve',requestId:randomUUID(),bytes:1024})).status,503)
+  const wrongOrigin=await request(videoBase,a.token,{action:'reserve',requestId:randomUUID(),bytes:1024},'POST',{origin:'https://unrelated.invalid'});assert.equal(wrongOrigin.status,403)
+  assert.equal(await prisma.webPostVideoAsset.count(),beforeVideoCount)
   const base = '/api/profile/view-history'
   const visit = await request('/api/posts/' + post, a.token)
   assert.equal(visit.status, 200)

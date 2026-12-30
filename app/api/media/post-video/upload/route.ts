@@ -10,7 +10,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const ENDPOINT = '/api/media/post-video/upload'
-const headers = {'Cache-Control': 'private, no-store'}
+const headers = {'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization'}
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const fail = (message: string, status: number) => NextResponse.json({message}, {status, headers})
 const isInteger = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x)
@@ -24,7 +24,8 @@ export async function GET(request: Request) {
     const policy = await getActiveWebPostVideoPolicy({userId: guard.user.id})
     const storage = policy?.enabled ? getPrivatePostVideoStorage() : null
     return NextResponse.json({enabled: Boolean(storage), maxBytes: policy?.maxBytes ?? null,
-      maxDurationSeconds: policy?.maxDurationSeconds ?? null, maxCount: policy?.maxCount ?? null}, {headers})
+      maxDurationSeconds: policy?.maxDurationSeconds ?? null, maxCount: policy?.maxCount ?? null,
+      mediaOrderEnabled: process.env.POST_COMPOSER_MEDIA_ORDER === '1'}, {headers})
   }
   if (!isWebPostVideoProcessorConfigured() || !idPattern.test(key)) return fail('找不到该视频', 404)
   const row = await prisma.webPostVideoAsset.findFirst({where: {id: key, ownerId: guard.user.id}, select: publicFields})
