@@ -10,6 +10,8 @@ on:
       - 'tests/instagram-text-media-migration.mysql.integration.ts'
       - 'tests/recording-sessions-v2-mysql.integration.ts'
       - 'lib/instagram/**'
+      - 'lib/birthday-reward-worker.ts'
+      - 'tests/birthday-rewards.mysql.integration.ts'
       - 'lib/mysql-advisory-lock.ts'
       - 'tests/instagram-lease-lock.mysql.integration.ts'
       - 'tests/instagram-maintenance-protocol.mysql.integration.ts'
@@ -209,6 +211,17 @@ jobs:
             -e 'CREATE DATABASE music_listening_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS music_listening_qa"' EXIT
           pnpm exec tsx tests/music-listening.mysql.integration.ts
+
+      - name: Verify birthday worker and badge grants on an isolated database
+        env:
+          DATABASE_URL: mysql://root:recording-sessions-qa-only@127.0.0.1:3306/birthday_rewards_qa
+        shell: bash
+        run: |
+          set -euo pipefail
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE birthday_rewards_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS birthday_rewards_qa"' EXIT
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx tests/birthday-rewards.mysql.integration.ts
 
       - name: Exercise activity redemption concurrency on a separate isolated database
         env:

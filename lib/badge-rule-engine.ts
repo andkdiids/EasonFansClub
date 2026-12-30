@@ -624,7 +624,7 @@ export type ZodiacBadgeScanSummary = {
  * users and rules for that period. The evaluator repeats the same gate so a
  * future caller cannot accidentally turn this back into a birthday-only scan.
  */
-export async function grantCurrentZodiacBadgeRewards(now = new Date()): Promise<ZodiacBadgeScanSummary> {
+export async function grantCurrentZodiacBadgeRewards(now = new Date(), shouldContinue = () => true): Promise<ZodiacBadgeScanSummary> {
   const zodiac = getCurrentZodiacSign(now, 'Asia/Shanghai')
   const summary: ZodiacBadgeScanSummary = { zodiac, scanned: 0, evaluated: 0, eligible: 0, granted: 0, alreadyOwned: 0, skippedByRevoke: 0, failed: 0, failures: [] }
   if (!zodiac) return summary
@@ -649,6 +649,7 @@ export async function grantCurrentZodiacBadgeRewards(now = new Date()): Promise<
     if (!users.length) break
     summary.scanned += users.length
     for (const user of users) {
+      if (!shouldContinue()) throw new Error('BIRTHDAY_REWARDS_PAUSED')
       const newlyGranted: Array<{ badgeId: string; recordId: string }> = []
       for (const rule of rules) {
         const type = rule.ruleType as SupportedBadgeRuleType

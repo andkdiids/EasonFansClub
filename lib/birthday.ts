@@ -263,13 +263,18 @@ export async function sendFriendBirthdayReminders(dateKey = getShanghaiDateKey()
  * - 单用户失败不影响其他生日用户；失败计数会让每日任务失败并允许后续重试。
  * - 由受保护的内部每日任务调用；重复执行由通知、徽章唯一约束共同保证安全。
  */
-export async function grantTodayBirthdayRewards(dateKey = getShanghaiDateKey()): Promise<void> {
+export async function grantTodayBirthdayRewards(dateKey = getShanghaiDateKey(), shouldContinue = () => true): Promise<void> {
   let failedUserCount = 0
+  let zodiacFailed = 0
+  const requireRunning = () => { if (!shouldContinue()) throw new Error('BIRTHDAY_REWARDS_PAUSED') }
   try {
+    requireRunning()
     await expireUserBadges()
     const { date, month, day } = getBirthdayDateContext(dateKey)
-    const zodiacScan = await grantCurrentZodiacBadgeRewards(date)
-    if (zodiacScan.failed > 0) throw new Error(`ZODIAC_BADGE_RULE_PARTIAL_FAILURE:${zodiacScan.failed}`)
+    // A partially failing zodiac scan must not prevent the day's birthdays.
+    try { zodiacFailed = (await grantCurrentZodiacBadgeRewards(date, shouldContinue)).failed }
+    catch { zodiacFailed = 1 }
+    requireRunning()
     const users = await withDbTimeout(
       'User.findMany birthday.rewards',
       prisma.user.findMany({
@@ -285,6 +290,7 @@ export async function grantTodayBirthdayRewards(dateKey = getShanghaiDateKey()):
     )
 
     for (const user of users) {
+      requireRunning()
       try {
         await ensureBirthdayBadge(user.id, dateKey)
         const badgeEvaluation = await evaluateUserAutoBadges(user.id, ['BIRTHDAY_TODAY'], date, `birthday:${dateKey}`)
@@ -296,21 +302,22 @@ export async function grantTodayBirthdayRewards(dateKey = getShanghaiDateKey()):
       }
     }
 
-    if (failedUserCount > 0) throw new Error(`BIRTHDAY_USER_PARTIAL_FAILURE:${failedUserCount}`)
-
-    // 好友生日提醒与本人生日通知相互独立：即便上面没有任何生日用户，也由内部自行短路。
+    // 好友生日提醒与本人生日通知相互独立：即便有个别失败，仍继续。
+    requireRunning()
     await sendFriendBirthdayReminders(dateKey)
+    if (failedUserCount > 0) throw new Error(`BIRTHDAY_USER_PARTIAL_FAILURE:${failedUserCount}`)
+    if (zodiacFailed > 0) throw new Error(`ZODIAC_BADGE_RULE_PARTIAL_FAILURE:${zodiacFailed}`)
   } catch (error) {
     console.error('[birthday.grantTodayBirthdayRewards]', error)
     throw error
   }
 }
 
-export function runDailyBirthdayRewards(dateKey = getShanghaiDateKey()) {
+export function runDailyBirthdayRewards(dateKey = getShanghaiDateKey(), shouldContinue = () => true) {
   return runDailyJob({
     jobKey: 'birthday-rewards',
     dateKey,
-    run: () => grantTodayBirthdayRewards(dateKey),
+    run: () => grantTodayBirthdayRewards(dateKey, shouldContinue),
   })
 }
 
