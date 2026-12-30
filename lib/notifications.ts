@@ -9,6 +9,7 @@ import { publicModerationText } from '@/lib/content-moderation'
 import { splitContentImages } from '@/lib/content-images'
 import { effectiveSystemNotificationOrder, effectiveSystemNotificationWhere } from '@/lib/system-notifications'
 import { Prisma, type NotificationType, type SystemNotificationType } from '@prisma/client'
+import { nativeNotificationScopeWhere,nativeNotificationScopeSql,nativeSystemScopeWhere,nativeSystemScopeSql,type NativeNotificationScope } from '@/lib/native-notification-scope'
 import { getReviewNotificationTarget, parseNotificationReplyTarget, type NotificationReplyTarget } from '@/lib/notification-target'
 import { resolveReplyLikeTargetId } from '@/lib/reply-like'
 import { getNotificationReviewAccess, notificationReviewAccessKey, notificationReviewVisibilityWhere, notificationReviewVisibilitySql, legacyReviewClassWhere, legacyReviewClassSql, type NotificationReviewAccess } from '@/lib/notification-review-access'
@@ -631,6 +632,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   category?: NotificationCategory
   canReview?: boolean
   order?: 'time'
+  nativeScope?: NativeNotificationScope
 } = {}): Promise<UnifiedNotificationPage> {
   // Reconciliation cleans up historical notification ghosts, but it is not
   // required to render the current page. It is scheduled only after the core
@@ -642,17 +644,17 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || 20) || 20, 1), MAX_NOTIFICATION_PAGE_SIZE)
   const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'), true)
   const visibility = { AND: [postReviewVisibilityWhere(projection), notificationReviewVisibilityWhere(access)] }
-  const personalCategory: Prisma.NotificationWhereInput = { AND: [getNotificationCategoryFilter(category, canReview), visibility] }
+  const personalCategory: Prisma.NotificationWhereInput = { AND: [getNotificationCategoryFilter(category, canReview), visibility, nativeNotificationScopeWhere(options.nativeScope)] }
   const personalWhere = getNotificationVisibilityFilter(userId, {
     ...personalCategory,
     ...(options.unreadOnly ? { readAt: null } : {}),
   })
-  const systemWhere = getSystemNotificationWhere(now, category, userId, options.unreadOnly)
+  const systemWhere = { ...getSystemNotificationWhere(now, category, userId, options.unreadOnly), ...nativeSystemScopeWhere(options.nativeScope) }
   const [personalTotalResult, systemTotalResult, personalUnreadResult, systemUnreadResult] = await Promise.allSettled([
     prisma.notification.count({ where: personalWhere }),
     prisma.systemNotification.count({ where: systemWhere }),
     prisma.notification.count({ where: getNotificationVisibilityFilter(userId, { ...personalCategory, readAt: null }) }),
-    prisma.systemNotification.count({ where: getSystemNotificationWhere(now, category, userId, true) }),
+    prisma.systemNotification.count({ where: { ...getSystemNotificationWhere(now, category, userId, true), ...nativeSystemScopeWhere(options.nativeScope) } }),
   ])
   let degraded = false
   const getRequiredCount = (result: PromiseSettledResult<number>, phase: string) => {
@@ -697,6 +699,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
         FROM Notification n
         WHERE n.recipientId = ${userId}
           ${personalCategorySql}
+          ${nativeNotificationScopeSql(options.nativeScope)}
           ${postReviewVisibilitySql(projection)}
           ${notificationReviewVisibilitySql(access)}
           ${voiceAggregateVisibilitySql()}
@@ -713,6 +716,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
           AND (sn.expireAt IS NULL OR sn.expireAt > ${now})
           AND sn.type <> 'UPDATE'
           ${systemCategorySql}
+          ${nativeSystemScopeSql(options.nativeScope)}
           ${unreadSystemSql}
       ) AS unified
       ORDER BY ${options.order === 'time' ? Prisma.empty : Prisma.sql`unified.isRead ASC,`} unified.createdAt DESC, unified.source ASC, unified.id ASC
@@ -733,7 +737,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
   const systemIds = rows.filter((row) => row.source === 'system').map((row) => row.id)
   const [personalResult, systemResult] = await Promise.allSettled([
     personalIds.length ? prisma.notification.findMany({
-      where: { recipientId: userId, id: { in: personalIds }, AND: [visibility] },
+      where: { recipientId: userId, id: { in: personalIds }, AND: [visibility,nativeNotificationScopeWhere(options.nativeScope)] },
       select: {
         id: true,
         type: true,
@@ -774,7 +778,7 @@ export async function listUnifiedNotificationsPage(userId: string, options: {
       },
     }) : [],
     systemIds.length ? prisma.systemNotification.findMany({
-      where: { id: { in: systemIds }, ...getSystemNotificationWhere(now, category, userId) },
+      where: { id: { in: systemIds }, ...getSystemNotificationWhere(now, category, userId), ...nativeSystemScopeWhere(options.nativeScope) },
       select: {
         id: true,
         type: true,
@@ -1561,24 +1565,40 @@ export async function markNotificationCategoryRead(userId: string, category: Exc
   })
 }
 
+export async function getNativeNotificationScopeUnreadCount(userId:string,scope:NativeNotificationScope) {
+ const now=new Date(),access=await getNotificationReviewAccess(userId)
+ const projection=await getPostReviewProjectionScope(userId,access.has('post_manage'),true)
+ const visibility={AND:[postReviewVisibilityWhere(projection),notificationReviewVisibilityWhere(access)]}
+ const [personal,system]=await Promise.all([
+   prisma.notification.count({where:getUnreadNotificationWhere(userId,{AND:[getNotificationCategoryFilter('all',access.size>0),visibility,nativeNotificationScopeWhere(scope)]})}),
+   prisma.systemNotification.count({where:{...getSystemNotificationWhere(now,'all',userId,true),...nativeSystemScopeWhere(scope)}}),
+ ])
+ if(access.size&&notificationReviewAccessKey(await getNotificationReviewAccess(userId))!==notificationReviewAccessKey(access))throw Error('NOTIFICATION_SCOPE_CHANGED')
+ return personal+system
+}
+
 export async function markAllUnifiedNotificationsRead(userId: string, cutoff = new Date(), canReview = false) {
+  return markScopedUnifiedNotificationsRead(userId,cutoff,canReview)
+}
+
+export async function markScopedUnifiedNotificationsRead(userId: string, cutoff:Date, canReview:boolean, nativeScope?:NativeNotificationScope) {
   const access = await getNotificationReviewAccess(userId)
   canReview = access.size > 0
   const projection = await getPostReviewProjectionScope(userId, access.has('post_manage'))
   const visibility = { AND: [postReviewVisibilityWhere({ ...projection, canPostReview: false }), notificationReviewVisibilityWhere(access)] }
   const now = new Date()
-  const unreadSystem = await prisma.systemNotification.findMany({
+  const unreadSystem = nativeScope==='follow'?[]:await prisma.systemNotification.findMany({
     where: { ...getSystemNotificationWhere(cutoff, 'all', userId, true), createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } },
     select: { id: true },
   })
 
   await prisma.$transaction(async tx => {
-    if (projection.canPostReview) await markPostReviewAggregateRead(tx, userId, { cutoff, now })
+    if (nativeScope!=='follow'&&projection.canPostReview) await markPostReviewAggregateRead(tx, userId, { cutoff, now })
     await tx.notification.updateMany({
-      where: getUnreadNotificationWhere(userId, { AND: [getNotificationCategoryFilter('all', canReview), visibility], createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
+      where: getUnreadNotificationWhere(userId, { AND: [getNotificationCategoryFilter('all', canReview), visibility,nativeNotificationScopeWhere(nativeScope)], createdAt: { lt: cutoff }, updatedAt: { lt: cutoff } }),
       data: { isRead: true, readAt: now },
     })
-    await tx.feedback.updateMany({
+    if(nativeScope!=='follow')await tx.feedback.updateMany({
       where: { userId, userUnread: true, updatedAt: { lt: cutoff } },
       data: { userUnread: false },
     })

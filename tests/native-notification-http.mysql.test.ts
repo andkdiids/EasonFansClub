@@ -314,3 +314,43 @@ test('real HTTP: historical review notifications follow individual current permi
     console.log('REVIEW_NOTIFICATION_PERMISSION_REAL_HTTP_PASS')
   }finally{await Promise.all([db.$disconnect(),prisma.$disconnect()])}
 })
+
+test('real isolated HTTP: native social slices and inbox preserve invitations, feedback and review; scoped read-all never touches another category or account',{
+ skip:process.env.NATIVE_NOTIFICATION_HTTP_QA!=='1',timeout:180000,
+},async()=>{
+ const database=process.env.DATABASE_URL!,url=new URL(database)
+ assert.deepEqual([url.protocol,url.hostname,url.port,url.pathname],['mysql:','127.0.0.1','33393','/ecfc_native_notification_qa'])
+ const db=new PrismaClient({datasourceUrl:database})
+ const {getMobileUserById,issueMobileSession}=await import('../lib/mobile-auth')
+ const {prisma}=await import('../lib/prisma')
+ const tag=randomUUID().replaceAll('-','')
+ const mk=(label:string)=>db.user.create({data:{username:tag+label,usernameNormalized:tag+label,nickname:label,passwordHash:'fixture-only',role:'USER',Profile:{create:{displayName:label}}}})
+ try{
+  const [a,b]=await Promise.all([mk('social-a'),mk('social-b')])
+  const session=async(id:string)=>{const mobile=await getMobileUserById(id);assert.ok(mobile);return{Authorization:'Bearer '+(await issueMobileSession(mobile)).accessToken}}
+  const [ah,bh]=await Promise.all([session(a.id),session(b.id)])
+  const seed=async(recipientId:string,actorId:string)=>{
+   const definitions=[{type:'LIKE',link:null},{type:'REPLY',link:null},{type:'FOLLOW',link:null},{type:'FRIEND_REQUEST',link:null},{type:'PROFILE_BACKGROUND_LIKE',link:null},{type:'ACTIVITY',link:'/games/guess-song/duel/fixture'},{type:'BIRTHDAY_GREETING',link:'/user/1234'},{type:'REPLY',link:'/feedback/fixture'},{type:'LIKE',link:'/feedback/fixture'},{type:'SYSTEM',link:null}] as const
+   return Promise.all(definitions.map((d,i)=>db.notification.create({data:{...d,recipientId,actorId,title:'social-fixture-'+tag+'-'+i,createdAt:new Date(Date.now()-10000)}})))
+  }
+  const [ar,br]=await Promise.all([seed(a.id,b.id),seed(b.id,a.id)])
+  const base='http://127.0.0.1:32222/api/notifications'
+  const call=(h:Record<string,string>,path:string,method='GET')=>fetch(base+path,{method,headers:{...h,'Content-Type':'application/json'}})
+  const get=async(h:Record<string,string>,path:string)=>{const r=await call(h,path);assert.equal(r.status,200,await r.clone().text());assert.match(r.headers.get('cache-control')||'',/private.*no-store/);return r.json()}
+  const ids=(page:{items:{id:string}[]},rows:typeof ar)=>page.items.filter((n:{id:string})=>rows.some(r=>r.id===n.id)).map((n:{id:string})=>n.id).sort()
+  const expect=(rows:typeof ar,indexes:number[])=>indexes.map(i=>rows[i].id).sort()
+  const follow=await get(ah,'?nativeScope=follow&pageSize=20');assert.equal(follow.nativeScope,'follow');assert.equal(follow.total,2);assert.equal(follow.unreadCount,2);assert.deepEqual(ids(follow,ar),expect(ar,[2,3]));assert.deepEqual(ids(follow,br),[]);assert.deepEqual(ids(await get(bh,'?nativeScope=follow&pageSize=20'),br),expect(br,[2,3]))
+  const p1=await get(ah,'?nativeScope=follow&pageSize=1&page=1'),p2=await get(ah,'?nativeScope=follow&pageSize=1&page=2');assert.deepEqual([...ids(p1,ar),...ids(p2,ar)].sort(),expect(ar,[2,3]))
+  assert.equal((await get(ah,'/unread-count?nativeScope=follow')).count,2)
+  const inbox=await get(ah,'?nativeScope=inbox&pageSize=50');assert.equal(inbox.nativeScope,'inbox');assert.deepEqual(ids(inbox,ar),expect(ar,[5,6,7,8,9]));assert.deepEqual(ids(inbox,br),[]);assert.equal((await get(ah,'/unread-count?nativeScope=inbox')).count,inbox.unreadCount)
+  assert.deepEqual(ids(await get(ah,'?category=like&pageSize=50'),ar),expect(ar,[0,4]));assert.deepEqual(ids(await get(ah,'?category=reply&pageSize=50'),ar),expect(ar,[1]));assert.deepEqual(ids(await get(ah,'?category=application&pageSize=50'),ar),expect(ar,[2,3,5,6]))
+  assert.equal((await call(ah,'?nativeScope=bad')).status,400);assert.equal((await call(ah,'?nativeScope=follow&category=reply')).status,400);assert.equal((await call({},'?nativeScope=follow')).status,401)
+  assert.equal((await call(ah,'/native-scope/read-all?scope=invalid','POST')).status,400)
+  const followRead=await call(ah,'/native-scope/read-all?scope=follow','POST');assert.equal(followRead.status,200,await followRead.clone().text());assert.equal((await followRead.json()).nativeScope,'follow')
+  const unread=async(rows:typeof ar)=>{const fresh=await db.notification.findMany({where:{id:{in:rows.map(r=>r.id)},readAt:null},select:{id:true}});return fresh.map(x=>x.id).sort()}
+  assert.deepEqual(await unread(ar),expect(ar,[0,1,4,5,6,7,8,9]));assert.equal((await get(ah,'/unread-count?nativeScope=follow')).count,0)
+  const inboxRead=await call(ah,'/native-scope/read-all?scope=inbox','POST');assert.equal(inboxRead.status,200,await inboxRead.clone().text());assert.equal((await inboxRead.json()).nativeScope,'inbox');assert.deepEqual(await unread(ar),expect(ar,[0,1,4]));assert.deepEqual(await unread(br),expect(br,[0,1,2,3,4,5,6,7,8,9]))
+  assert.equal((await get(ah,'/unread-count?nativeScope=inbox')).count,0)
+  console.log('NATIVE_SOCIAL_NOTIFICATION_SCOPE_REAL_HTTP_PASS')
+ }finally{await Promise.all([db.$disconnect(),prisma.$disconnect()])}
+})

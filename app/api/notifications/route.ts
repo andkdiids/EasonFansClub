@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { isNativeNotificationScope } from '@/lib/native-notification-scope'
 import { getUnreadSummaryAfterCurrentLoad, listUnifiedNotificationsPage, markAllUnifiedNotificationsRead, markUnifiedNotificationRead, parseNotificationCategory } from '@/lib/notifications'
 import { POST_REVIEW_AGGREGATE_KEY, legacyPostReviewWhere } from '@/lib/post-review-aggregate'
 import { getNotificationReviewAccess, notificationReviewVisibilityWhere } from '@/lib/notification-review-access'
@@ -38,12 +39,15 @@ export async function GET(request: Request) {
   const pageSize = Math.min(Math.max(Number.isFinite(rawPageSize) ? rawPageSize : NOTIFICATION_PAGE_SIZE, 1), MAX_NOTIFICATION_PAGE_SIZE)
   const requestedPage = Math.min(10_000, Math.max(1, Number.isFinite(rawPage) ? rawPage : 1))
   const category = parseNotificationCategory(searchParams.get('category'))
+  const rawScope=searchParams.get('nativeScope')
+  if(rawScope!==null&&(!isNativeNotificationScope(rawScope)||(searchParams.has('category')&&searchParams.get('category')!=='all')))return NextResponse.json({ok:false,code:'INVALID_NATIVE_SCOPE'},{status:400,headers:privateHeaders})
+  const nativeScope=isNativeNotificationScope(rawScope)?rawScope:undefined
   try {
     const canReview = await hasAdminPermission(guard.user)
     if (category === 'review') {
       if (!canReview) return NextResponse.json({ ok: false, code: 'FORBIDDEN', message: '当前用户无权查看审核通知' }, { status: 403, headers: privateHeaders })
     }
-    const result = await listUnifiedNotificationsPage(guard.user.id, { unreadOnly, page: requestedPage, pageSize, category, canReview, order: searchParams.get('order') === 'time' ? 'time' : undefined })
+    const result = await listUnifiedNotificationsPage(guard.user.id, { unreadOnly, page: requestedPage, pageSize, category, canReview, nativeScope, order: searchParams.get('order') === 'time' ? 'time' : undefined })
 
     if (result.failed) {
       logNotificationError('list.failed', {
@@ -72,6 +76,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       notifications,
       items: notifications,
+      ...(nativeScope?{nativeScope}:{}),
       unreadCount: result.unreadCount,
       page: result.page,
       pageSize: result.pageSize,
