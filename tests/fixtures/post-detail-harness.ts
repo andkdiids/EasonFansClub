@@ -80,6 +80,7 @@ export function productionCss(): Promise<string> {
         'components/posts/PostComposerPreview.tsx',
         'components/UserLocationPicker.tsx',
         'app/admin/feedback/AdminFeedbackPanel.tsx',
+        'app/admin/user-rewards/UserRewardManager.tsx',
         'components/ui/Pagination.tsx',
         'components/ReplyLengthCounter.tsx',
         'app/notifications/NotificationsClient.tsx',

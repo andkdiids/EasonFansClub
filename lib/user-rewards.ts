@@ -9,6 +9,7 @@ import { orderedAdminUserResults, rankAdminUsers } from '@/lib/admin-user-search
 import { sanitizeText } from '@/lib/security'
 import {
   ACTIVITY_NOTIFICATION_TYPE,
+  USER_REWARD_BATCH_LIMIT,
   USER_REWARD_MAX_AMOUNT,
   USER_REWARD_PAGE_SIZE,
   USER_REWARD_PERMISSION,
@@ -284,111 +285,121 @@ function isUniqueConstraintError(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
 }
 
+const USER_REWARD_BATCH_PREFIX = 'user-reward-batch:'
+class UserRewardBatchRace extends Error {}
+
+async function grantUserRewardInTransaction(tx: Prisma.TransactionClient, normalized: NormalizedUserRewardInput) {
+  const existing = await tx.userReward.findUnique({ where: { transactionId: normalized.transactionId } })
+  if (existing) {
+    assertIdempotencyMatch(existing, normalized)
+    const user = await tx.user.findUniqueOrThrow({ where: { id: existing.userId }, select: rewardUserSelect })
+    return { duplicate: true, reward: existing, user }
+  }
+
+  await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${normalized.userId} FOR UPDATE`
+  const recipient = await tx.user.findFirst({
+    where: { id: normalized.userId, uid: { gt: 0 }, isDeleted: false, status: 'ACTIVE' },
+    select: rewardUserSelect,
+  })
+  if (!recipient || (normalized.transactionId.startsWith(USER_REWARD_BATCH_PREFIX) && recipient.id !== normalized.userId)) throw new UserRewardError('USER_NOT_FOUND', '用户不存在或当前不可奖励')
+  if (
+    recipient.experience > MYSQL_SIGNED_INT_MAX - normalized.experienceAmount
+    || recipient.exp > MYSQL_SIGNED_INT_MAX - normalized.experienceAmount
+    || recipient.points > MYSQL_SIGNED_INT_MAX - normalized.registrationFeeAmount
+  ) {
+    throw new UserRewardError('BALANCE_OVERFLOW', '奖励数值超出用户余额可保存范围')
+  }
+
+  const reward = await tx.userReward.create({
+    data: {
+      transactionId: normalized.transactionId,
+      userId: recipient.id,
+      operatorId: normalized.operatorId,
+      usernameSnapshot: recipient.username,
+      experienceAmount: normalized.experienceAmount,
+      registrationFeeAmount: normalized.registrationFeeAmount,
+      reason: normalized.reason,
+    },
+  })
+
+  if (normalized.experienceAmount > 0) {
+    const nextExperience = recipient.experience + normalized.experienceAmount
+    const nextLegacyExp = recipient.exp + normalized.experienceAmount
+    const levels = await listGrowthLevels(tx)
+    const nextLevel = calculateGrowthSummary(nextExperience, levels).level
+    await tx.experienceLog.create({
+      data: {
+        userId: recipient.id,
+        amount: normalized.experienceAmount,
+        type: 'ADMIN',
+        description: normalized.reason,
+        sourceType: 'USER_REWARD',
+        sourceId: reward.id,
+      },
+    })
+    await tx.user.update({
+      where: { id: recipient.id },
+      data: { experience: nextExperience, exp: nextLegacyExp, level: nextLevel },
+    })
+  }
+
+  let feeLedgerId:string|null=null
+  if (normalized.registrationFeeAmount > 0) {
+    const award=await awardRegistrationFee(tx, {
+      userId: recipient.id,
+      requestedAmount: normalized.registrationFeeAmount,
+      action: 'USER_REWARD',
+      reason: normalized.reason,
+      businessKey: getUserRewardPointBusinessKey(reward.id),
+    })
+    feeLedgerId=award.pointLogId
+  }
+
+  const updatedUser = await tx.user.findUniqueOrThrow({ where: { id: recipient.id }, select: rewardUserSelect })
+  await tx.adminActionLog.create({
+    data: {
+      adminId: normalized.operatorId,
+      targetUserId: recipient.id,
+      action: 'USER_REWARD',
+      detail: {
+        rewardId: reward.id,
+        transactionId: reward.transactionId,
+        experienceAmount: reward.experienceAmount,
+        registrationFeeAmount: reward.registrationFeeAmount,
+        reason: reward.reason,
+        usernameSnapshot: reward.usernameSnapshot,
+      },
+      createdAt: reward.createdAt,
+    },
+  })
+
+  return {
+    duplicate: false,
+    reward,
+    user: updatedUser,
+    notification: {
+      data: {
+        recipientId: recipient.id,
+        type: ACTIVITY_NOTIFICATION_TYPE,
+        title: '获得奖励',
+        content: buildUserRewardNotificationContent(normalized),
+        link: normalized.registrationFeeAmount > 0 ? rewardNoticeLink(feeLedgerId) : '/profile',
+        key: `user-reward:${reward.id}`,
+        createdAt: reward.createdAt,
+      },
+    } as Prisma.NotificationCreateArgs,
+  }
+}
+
 export async function grantUserReward(input: UserRewardInput) {
   const normalized = normalizeUserRewardInput(input)
+  if (normalized.transactionId.toLowerCase().startsWith(USER_REWARD_BATCH_PREFIX)) {
+    throw new UserRewardError('INVALID_TRANSACTION_ID', '批量编号不可用于单人奖励')
+  }
   try {
     const resultWithNotification = await prisma.$transaction(async (tx) => {
-      const existing = await tx.userReward.findUnique({ where: { transactionId: normalized.transactionId } })
-      if (existing) {
-        assertIdempotencyMatch(existing, normalized)
-        const user = await tx.user.findUniqueOrThrow({ where: { id: existing.userId }, select: rewardUserSelect })
-        return { duplicate: true, reward: existing, user }
-      }
-
-      await tx.$queryRaw`SELECT \`id\` FROM \`User\` WHERE \`id\` = ${normalized.userId} FOR UPDATE`
-      const recipient = await tx.user.findFirst({
-        where: { id: normalized.userId, uid: { gt: 0 }, isDeleted: false, status: 'ACTIVE' },
-        select: rewardUserSelect,
-      })
-      if (!recipient) throw new UserRewardError('USER_NOT_FOUND', '用户不存在或当前不可奖励')
-      if (
-        recipient.experience > MYSQL_SIGNED_INT_MAX - normalized.experienceAmount
-        || recipient.exp > MYSQL_SIGNED_INT_MAX - normalized.experienceAmount
-        || recipient.points > MYSQL_SIGNED_INT_MAX - normalized.registrationFeeAmount
-      ) {
-        throw new UserRewardError('BALANCE_OVERFLOW', '奖励数值超出用户余额可保存范围')
-      }
-
-      const reward = await tx.userReward.create({
-        data: {
-          transactionId: normalized.transactionId,
-          userId: recipient.id,
-          operatorId: normalized.operatorId,
-          usernameSnapshot: recipient.username,
-          experienceAmount: normalized.experienceAmount,
-          registrationFeeAmount: normalized.registrationFeeAmount,
-          reason: normalized.reason,
-        },
-      })
-
-      if (normalized.experienceAmount > 0) {
-        const nextExperience = recipient.experience + normalized.experienceAmount
-        const nextLegacyExp = recipient.exp + normalized.experienceAmount
-        const levels = await listGrowthLevels(tx)
-        const nextLevel = calculateGrowthSummary(nextExperience, levels).level
-        await tx.experienceLog.create({
-          data: {
-            userId: recipient.id,
-            amount: normalized.experienceAmount,
-            type: 'ADMIN',
-            description: normalized.reason,
-            sourceType: 'USER_REWARD',
-            sourceId: reward.id,
-          },
-        })
-        await tx.user.update({
-          where: { id: recipient.id },
-          data: { experience: nextExperience, exp: nextLegacyExp, level: nextLevel },
-        })
-      }
-
-      let feeLedgerId:string|null=null
-      if (normalized.registrationFeeAmount > 0) {
-        const award=await awardRegistrationFee(tx, {
-          userId: recipient.id,
-          requestedAmount: normalized.registrationFeeAmount,
-          action: 'USER_REWARD',
-          reason: normalized.reason,
-          businessKey: getUserRewardPointBusinessKey(reward.id),
-        })
-        feeLedgerId=award.pointLogId
-      }
-
-      const updatedUser = await tx.user.findUniqueOrThrow({ where: { id: recipient.id }, select: rewardUserSelect })
-      await tx.adminActionLog.create({
-        data: {
-          adminId: normalized.operatorId,
-          targetUserId: recipient.id,
-          action: 'USER_REWARD',
-          detail: {
-            rewardId: reward.id,
-            transactionId: reward.transactionId,
-            experienceAmount: reward.experienceAmount,
-            registrationFeeAmount: reward.registrationFeeAmount,
-            reason: reward.reason,
-            usernameSnapshot: reward.usernameSnapshot,
-          },
-          createdAt: reward.createdAt,
-        },
-      })
-
-      return {
-        duplicate: false,
-        reward,
-        user: updatedUser,
-        notification: {
-          data: {
-            recipientId: recipient.id,
-            type: ACTIVITY_NOTIFICATION_TYPE,
-            title: '获得奖励',
-            content: buildUserRewardNotificationContent(normalized),
-            link: normalized.registrationFeeAmount > 0 ? rewardNoticeLink(feeLedgerId) : '/profile',
-            key: `user-reward:${reward.id}`,
-            createdAt: reward.createdAt,
-          },
-        } as Prisma.NotificationCreateArgs,
-      }
-    }, { timeout: 15_000, maxWait: 5_000 })
+      return grantUserRewardInTransaction(tx, normalized)
+    }, { timeout: 15_000, maxWait: 5_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
     const { notification, ...result } = resultWithNotification
     if (notification) {
       await safeNotificationWrite(
@@ -408,5 +419,95 @@ export async function grantUserReward(input: UserRewardInput) {
     assertIdempotencyMatch(existing, normalized)
     const user = await prisma.user.findUniqueOrThrow({ where: { id: existing.userId }, select: rewardUserSelect })
     return { duplicate: true, reward: existing, user }
+  }
+}
+export type UserRewardBatchInput = Omit<UserRewardInput, 'transactionId' | 'userId'> & {
+  batchId: unknown
+  userIds: unknown
+}
+
+export function normalizeUserRewardBatch(input: UserRewardBatchInput) {
+  if (typeof input.batchId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.batchId)) {
+    throw new UserRewardError('INVALID_TRANSACTION_ID', '批次编号无效，请重新提交')
+  }
+  if (!Array.isArray(input.userIds) || input.userIds.length < 1 || input.userIds.length > USER_REWARD_BATCH_LIMIT) {
+    throw new UserRewardError('INVALID_USER', '请选择 1 至 '+USER_REWARD_BATCH_LIMIT+' 位用户')
+  }
+  const ids = input.userIds.map(id => {
+    if (typeof id !== 'string' || !id || id.length > 80 || sanitizeText(id, 80) !== id) {
+      throw new UserRewardError('INVALID_USER', '名单中存在无效用户')
+    }
+    return id
+  })
+  if (new Set(ids).size !== ids.length) throw new UserRewardError('INVALID_USER', '奖励名单中存在重复用户，请重新确认')
+  // Sort by stable database identity for deterministic transaction keys and lock order.
+  const prefix = USER_REWARD_BATCH_PREFIX + input.batchId + ':'
+  const rewards = ids.sort().map((userId, index) => normalizeUserRewardInput({
+    transactionId: prefix + String(index + 1).padStart(3, '0'),
+    userId, operatorId: input.operatorId, experienceAmount: input.experienceAmount,
+    registrationFeeAmount: input.registrationFeeAmount, reason: input.reason,
+  }))
+  return { prefix, rewards }
+}
+
+type RewardBatchStore = Pick<Prisma.TransactionClient, 'userReward' | 'user'>
+async function readCommittedBatch(store: RewardBatchStore, prefix: string, expected: NormalizedUserRewardInput[]) {
+  const existing = await store.userReward.findMany({
+    where: { transactionId: { startsWith: prefix } },
+    orderBy: { transactionId: 'asc' }, take: USER_REWARD_BATCH_LIMIT + 1,
+  })
+  if (!existing.length) return null
+  if (existing.length !== expected.length) throw new UserRewardError('IDEMPOTENCY_CONFLICT', '该批次已经对应另一份奖励名单')
+  for (let i = 0; i < expected.length; i++) {
+    if (existing[i].transactionId !== expected[i].transactionId) throw new UserRewardError('IDEMPOTENCY_CONFLICT', '该批次奖励记录不完整')
+    assertIdempotencyMatch(existing[i], expected[i])
+  }
+  const users = await store.user.findMany({ where: { id: { in: expected.map(row => row.userId) } }, select: rewardUserSelect })
+  const usersById = new Map(users.map(user => [user.id, user]))
+  return existing.map(reward => {
+    const user = usersById.get(reward.userId)
+    if (!user) throw new UserRewardError('IDEMPOTENCY_CONFLICT', '该批次已发放，历史用户当前不可读取')
+    return { duplicate: true as const, reward, user }
+  })
+}
+
+// A batch either fully commits or rolls back; each recipient keeps a normal
+// UserReward, personal ledger entry, operator audit and notification.
+export async function grantUserRewardBatch(input: UserRewardBatchInput) {
+  const { prefix, rewards } = normalizeUserRewardBatch(input)
+  try {
+    const results = await prisma.$transaction(async (tx) => {
+      const existing = await readCommittedBatch(tx, prefix, rewards)
+      if (existing) return existing
+      const rows: Awaited<ReturnType<typeof grantUserRewardInTransaction>>[] = []
+      for (const normalized of rewards) {
+        const row = await grantUserRewardInTransaction(tx, normalized)
+        // A concurrent commit may become visible under READ COMMITTED after
+        // the initial batch read. Never append to any committed batch.
+        if (row.duplicate) throw new UserRewardBatchRace()
+        rows.push(row)
+      }
+      return rows
+    }, { timeout: 30_000, maxWait: 5_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted })
+    // Existing notification semantics: only newly committed rows notify,
+    // after the transaction. All financial writes are already atomic.
+    for (const result of results) {
+      if ('notification' in result && result.notification) {
+        const notification = result.notification
+        await safeNotificationWrite(
+          () => createNotification(notification),
+          { operation: 'user-reward-granted', userId: notification.data.recipientId, notificationType: ACTIVITY_NOTIFICATION_TYPE },
+        )
+      }
+    }
+    return results.map(({ duplicate, reward, user }) => ({ duplicate, reward, user }))
+  } catch (error) {
+    if (!isUniqueConstraintError(error) && !(error instanceof UserRewardBatchRace)) throw error
+    // First transaction id is common to every batch retry, even if an
+    // attempted retry changed the membership. A collision rolls back all
+    // writes before the committed batch is read and verified.
+    const existing = await readCommittedBatch(prisma, prefix, rewards)
+    if (!existing) throw error
+    return existing
   }
 }

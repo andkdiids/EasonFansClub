@@ -697,6 +697,57 @@ test('real Next document, existing login, add, two tabs, stale writes, admin per
     assert.equal(await db.redemptionPacketClaim.count({where:{packetId}}),1)
     assert.equal(await db.pointLog.count({where:{businessKey:'redemption:packet-'+receipt.id}}),1)
     console.info('[isolated actual packet] A accepted reward remains A across B switch, B owner history/receipt inaccessible, stale write denied, A retry idempotent')
+    if(process.env.USER_REWARD_BATCH_REAL_HTTP_QA==='1'){
+      const rewardPath='/api/admin/user-rewards/batch'
+      const recipients=['synthetic-batch-recipient-a','synthetic-batch-recipient-b']
+      for(const [i,id] of recipients.entries()){
+        await db.user.create({data:{id,uid:993601+i,username:id,usernameNormalized:id,nickname:id,passwordHash:'disposable-qa-only',points:100,experience:10,exp:10}})
+      }
+      const rewardBody={batchId:randomUUID(),expectedOperatorId:a.id,userIds:recipients,experienceAmount:27,registrationFeeAmount:74,reason:'isolated actual batch QA'}
+      const anonymous=await fetch(backendOrigin+rewardPath,{method:'POST',headers:{'content-type':'application/json',origin:backendOrigin},body:JSON.stringify(rewardBody),redirect:'manual'})
+      assert.ok([401,403].includes(anonymous.status),'anonymous denied: '+anonymous.status)
+      const csrf=await context.request.post(origin+rewardPath,{headers:{...packetAHeaders,origin:'https://foreign.invalid'},data:rewardBody})
+      assert.equal(csrf.status(),403)
+      const stale=await context.request.post(origin+rewardPath,{headers:packetBHeaders,data:rewardBody})
+      assert.equal(stale.status(),409)
+      const wrong=await context.request.post(origin+rewardPath,{headers:packetAHeaders,data:{...rewardBody,expectedOperatorId:b.id}})
+      assert.equal(wrong.status(),409);assert.equal((await wrong.json()).code,'OPERATOR_CHANGED')
+      assert.equal(await db.userReward.count({where:{userId:{in:recipients}}}),0)
+      const granted=await context.request.post(origin+rewardPath,{headers:packetAHeaders,data:rewardBody})
+      assert.equal(granted.status(),200,JSON.stringify(await granted.json()))
+      const receipt=await granted.json()
+      assert.equal(receipt.count,2);assert.equal(receipt.batchId,rewardBody.batchId);assert.equal(receipt.duplicate,false)
+      const replay=await context.request.post(origin+rewardPath,{headers:packetAHeaders,data:{...rewardBody,userIds:[...recipients].reverse()}})
+      assert.equal(replay.status(),200)
+      const replayBody=await replay.json()
+      assert.equal(replayBody.duplicate,true)
+      assert.deepEqual(replayBody.rewards.map((r:{rewardId:string})=>r.rewardId),receipt.rewards.map((r:{rewardId:string})=>r.rewardId))
+      const bad=await context.request.post(origin+rewardPath,{headers:packetAHeaders,data:{...rewardBody,registrationFeeAmount:75}})
+      assert.equal(bad.status(),409);assert.equal((await bad.json()).code,'IDEMPOTENCY_CONFLICT')
+      const switchB=await context.request.post(origin+endpoint,{headers:packetAHeaders,data:{action:'switch',...packetAView,slotId:bSlot}})
+      assert.equal(switchB.status(),200)
+      const bScope=(await switchB.json()).data.view
+      const rewardBHeaders={...packetAHeaders,'x-ecfc-account-generation':bScope.generation}
+      const denied=await context.request.post(origin+rewardPath,{headers:rewardBHeaders,data:{...rewardBody,expectedOperatorId:b.id,batchId:randomUUID()}})
+      assert.equal(denied.status(),403)
+      const restoreA=await context.request.post(origin+endpoint,{headers:rewardBHeaders,data:{action:'switch',...bScope,slotId:aSlot}})
+      assert.equal(restoreA.status(),200)
+      const rows=await db.userReward.findMany({where:{userId:{in:recipients}}})
+      assert.equal(rows.length,2)
+      for(const id of recipients){
+        const user=await db.user.findUniqueOrThrow({where:{id}})
+        assert.deepEqual([user.points,user.experience,user.exp],[174,37,37])
+        assert.equal(rows.filter(row=>row.userId===id&&row.operatorId===a.id).length,1)
+        for(const n of [
+          await db.pointLog.count({where:{userId:id,action:'USER_REWARD',points:74,before:100,after:174}}),
+          await db.experienceLog.count({where:{userId:id,sourceType:'USER_REWARD',amount:27}}),
+          await db.adminActionLog.count({where:{targetUserId:id,adminId:a.id,action:'USER_REWARD'}}),
+          await db.notification.count({where:{recipientId:id,key:{startsWith:'user-reward:'}}})
+        ])assert.equal(n,1)
+      }
+      console.info('REAL_USER_REWARD_BATCH_HTTP_SECURITY=PASS')
+    }
+
     assert.ok(groupCookie.expires>Date.now()/1000,'group pointer must use durable expiry')
     await context.close();browserContext=undefined
     // Relaunch Chromium against the same isolated disk profile, not transferred
