@@ -108,7 +108,7 @@ export async function generateBadgeShareCard(userId: string, badgeId: string) {
     select: {
       isHidden: true,
       obtainedAt: true,
-      serialSlot: { select: { serial: true } },
+      serialSlot: { select: { serial: true, firstObtainedAt: true } },
       Badge: {
         select: {
           id: true,
@@ -179,7 +179,7 @@ export async function generateBadgeShareCard(userId: string, badgeId: string) {
     ...wrapText(subtitle, 24, 2).map((line, index) => ({ text: line, top: 690 + index * 36, width: 760, fontSize: 24, color: '#0f5f78', weight: 700 })),
     ...descriptionLines.map((line, index) => ({ text: line, top: 775 + index * 42, width: 760, fontSize: 27, color: '#536875', weight: 600 })),
     { text: `${nickname} · UID ${formatUid(user.uid)}`, top: 980, width: 760, fontSize: 27, color: '#173d4d', weight: 800 },
-    { text: `获得于 ${new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' }).format(record.obtainedAt)}`, top: 1032, width: 760, fontSize: 23, color: '#6f8088', weight: 600 },
+    { text: `获得于 ${new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' }).format(record.serialSlot?.firstObtainedAt ?? record.obtainedAt)}`, top: 1032, width: 760, fontSize: 23, color: '#6f8088', weight: 600 },
     ...(statsLabel ? [{ text: statsLabel, top: 1075, width: 760, fontSize: 22, color: '#6f8088', weight: 600 }] : []),
     { text: '真实荣誉 · 值得收藏', top: 1130, width: 760, fontSize: 20, color: '#0f5f78', weight: 800 },
   ]

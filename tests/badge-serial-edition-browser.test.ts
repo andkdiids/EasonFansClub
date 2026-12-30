@@ -71,12 +71,17 @@ test('admin edition preview, issue search and confirmed historical manual assign
     const ctx=await browser.newContext({viewport:{width:1100,height:830}})
     await serveShell(ctx,(await productionCss())+admin.css)
     const posted:unknown[]=[]
+    const patched:unknown[]=[]
+    let enabled=true
+    const sourceVersion='a'.repeat(64),targetVersion='b'.repeat(64)
     const revision='2026-12-15T12:00:00Z'
     await ctx.route('http://post-qa.test/api/admin/badges/fixture/serial-edition*',route=>{
       const req=route.request(),url=new URL(req.url())
-      if(req.method()==='POST'){posted.push(req.postDataJSON());return route.fulfill({json:{alreadyAssigned:false,serial:27}})}
-      if(url.searchParams.has('q'))return route.fulfill({json:{records:[{serial:27,nickname:'收藏测试用户',uid:727,assignedMethod:'MANUAL',held:true,firstObtainedAt:'2026-01-01T00:00:00Z',assignedAt:revision}],nextAfter:null}})
-      return route.fulfill({json:{edition:{enabled:true,kind:'LIMITED',total:727,digits:3,method:'SEQUENTIAL',updatedAt:revision},counts:{owners:2,unnumbered:1,issued:1,reserved:[27]},remaining:725}})
+      if(req.method()==='POST'){posted.push(req.postDataJSON());return route.fulfill({json:{ok:true,alreadyAssigned:false,serial:27}})}
+      if(req.method()==='PATCH'){const body=req.postDataJSON();patched.push(body);enabled=body.enabled;return route.fulfill({json:{ok:true,revision}})}
+      if(url.searchParams.get('view')==='slot')return route.fulfill({json:{serial:28,state:'ISSUED',uid:28,nickname:'目标用户',held:true,revision:targetVersion,firstObtainedAt:'2026-01-02T00:00:00Z'}})
+      if(url.searchParams.has('q'))return route.fulfill({json:{records:[{serial:27,nickname:'收藏测试用户',uid:727,assignedMethod:'MANUAL',held:true,revision:sourceVersion,firstObtainedAt:'2026-01-01T00:00:00Z',assignedAt:revision}],nextAfter:null}})
+      return route.fulfill({json:{edition:{enabled,kind:'LIMITED',total:727,digits:3,method:'SEQUENTIAL',updatedAt:revision},counts:{owners:2,unnumbered:1,issued:1,reserved:[27],activeOwners:1,activeIssued:1,activeUnnumbered:0,inactiveIssued:0},remaining:725}})
     })
     const page=await ctx.newPage()
     page.on('dialog',dialog=>dialog.accept())
@@ -99,5 +104,18 @@ test('admin edition preview, issue search and confirmed historical manual assign
     await panel.getByRole('button',{name:/指定编号补发/}).click()
     await panel.getByRole('status').filter({hasText:/指定编号/}).waitFor()
     assert.deepEqual(posted,[{action:'ASSIGN_HISTORICAL',confirmed:true,revision,uid:727,serial:27}])
+    await panel.getByRole('button',{name:'查看记录'}).click()
+    await panel.getByRole('button',{name:'对调编号',exact:true}).click()
+    await panel.getByLabel('目标编号').fill('28')
+    await panel.getByRole('button',{name:'核对目标编号'}).click()
+    await panel.getByText(/目标用户/).waitFor()
+    await panel.getByLabel('操作理由').fill('确认对调测试')
+    await panel.getByRole('button',{name:'确认对调编号'}).click()
+    await panel.getByRole('status').filter({hasText:/对调编号成功/}).waitFor()
+    assert.deepEqual(posted[1],{action:'SWAP_NUMBERS',confirmed:true,source:27,sourceVersion,target:28,targetVersion,reason:'确认对调测试'})
+    await panel.getByRole('checkbox').uncheck()
+    await panel.getByRole('status').filter({hasText:/编号已关闭/}).waitFor()
+    assert.equal(await panel.getByRole('checkbox').isChecked(),false)
+    assert.deepEqual(patched,[{action:'SET_ENABLED',enabled:false,revision}])
   }finally{await browser.close()}
 })

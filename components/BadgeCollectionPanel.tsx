@@ -28,7 +28,7 @@ function remainingLabel(value: string | null) {
   return `剩余 ${Math.ceil(remainingMs / 86400000)} 天`
 }
 
-export type BadgeDetailDialogProps = { museumPreview?: ReactNode; badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean; equipmentError?: string }
+export type BadgeDetailDialogProps = { museumPreview?: ReactNode | ((badge: BadgeView) => ReactNode); badge: BadgeView; tierItems: BadgeView[]; onClose: () => void; canEquip: boolean; canTrack?: boolean; refreshProgress?: boolean; onEquip: () => void; onUnequip: () => void; onShare?: () => void; busy: boolean; equipmentError?: string }
 
 async function readBadgeTrackingState(badgeId: string) {
   const response = await fetch('/api/users/me/badge-tasks', { cache: 'no-store' })
@@ -79,8 +79,7 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
 
   useEffect(() => {
     const canRequestProgress = refreshProgress
-      && badge.visibility === 'PUBLIC'
-      && badge.grantType === 'AUTO'
+      && (badge.visibility === 'PUBLIC' || badge.status === 'OBTAINED')
       && badge.isEnabled
     if (!canRequestProgress) return
     let active = true
@@ -89,7 +88,7 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
       requestController?.abort()
       const controller = new AbortController()
       requestController = controller
-      setProgressLoading(true)
+      setProgressLoading(badge.grantType === 'AUTO')
       try {
         const response = await fetch(`/api/users/me/badges/${encodeURIComponent(badge.id)}`, { cache: 'no-store', signal: controller.signal })
         const data = await response.json().catch(() => null) as { badge?: BadgeView } | null
@@ -164,7 +163,7 @@ export function BadgeDetailDialog({ badge, tierItems, onClose, canEquip, canTrac
     <div className="badge-detail-backdrop" role="presentation" onMouseDown={onClose}>
       <section ref={dialogRef} className={museum ? "badge-detail-dialog badge-museum-immersive" : "badge-detail-dialog max-w-md"} role="dialog" aria-modal="true" aria-label={`${displayBadge.name}勋章详情`} onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="badge-detail-close" onClick={onClose} aria-label="关闭勋章详情">×</button>
-        {museumPreview ?? (museum && displayBadge.serialEdition && displayBadge.imageUrl
+        {(typeof museumPreview === 'function' ? museumPreview(displayBadge) : museumPreview) ?? (museum && displayBadge.serialEdition && displayBadge.imageUrl
           ? <BadgeMuseumPreview name={displayBadge.name} imageUrl={displayBadge.imageUrl} maskUrl={getMuseumFoilMask(displayBadge.imageUrl)} serialEdition={displayBadge.serialEdition} />
           : <BadgeImage badge={displayBadge} size="detail" grayscale={displayBadge.isGrayed} />)}
         {!museum ? <h3><BadgeName badge={displayBadge} /></h3> : meaning}
