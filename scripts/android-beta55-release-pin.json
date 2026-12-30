@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.55",
+  "versionCode": 68,
+  "mobileCommit": "4d77d6fd91bdd7063072a28b5759900de82ed9c1",
+  "builtSource": "4d77d6fd91bdd7063072a28b5759900de82ed9c1",
+  "sha256": "1D0959F8AE8DF216C76B84794C2F2DF5F0E3E67087BD0C44BA1A4D25F066008E",
+  "size": 189213577,
+  "sourceFile": "ECFC-1.0.0-beta.55-integrated-native-4d77d6f.apk",
+  "releaseNotes": [
+    "天使的礼物：点击即开始执药，自动揭晓结果，修复上次执药确认和动态勋章播放",
+    "跳蚤市场与活动中心支持横滑切换，表情包卡片、娱乐天空及勋章展览馆布局优化",
+    "贝多芬与我：创作广场、作品详情、制作模式、个人投稿及图纸导出",
+    "每日挂号留言及处方分布，修复同时领取、加快切换账号与首页加载，重构媒体优先发帖页面",
+    "广场置顶排序与标识、主页合集返回、帖子纸飞机菜单、表情包与语音评论工具栏",
+    "Beta.55 内测版本"
+  ],
+  "rollback": {
+    "sha256": "AC3BC876BF9688DB60528AD6A35B1655930A17D64F70132F4B0564FE2248DE1B",
+    "size": 189053833,
+    "versionCode": 67,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.54-internal-code67-139c17f8eb24d899c89477fd36b607a4eb498505-run52651608686-attempt1.apk"
+  }
+}
