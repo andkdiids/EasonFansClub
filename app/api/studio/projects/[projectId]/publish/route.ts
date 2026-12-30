@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeMany } from '@/lib/realtime'
-import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { createCreatorReviewNotifications } from '@/lib/studio/review-notifications'
 
 export const dynamic = 'force-dynamic'
@@ -11,7 +11,7 @@ type RouteContext = { params: Promise<{ projectId: string }> }
 export async function POST(request: Request, context: RouteContext) {
   const originError = rejectInvalidRequestOrigin(request)
   if (originError) return originError
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { projectId } = await context.params
   let result: {

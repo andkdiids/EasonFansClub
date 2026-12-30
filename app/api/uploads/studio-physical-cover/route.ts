@@ -3,7 +3,7 @@ import sharp from 'sharp'
 import { NextResponse } from 'next/server'
 import { publicImageUrl } from '@/lib/images'
 import { uploadSiteImage, SiteMediaStorageError } from '@/lib/site-media-storage'
-import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 
 export const runtime = 'nodejs'
 
@@ -22,7 +22,7 @@ function isMultipartFile(value: FormDataEntryValue | null): value is File {
 export async function POST(request: Request) {
   const originError = rejectInvalidRequestOrigin(request)
   if (originError) return originError
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const limited = await enforceApiRateLimit(request, guard.user.id, {
     endpoint: '/api/uploads/studio-physical-cover',

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { readFile } from 'node:fs/promises'
-import { enforceApiRateLimit, requireUser } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser, rejectInvalidRequestOrigin } from '@/lib/security'
 import {
   uploadStickerImage,
   uploadStickerPackCover,
@@ -64,7 +64,9 @@ export async function POST(request: Request) {
   let stickerIndex: number | null = null
 
   stage = 'authentication'
-  const guard = await requireUser()
+  const originError = rejectInvalidRequestOrigin(request)
+  if (originError) return originError
+  const guard = await requireRequestUser(request)
   if (!guard.user) {
     console.warn('[sticker.uploadPack]', { stage, status: guard.response.status })
     return guard.response

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
-import { getCurrentUser } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { unauthenticatedResponse } from '@/lib/security'
+import { lockStickerPack } from '@/lib/sticker-pack-access'
+import { requireRequestUser, rejectInvalidRequestOrigin } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,8 +14,11 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const user = await getCurrentUser()
-  if (!user) return unauthenticatedResponse()
+  const originError = rejectInvalidRequestOrigin(request)
+  if (originError) return originError
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const user = guard.user
 
   const { id } = await params
   if (!id) return NextResponse.json({ message: '缺少表情标识' }, { status: 400 })
@@ -36,11 +39,11 @@ export async function DELETE(
   }
 
   try {
-    const deleted = await prisma.sticker.deleteMany({
-      where: {
-        id,
-        pack: { creatorId: user.id, isOfficial: false, status: 'REJECTED', lifecycle: { not: 'DELETED' } },
-      },
+    const deleted = await prisma.$transaction(async tx => {
+      if (!(await lockStickerPack(tx, sticker.pack.id))) return { count: 0 }
+      return tx.sticker.deleteMany({
+        where: { id, packId: sticker.pack.id, pack: { creatorId: user.id, isOfficial: false, status: 'REJECTED', lifecycle: { not: 'DELETED' } } },
+      })
     })
     if (deleted.count === 0) {
       return NextResponse.json({ message: '表情包状态已变化，请刷新后重试' }, { status: 409 })

@@ -2,7 +2,7 @@ import { studioThumbnailView } from '@/lib/studio/thumbnail-view'
 import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { rejectInvalidRequestOrigin, requireRequestUser, requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { publicStudioPhysicalCover } from '@/lib/studio/physical-cover'
 
 export const dynamic = 'force-dynamic'
@@ -55,10 +55,10 @@ export async function GET(request: Request, context: RouteContext) {
   return NextResponse.json({ ok: true, project: projectView(project) }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
-  const originError = rejectInvalidRequestOrigin(_request)
+export async function DELETE(request: Request, context: RouteContext) {
+  const originError = rejectInvalidRequestOrigin(request)
   if (originError) return originError
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { projectId } = await context.params
   const existing = await prisma.studioProject.findFirst({ where: { id: projectId, userId: guard.user.id }, select: { id: true,toolSlug:true,FrameSubmissions:{take:1,select:{id:true}} } })

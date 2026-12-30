@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 
-import { requireUser, sanitizeText } from '@/lib/security'
+import { requireRequestUser, rejectInvalidRequestOrigin, sanitizeText } from '@/lib/security'
 import { prisma } from '@/lib/prisma'
 import {
   getStickerUploadErrorResponse,
@@ -85,10 +85,10 @@ function assertEditable(pack: NonNullable<PackForEdit>) {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ packId: string }> },
 ) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const { packId } = await params
@@ -99,14 +99,16 @@ export async function GET(
   const ownerError = assertOwner(pack, guard.user.id)
   if (ownerError) return ownerError
 
-  return NextResponse.json({ success: true, pack: serializePack(pack) })
+  return NextResponse.json({ success: true, pack: serializePack(pack) }, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } })
 }
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ packId: string }> },
 ) {
-  const guard = await requireUser()
+  const originError = rejectInvalidRequestOrigin(request)
+  if (originError) return originError
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const { packId } = await params

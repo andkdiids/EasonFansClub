@@ -192,6 +192,12 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
+  // Exact creator upload/editor routes; request handlers retain owner and moderation checks.
+  if (request.method === 'GET' && pathname === '/api/stickers/my') return true
+  if (['GET','PATCH'].includes(request.method) && new RegExp(`^/api/stickers/my/${socialId}$`).test(pathname)) return true
+  if (request.method === 'POST' && new RegExp(`^/api/stickers/my/${socialId}/(?:stickers|submit)$`).test(pathname)) return true
+  if (request.method === 'POST' && pathname === '/api/stickers/upload-pack') return true
+  if (request.method === 'DELETE' && new RegExp(`^/api/stickers/${socialId}$`).test(pathname) && !['/api/stickers/my','/api/stickers/store','/api/stickers/favorite','/api/stickers/center','/api/stickers/upload','/api/stickers/upload-pack','/api/stickers/report'].includes(pathname)) return true
   // Native post management shares the Web handlers' owner/moderator checks.
   if (request.method === 'GET' && new RegExp(`^/api/posts/${socialId}/edit$`).test(pathname)) return true
   if (['PATCH', 'DELETE'].includes(request.method) && new RegExp(`^/api/posts/${socialId}$`).test(pathname) && !['/api/posts/draft', '/api/posts/scheduled', '/api/posts/reference-search'].includes(pathname)) return true
@@ -206,6 +212,14 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && new RegExp(`^/api/salon/posts/${socialId}/(?:like|comments|view)$`).test(pathname)) return true
   if (['PATCH', 'DELETE'].includes(request.method) && new RegExp(`^/api/salon/posts/${socialId}$`).test(pathname) && pathname !== '/api/salon/posts/mine') return true
   if (request.method === 'DELETE' && new RegExp(`^/api/salon/comments/${socialId}$`).test(pathname)) return true
+  // Strict Studio community routes; handlers independently resolve Bearer/Cookie identity.
+  if (request.method === 'GET' && pathname === '/api/studio/gallery') return true
+  if (request.method === 'GET' && new RegExp(`^/api/studio/projects/${socialId}/(?:public|interactions|share-card)$`).test(pathname)) return true
+  if (request.method === 'GET' && /^\/api\/users\/\d{1,5}\/studio-works$/.test(pathname)) return true
+  if (['POST','DELETE'].includes(request.method) && new RegExp(`^/api/studio/projects/${socialId}/(?:like|favorite)$`).test(pathname)) return true
+  if (request.method === 'POST' && new RegExp(`^/api/studio/projects/${socialId}/(?:publish|download)$`).test(pathname)) return true
+  if (request.method === 'DELETE' && new RegExp(`^/api/studio/projects/${socialId}$`).test(pathname)) return true
+  if (request.method === 'POST' && pathname === '/api/uploads/studio-physical-cover') return true
   if (pathname === '/api/studio/projects' && ['GET','POST'].includes(request.method)) return true
   if (request.method === 'GET' && new RegExp(`^/api/studio/projects/${socialId}(?:/thumbnail)?$`).test(pathname)) return true
   if (request.method === 'POST' && ['/api/studio/avatar-frame/projects','/api/studio/avatar-frame/submit','/api/studio/avatar-frame/optimize','/api/studio/frame-assets'].includes(pathname)) return true

@@ -3,8 +3,9 @@ import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 
 import { prisma } from '@/lib/prisma'
+import { lockStickerPack } from '@/lib/sticker-pack-access'
 import { emitRealtimeMany } from '@/lib/realtime'
-import { requireUser } from '@/lib/security'
+import { requireRequestUser, rejectInvalidRequestOrigin } from '@/lib/security'
 import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { createManyNotifications } from '@/lib/notification-write'
 import { buildReviewCenterUrl } from '@/lib/review-center'
@@ -12,10 +13,12 @@ import { buildReviewCenterUrl } from '@/lib/review-center'
 export const dynamic = 'force-dynamic'
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ packId: string }> },
 ) {
-  const guard = await requireUser()
+  const originError = rejectInvalidRequestOrigin(request)
+  if (originError) return originError
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const { packId } = await params
@@ -34,6 +37,7 @@ export async function POST(
   try {
     let administratorIds: string[] = []
     await prisma.$transaction(async (tx) => {
+      if (!(await lockStickerPack(tx, packId))) throw new Error('STICKER_PACK_NOT_REJECTED')
       const current = await tx.stickerPack.findFirst({
         where: { id: packId, creatorId: guard.user.id, status: 'REJECTED', lifecycle: { not: 'DELETED' }, isOfficial: false },
         select: { id: true, name: true, creatorId: true },
