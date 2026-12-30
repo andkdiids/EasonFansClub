@@ -101,7 +101,7 @@ test('worker entrypoint keeps await inside main and has a fatal catch', () => {
   assert.match(source, /process\.once\('SIGTERM', requestStop\)/)
   assert.match(source, /wakeCurrentWait\?\.\(\)/)
   assert.match(source, /if \(stopping\) return Promise\.resolve\(\)/)
-  assert.match(source, /finally\s*\{\s*stopWatch\(\)\s*await postVideoLoop\.stop\(\)\s*await stopRanking\(\)\s*await stopVoice\(\)\s*await prisma\.\$disconnect\(\)/)
+  assert.match(source, /finally\s*\{\s*stopWatch\(\)\s*await postVideoLoop\.stop\(\)\s*await stopRanking\(\)\s*await stopVoice\(\)\s*await stopBirthday\(\)\s*await prisma\.\$disconnect\(\)/)
   assert.match(source, /if \(stopping \|\| !isWebPostVideoProcessorConfigured\(\)\) return 'idle'/)
   assert.match(source, /runUnlessDeploymentHeld\(isDeploymentDbMaintenanceHeld, processOneWebPostVideo\)/)
 })
