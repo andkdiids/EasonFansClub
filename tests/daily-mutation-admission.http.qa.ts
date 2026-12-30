@@ -71,5 +71,30 @@ export async function exerciseDailyMutationAdmission(db:PrismaClient,origin:stri
       assert.equal(await db.pointLog.count({where:{businessKey:'entertainment-draw:'+record.id}}),1)
     }
   }
+  // Actual concurrent native requests from the same identity; exercise both FK inserts and shared ledger lock.
+  const originalSecret=process.env.MOBILE_ACCESS_TOKEN_SECRET
+  process.env.MOBILE_ACCESS_TOKEN_SECRET='isolated-native-only-secret-20261222-abcdef'
+  try {
+    const {issueMobileSession}=await import('../lib/mobile-auth')
+    for(let i=0;i<3;i++){
+      const id='daily-paired-native-'+randomUUID()
+      const u=await db.user.create({data:{id,username:id,usernameNormalized:id,nickname:id,passwordHash:'isolated-only',points:1000,status:'ACTIVE',Profile:{create:{displayName:id}}}})
+      const {accessToken}=await issueMobileSession({id:u.id,uid:u.uid,nickname:u.nickname,avatarUrl:null})
+      const sendNative=(path:string)=>fetch(origin+path,{method:'POST',headers:{authorization:'Bearer '+accessToken,'content-type':'application/json','X-ECFC-Client':'android'},body:'{}',signal:AbortSignal.timeout(30000)})
+      for(let replay=0;replay<2;replay++){
+        const responses=await Promise.all([sendNative('/api/checkin'),sendNative('/api/entertainment/daily-draw')])
+        for(const response of responses)assert.equal(response.status,200,await response.clone().text())
+      }
+      const checkin=await db.checkIn.findFirstOrThrow({where:{userId:id}})
+      const draw=await db.entertainmentDailyDraw.findFirstOrThrow({where:{userId:id}})
+      assert.equal(await db.checkIn.count({where:{userId:id}}),1)
+      assert.equal(await db.entertainmentDailyDraw.count({where:{userId:id}}),1)
+      assert.equal(await db.pointLog.count({where:{userId:id,businessKey:'checkin:'+checkin.id}}),1)
+      assert.equal(await db.pointLog.count({where:{userId:id,businessKey:'entertainment-draw:'+draw.id}}),1)
+      const sum=await db.pointLog.aggregate({where:{userId:id},_sum:{points:true}})
+      assert.equal((await db.user.findUniqueOrThrow({where:{id}})).points,1000+(sum._sum.points??0))
+    }
+  } finally { if(originalSecret===undefined)delete process.env.MOBILE_ACCESS_TOKEN_SECRET;else process.env.MOBILE_ACCESS_TOKEN_SECRET=originalSecret }
+  console.info('REAL_NATIVE_PAIRED_DAILY_REWARD_CONCURRENCY_AND_LEDGER=PASS')
   console.info('REAL_DAILY_MUTATION_SHARED_ADMISSION_BUSY_NO_WRITES_RETRY_IDEMPOTENCY=PASS')
 }

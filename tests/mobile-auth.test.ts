@@ -29,6 +29,7 @@ test('mobile auth routes are Bearer/refresh-token endpoints and do not set Web c
   assert.match(login, /issueMobileSession/)
   assert.match(me, /resolveMobileAccess/)
   assert.match(refresh, /rotateMobileRefreshToken/)
+  assert.match(source('lib/mobile-auth.ts'), /refreshToken: nextRefreshToken,[\s\S]{0,100}user: rotated\.user/)
   assert.match(logout, /revokeMobileSession/)
   for (const route of [login, me, refresh, logout]) {
     assert.doesNotMatch(route, /authCookieName|response\.cookies\.set|createSessionToken/)
