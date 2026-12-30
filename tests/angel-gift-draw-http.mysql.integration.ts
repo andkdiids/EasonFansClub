@@ -31,7 +31,7 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal(await prisma.user.count(), 0, 'requires isolated empty fixture')
   assert.equal(await prisma.pharmacyCampaign.count(), 0, 'requires isolated empty fixture')
   // Real socket with actual route handlers and actual Prisma/auth modules.
-  // Ranking reads pass through the actual Next middleware before the route.
+  // Ranking reads and receipt recovery pass through actual Next middleware before the route.
   // Other historical draw tests keep their existing direct route transport. A test-only transport can drop
   // the response after the route commits, faithfully modeling a lost receipt.
   let origin = ''
@@ -45,8 +45,9 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
       } as RequestInit)
       const route = incoming.url === '/api/angel-gift' ? drawRoute : incoming.url === '/api/angel-gift/draw-result' ? receiptRoute : null
       const ranking = incoming.url?.startsWith('/api/angel-gift/ranking?') && incoming.method==='GET'
-      if(ranking){
-        const ingress=await middleware(new NextRequest(request.url,{method:'GET',headers}))
+      const receiptRecovery=incoming.url==='/api/angel-gift/draw-result'&&incoming.method==='POST'
+      if(ranking||receiptRecovery){
+        const ingress=await middleware(new NextRequest(request.url,{method:incoming.method,headers}))
         if(ingress.headers.get('x-middleware-next')!=='1'){
           outgoing.writeHead(ingress.status,Object.fromEntries(ingress.headers))
           outgoing.end(Buffer.from(await ingress.arrayBuffer()));return
@@ -101,6 +102,10 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   }
   const [a, b] = await Promise.all([seed(), seed()])
   const lost = { campaignId: pointsRound.id, drawCount: 5, idempotencyKey: randomUUID(), userId: b.id }
+  for(const token of ['', 'invalid-receipt-bearer']){
+    const denied=await post(token,lost,true)
+    assert.ok([401,403].includes(denied.status),'invalid or anonymous receipt access must fail closed')
+  }
   const pending = await post(a.token, lost, true)
   assert.equal(pending.status, 404)
   assert.equal(pending.body.code, 'DRAW_RESULT_PENDING')
@@ -127,6 +132,11 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   const batchIds = parallel.map(r => r.body.data.draws.map((d: { id: string }) => d.id))
   assert.ok(batchIds.every(ids => JSON.stringify(ids) === JSON.stringify(batchIds[0])))
   assert.equal(batchIds[0].length, 10)
+  const tenReceipt=await post(a.token,ten,true)
+  assert.equal(tenReceipt.status,200)
+  assert.equal(tenReceipt.body.data.duplicateRequest,true)
+  assert.deepEqual(tenReceipt.body.data.draws.map((d:{id:string})=>d.id),batchIds[0])
+  assert.equal((await post(b.token,ten,true)).status,404)
   assert.equal(await prisma.pharmacyDraw.count({ where: { userId: a.id } }), 15)
   const ordered = await prisma.pharmacyDraw.findMany({where:{userId:a.id,campaignId:pointsRound.id},orderBy:{rankingOrdinal:'asc'},select:{id:true,rankingOrdinal:true}})
   assert.deepEqual(ordered.map(x=>x.rankingOrdinal),Array.from({length:15},(_,i)=>i+1))

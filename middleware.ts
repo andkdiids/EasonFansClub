@@ -366,6 +366,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST') {
     return pathname === '/api/admin/cantonese/content'
       || pathname === '/api/angel-gift'
+      || pathname === '/api/angel-gift/draw-result'
       || pathname === '/api/angel-gift/recycle'
       || pathname === '/api/angel-gift/recycle/all'
       || pathname === '/api/feedback'
