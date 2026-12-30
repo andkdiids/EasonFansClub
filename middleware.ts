@@ -192,6 +192,10 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
+  // Profile social endpoints independently verify the user and visibility.
+  if (request.method === 'GET' && new RegExp(`^/api/users/${socialId}/(?:relationship|connections|followers|following)$`).test(pathname)) return true
+  if (['POST', 'DELETE'].includes(request.method) && new RegExp(`^/api/users/${socialId}/follow$`).test(pathname)) return true
+  if (request.method === 'PATCH' && new RegExp(`^/api/friends/${socialId}/remark$`).test(pathname)) return true
   // Exact creator upload/editor routes; request handlers retain owner and moderation checks.
   if (request.method === 'GET' && pathname === '/api/stickers/my') return true
   if (['GET','PATCH'].includes(request.method) && new RegExp(`^/api/stickers/my/${socialId}$`).test(pathname)) return true

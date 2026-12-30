@@ -19,6 +19,12 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   const { NextRequest } = await import('next/server')
   const detail = await import('../app/api/posts/[postId]/route')
   const history = await import('../app/api/profile/view-history/route')
+  const relation = await import('../app/api/users/[userId]/relationship/route')
+  const followers = await import('../app/api/users/[userId]/followers/route')
+  const following = await import('../app/api/users/[userId]/following/route')
+  const follow = await import('../app/api/users/[userId]/follow/route')
+  const remark = await import('../app/api/friends/[userId]/remark/route')
+  const me = await import('../app/api/users/me/route')
   const users: string[] = [], posts: string[] = []
   let board = '', origin = ''
   const suffix = randomUUID()
@@ -38,9 +44,19 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
       const ingress = await middleware(new NextRequest(request.url, { method: request.method, headers }))
       const path = new URL(request.url).pathname
       const postId = /^\/api\/posts\/([^/]+)$/.exec(path)?.[1]
+      const social = /^\/api\/users\/([^/]+)\/(relationship|followers|following|follow)$/.exec(path)
+      const remarkId = /^\/api\/friends\/([^/]+)\/remark$/.exec(path)?.[1]
+      const socialContext = {params:Promise.resolve({userId:social?.[1]||''})}
       const response = ingress.headers.get('x-middleware-next') !== '1' ? ingress
         : path === '/api/profile/view-history' && request.method === 'GET' ? await history.GET(request)
         : path === '/api/profile/view-history' && request.method === 'POST' ? await history.POST(request)
+        : path === '/api/users/me' && request.method === 'GET' ? await me.GET(request)
+        : social?.[2] === 'relationship' && request.method === 'GET' ? await relation.GET(request,socialContext)
+        : social?.[2] === 'followers' && request.method === 'GET' ? await followers.GET(request,socialContext)
+        : social?.[2] === 'following' && request.method === 'GET' ? await following.GET(request,socialContext)
+        : social?.[2] === 'follow' && request.method === 'POST' ? await follow.POST(request,socialContext)
+        : social?.[2] === 'follow' && request.method === 'DELETE' ? await follow.DELETE(request,socialContext)
+        : remarkId && request.method === 'PATCH' ? await remark.PATCH(request,{params:Promise.resolve({userId:remarkId})})
         : postId && request.method === 'GET' ? await detail.GET(request, { params: Promise.resolve({ postId }) })
         : new Response(null, { status: 404 })
       outgoing.writeHead(response.status, Object.fromEntries(response.headers))
@@ -66,8 +82,8 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
     posts.push(row.id); return row.id
   }
   const post = await createPost('qa public history canary')
-  const request = async (path: string, token?: string, body?: object) => {
-    const response = await fetch(origin + path, { method: body ? 'POST' : 'GET', headers: { ...(token ? { authorization:'Bearer '+token } : {}), ...(body ? { 'content-type':'application/json' } : {}) }, ...(body ? { body:JSON.stringify(body) } : {}) })
+  const request = async (path: string, token?: string, body?: object, method=body?'POST':'GET', extraHeaders:Record<string,string>={}) => {
+    const response = await fetch(origin + path, { method, headers: { ...(token ? { authorization:'Bearer '+token } : {}), ...(body ? { 'content-type':'application/json' } : {}), ...extraHeaders }, ...(body ? { body:JSON.stringify(body) } : {}) })
     return { status: response.status, cache: response.headers.get('cache-control'), data: await response.json().catch(() => null) }
   }
   const base = '/api/profile/view-history'
@@ -131,6 +147,39 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   assert.equal(allRetained.filter((x:{unavailable?:boolean})=>x.unavailable).length,2)
   assert.ok(!JSON.stringify(allRetained).includes('qa owner private'))
   assert.ok(!JSON.stringify(allRetained).includes(ownPrivate))
+  // Native social routes, real middleware, real isolated MySQL, no production data.
+  const socialPath=(id:string,kind:string)=>'/api/users/'+id+'/'+kind
+  await prisma.friendFollow.createMany({data:[{followerId:a.id,followedId:b.id},{followerId:b.id,followedId:a.id}]})
+  await prisma.userPrivacySetting.upsert({where:{userId:a.id},create:{userId:a.id,hideSocialConnections:true},update:{hideSocialConnections:true}})
+  await prisma.userPrivacySetting.upsert({where:{userId:b.id},create:{userId:b.id,hideSocialConnections:false},update:{hideSocialConnections:false}})
+  const mutual = await request(socialPath(b.id,'relationship'),a.token)
+  assert.equal(mutual.status,200);assert.equal(mutual.data.relationship.state,'MUTUAL');assert.equal(mutual.data.relationship.canMessage,true)
+  assert.equal(mutual.data.counts.followers,1);assert.equal(mutual.data.counts.following,1)
+  assert.match(mutual.cache||'',/private, no-store/)
+  const self=await request(socialPath(a.id,'relationship'),a.token)
+  assert.equal(self.data.relationship.state,'SELF');assert.equal(self.data.counts.followers,1);assert.equal(self.data.counts.following,1)
+  const selfProfile=await request('/api/users/me',a.token)
+  assert.equal(selfProfile.status,200);assert.equal(selfProfile.data.profile._count.followers,1);assert.equal(selfProfile.data.profile._count.following,1)
+  assert.equal((await request(socialPath(a.id,'followers'),b.token)).status,404)
+  const privateOwn=await request(socialPath(a.id,'followers')+'?tab=following',a.token)
+  assert.equal(privateOwn.status,200);assert.equal(privateOwn.data.kind,'followers');assert.deepEqual(privateOwn.data.users.map((x:{id:string})=>x.id),[b.id])
+  const publicFollowing=await request(socialPath(b.id,'following'),a.token)
+  assert.equal(publicFollowing.status,200);assert.deepEqual(publicFollowing.data.users.map((x:{id:string})=>x.id),[a.id])
+  for(const kind of ['relationship','followers','following']){
+    assert.equal((await request(socialPath(b.id,kind))).status,401)
+    assert.equal((await request(socialPath(b.id,kind),'invalid')).status,401)
+  }
+  assert.equal((await request(socialPath(author.id,'follow'),a.token,{},'POST',{origin:'https://unrelated.invalid','sec-fetch-site':'cross-site'})).status,403)
+  assert.equal((await request(socialPath(author.id,'follow'),'invalid',{})).status,401)
+  assert.equal((await request(socialPath(author.id,'follow'),a.token,{})).status,200)
+  assert.equal((await request(socialPath(author.id,'relationship'),a.token)).data.relationship.state,'FOLLOWING')
+  assert.equal((await request(socialPath(author.id,'follow'),a.token,undefined,'DELETE')).status,200)
+  assert.equal((await request(socialPath(author.id,'relationship'),a.token)).data.relationship.state,'NONE')
+  const mark='/api/friends/'+b.id+'/remark'
+  assert.equal((await request(mark,a.token,{remark:'isolated remark'},'PATCH')).status,200)
+  assert.equal((await prisma.friendRemark.findUnique({where:{ownerId_friendId:{ownerId:a.id,friendId:b.id}}}))?.remark,'isolated remark')
+  assert.equal(await prisma.friendRemark.count({where:{ownerId:b.id,friendId:a.id}}),0)
+  assert.equal((await request('/api/friends/'+author.id+'/remark',a.token,{remark:'not allowed'},'PATCH')).status,403)
   await prisma.mobileAuthSession.update({where:{id:a.session},data:{revokedAt:new Date()}})
   assert.equal((await request(base,a.token)).status,401)
 })
