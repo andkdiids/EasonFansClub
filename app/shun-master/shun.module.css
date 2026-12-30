@@ -700,6 +700,7 @@
 .pageV5.pageV3 .balanceSummary { text-align:center; margin:0; }
 .pageV5.pageV3 .balanceSummary dd { display:flex; align-items:center; justify-content:center; gap:.25em; font-size:clamp(21px,6vw,32px); font-weight:700; margin:0; }
 .pageV5.pageV3 .balanceSummary .longBalance { font-size:clamp(15px,4vw,25px); }
+.pageV5.pageV3 .balanceSummary .heldBalance { font-size:clamp(11px,2.9vw,13px); font-weight:500; line-height:1.35; opacity:.82; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
 .pageV5.pageV3 .dailyLedger { border-block-start:1px solid #9b795245; padding-block-start:9px; }
 .pageV5.pageV3 .dailyLedger h2 { margin:0 0 3px; font-size:clamp(14px,3.5vw,17px); text-align:center; }
 .pageV5.pageV3 :is(.dailyLedger,.balanceSummary) dt { color:inherit; }

@@ -51,7 +51,7 @@ import { formatUid } from '@/lib/uid'
 import { UserDisplayName } from '@/components/UserDisplayName'
 import { GrowthDockPane, useGrowthDockController, type GrowthOverview } from '@/components/GrowthPanel'
 import { FriendSwipePager } from '@/components/FriendSwipePager'
-import { ACTIVITY_DOCK_WARM_TTL, buildDockListStamp, buildGrowthDockCache, cacheDockQuery, canStartDockValidation, finishDockValidation } from '@/lib/activity-dock-warm'
+import { ACTIVITY_DOCK_WARM_TTL, buildDockListStamp, buildGrowthDockCache, invalidateGrowthDockCache, cacheDockQuery, canStartDockValidation, finishDockValidation } from '@/lib/activity-dock-warm'
 import type { PostShareMessageView } from '@/lib/post-share-types'
 import type { MaterialShareMessageView } from '@/lib/material-share-types'
 import { canRecallDirectMessage, RECALLED_DIRECT_MESSAGE_TEXT } from '@/lib/direct-message-recall'
@@ -1055,7 +1055,7 @@ function FriendDockForViewer({
 
   useEffect(() => {
     const invalidateGrowthWhileHidden = () => {
-      if (!activeDock.current.open || !activeDock.current.growthView) growthCache.current.freshUntil=0
+      if (!activeDock.current.open || !activeDock.current.growthView) invalidateGrowthDockCache(growthCache.current)
     }
     const profileWhileHidden = () => {
       if (!activeDock.current.open || !activeDock.current.growthView) {

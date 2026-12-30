@@ -174,6 +174,18 @@ test('isolated real Next/MySQL: confirmation, no-request closes, grouped 11, wal
       day: '2026-12-11', initialChoice: 'SPLIT', actorChoice: 'SPLIT', actorHold: 7, targetHold: 7,
       expiresAt: new Date('2026-12-12T16:00:00Z'), retryAvailableAt: new Date('2026-12-12T16:00:00Z'),
     } })
+    // This fixture owns the waiting challenge, so wallet and fee endpoint must
+    // agree on spendable points even when a separate held amount exists.
+    const walletPage = await context.newPage()
+    await walletPage.goto(origin + '/shun-master', { waitUntil: 'domcontentloaded' })
+    const walletAmount = walletPage.getByText('我的挂号费', { exact: true }).locator('..').locator('dd').first()
+    await walletAmount.filter({ hasText: /^228$/ }).waitFor()
+    await walletPage.getByText('冻结 7 · 总资产 235', { exact: true }).waitFor()
+    const feeResponse=await context.request.get(origin+'/api/points/today')
+    assert.equal(feeResponse.status(),200)
+    assert.equal((await feeResponse.json()).data.currentBalance,228)
+    await capture(walletPage,'mobile-wallet-held-separate')
+    await walletPage.close()
     await box.getByRole('button', { name: '查看专属挑战历史', exact: true }).click()
     const challengeHistory = box.getByRole('region', { name: '专属挑战历史' })
     await challengeHistory.getByText('信任 · 等待选择', { exact: true }).waitFor()

@@ -536,9 +536,15 @@ export async function shunStatus(userId: string, includeWebLedger = false) {
     COALESCE(SUM(CASE WHEN action IN ('SHUN_RECOVERY', 'SHUN_COMPENSATION') AND points > 0 THEN points ELSE 0 END), 0) AS recovered
     FROM PointLog WHERE userId = ${userId} AND createdAt >= ${window.start} AND createdAt < ${window.end}
     AND action IN ('SHUN_STEAL', 'SHUN_RECOVERY', 'SHUN_COMPENSATION', 'SHUN_BONUS')` : []
-  const [state, account, attempts, itemDaily, challengesUsed, receive] = await Promise.all([
+  const wallet = includeWebLedger && exclusiveShunReady()
+    ? prisma.$transaction(async tx => ({
+      account: await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, permanentlyOptedOutAt: true } }),
+      heldBalance: await readShunHeld(tx, userId),
+    }), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })
+    : prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, permanentlyOptedOutAt: true } }).then(account => ({ account, heldBalance: 0 }))
+  const [state, { account, heldBalance }, attempts, itemDaily, challengesUsed, receive] = await Promise.all([
     prisma.shunMasterSettings.findUnique({ where: { id: 1 } }),
-    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { points: true, permanentlyOptedOutAt: true } }),
+    wallet,
     prisma.shunMasterRound.count({ where: { actorId: userId, day } }),
     shunItemsFeatureEnabled() ? prisma.shunItemDaily.findUnique({ where: { userId_day: { userId, day } } }) : null,
     exclusiveShunReady() ? prisma.shunExclusiveChallenge.count({ where: { actorId: userId, day, attemptRefunded: false } }) : 0,
@@ -549,7 +555,6 @@ export async function shunStatus(userId: string, includeWebLedger = false) {
   const defensesUsed = exclusiveShunReady() ? await prisma.shunDefenseReceipt.count({ where: { actorId: userId, day } }) : 0
   const ordinaryRemaining = Math.max(0, config.attempts - attempts - challengesUsed - defensesUsed)
   const extraRemaining = shunExtraRemaining(itemDaily)
-  const heldBalance = includeWebLedger && exclusiveShunReady() ? await readShunHeld(prisma, userId) : 0
   return { enabled: config.enabled, optedOut,
     balance: account.points,
     remaining: ordinaryRemaining + extraRemaining,
