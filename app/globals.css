@@ -12134,3 +12134,92 @@ html[data-theme="day"] .guess-play-page .guess-answer-actions .guess-confirm-but
 .voice-comment-waveform i.is-played { background:var(--primary); opacity:1; }
 .voice-comment-waveform:focus-within { outline:1px solid var(--primary); outline-offset:1px; }
 .voice-comment-strip .voice-comment-time { flex-shrink:0; font-size:12px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
+
+/* Stable dashboard: one shared desktop grid instead of a tall middle stack
+   stretching the space beneath both neighbouring columns. Keep compact
+   mobile/tablet order and the original section content. */
+@media (min-width:1000px) {
+  .community-home .home-dashboard-grid {
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    grid-template-areas:"summary door salon" "entertainment activity music" "market market market" "albums albums albums";
+    grid-template-rows:360px auto auto auto;
+    gap:16px 14px;
+    min-width:0;
+    align-items:stretch;
+  }
+  .community-home .home-dashboard-grid > :is(.home-first-row,.home-secondary-content),
+  .community-home .home-dashboard-grid .home-first-row .home-door-activity-stack,
+  .community-home .home-dashboard-grid .home-secondary-columns { display:contents; }
+  .community-home .home-dashboard-grid .home-first-column { grid-area:summary; height:100%; min-height:0; }
+  .community-home .home-dashboard-grid .home-first-column > .home-first-row-data { flex:0 0 84px; }
+  .community-home .home-dashboard-grid .home-first-column > .home-today-panel { flex:1 1 0; min-height:0; }
+  .community-home .home-dashboard-grid .home-anywhere-door-section { grid-area:door; }
+  .community-home .home-dashboard-grid .home-salon-panel { grid-area:salon; }
+  .community-home .home-dashboard-grid .home-activities-section { grid-area:activity; }
+  .community-home .home-dashboard-grid .home-albums-section { grid-area:albums; margin-top:0; }
+  .community-home .home-dashboard-grid :is(.home-anywhere-door-section,.home-salon-panel,.home-activities-section) {
+    align-self:stretch; min-height:0; height:auto; width:100%; margin:0;
+  }
+  .community-home .home-dashboard-grid :is(.home-anywhere-door-section,.home-salon-panel) .home-spotlight-carousel {
+    min-height:0; flex:1 1 auto; justify-content:space-between;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-item {
+    gap:6px; padding:6px 0 0; justify-content:flex-start;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-item .home-spotlight-copy {
+    min-height:43px; align-content:start;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-item .home-spotlight-copy strong {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2;
+    overflow:hidden; overflow-wrap:anywhere; line-height:1.25;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-section .home-anywhere-door-media-tile[data-home-media-single="false"] {
+    max-height:84px;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-section .home-anywhere-door-media-tile[data-home-media-single="true"][data-home-media-type="VIDEO"] {
+    max-height:176px;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-section .home-anywhere-door-media-tile[data-home-media-single="true"][data-home-media-type="IMAGE"] > button > img {
+    max-height:176px; object-fit:contain;
+  }
+  .community-home .home-dashboard-grid .home-anywhere-door-section .home-spotlight-date {
+    flex-shrink:0; white-space:nowrap;
+  }
+}
+@media (min-width:768px) {
+  .community-home .home-today-panel { min-height:260px; height:260px; }
+  .community-home .home-today-panel .home-today-content {
+    min-height:0; flex:1 1 0; padding:10px 0 6px;
+  }
+  .community-home .home-today-panel .home-today-content-viewport {
+    flex:1 1 0; min-height:0; overflow:hidden;
+  }
+  .community-home .home-today-panel :is(.home-today-desktop-carousel,.home-today-list) {
+    display:grid; grid-template-columns:minmax(0,1fr);
+    grid-template-rows:repeat(2,minmax(0,1fr)); align-content:stretch;
+    flex:1 1 0; min-height:0; gap:8px;
+  }
+  .community-home .home-today-panel .home-today-card {
+    box-sizing:border-box; min-height:0; height:100%; overflow:hidden;
+    gap:4px !important; padding:8px 10px !important; justify-content:center;
+  }
+  .community-home .home-today-panel .home-today-title {
+    display:-webkit-box !important; -webkit-box-orient:vertical;
+    -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
+  }
+  .community-home .home-today-panel .home-today-content:not(:has(.home-today-pagination-footer))::after {
+    content:""; flex:0 0 28px;
+  }
+}
+@media (max-width:767px) {
+  .community-home .home-today-panel .home-today-mobile-carousel {
+    height:96px; min-height:96px; flex:0 0 96px;
+  }
+  .community-home .home-today-panel .home-today-mobile-carousel .home-today-card {
+    height:100%; box-sizing:border-box; overflow:hidden; justify-content:center;
+  }
+  .community-home .home-today-panel .home-today-title {
+    display:-webkit-box !important; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
+  }
+}
