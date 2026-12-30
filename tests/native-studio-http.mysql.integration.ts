@@ -25,7 +25,7 @@ test('native studio real isolated HTTP preserves project and thumbnail ownership
       SiteMediaStorageError:class extends Error {},
       uploadPrivateSiteImage:async({key,body}:{key:string;body:Buffer})=>{assert.ok(Buffer.isBuffer(body)&&body.length>0);stored.set(key,Buffer.from(body))},
     }
-    if(request==='next/cache')return {...original.call(this,request,parent,isMain),revalidatePath:()=>undefined}
+    if(request==='next/cache')return {...(original.call(this,request,parent,isMain) as Record<string,unknown>),revalidatePath:()=>undefined}
     if(request==='@/lib/tencent-cos'||request==='./tencent-cos')return {
       getCosObject:async(key:string)=>{privateReads++;const bytes=stored.get(key);assert.ok(bytes);return Buffer.from(bytes)},
       headCosObject:async(key:string)=>stored.has(key)||publicStored.has(key),
