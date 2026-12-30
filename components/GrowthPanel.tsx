@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ACTIVITY_DOCK_WARM_TTL, type GrowthDockCache } from '@/lib/activity-dock-warm'
+import { ACTIVITY_DOCK_WARM_TTL, invalidateGrowthDockCache, type GrowthDockCache } from '@/lib/activity-dock-warm'
 import { formatListenDuelProgress } from '@/lib/growth-tasks/presentation'
 import { RegistrationFeeHistoryDialog } from '@/components/RegistrationFeeHistoryDialog'
 
@@ -216,14 +216,21 @@ export function useGrowthDockController({
     if (mountedRef.current) applyOverview(next)
   }, [applyOverview, cache])
 
-  const requestOverview = useCallback(async (refreshProfile = false, quiet = false, force = false) => {
+  const requestOverview = useCallback(async function requestFreshOverview(refreshProfile = false, quiet = false, force = false): Promise<void> {
     if (!refreshProfile && !force && cache.overview && Date.now() < cache.freshUntil) {
       setOverview(cache.overview)
       setLoading(false)
       return
     }
     if (cache.pending && (!refreshProfile || cache.pendingReconcile)) {
-      await cache.pending
+      const pending = cache.pending
+      await pending
+      // A balance event may invalidate the old request while it was pending.
+      // Never use its stale result to settle that event.
+      if (cache.freshUntil === 0 && mountedRef.current) {
+        if (cache.pending === pending) { cache.pending = null; cache.pendingReconcile = false }
+        return requestFreshOverview(refreshProfile, quiet, true)
+      }
       if (mountedRef.current) {
         setOverview(cache.overview)
         setLoading(false)
@@ -301,7 +308,7 @@ export function useGrowthDockController({
       void requestOverview(true, Boolean(cache.overview), true)
     }
     const refreshAfterGrowthAction = () => {
-      cache.freshUntil = 0
+      invalidateGrowthDockCache(cache)
       void requestOverview(false, Boolean(cache.overview), true)
     }
     const refreshWhenVisible = () => {

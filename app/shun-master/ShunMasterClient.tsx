@@ -207,12 +207,20 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
   }, [box, boxOpen,sessionUserId])
 
   const statusRequest = useRef(0)
+  const lastWallet = useRef<{ available: number; held: number } | undefined>(undefined)
+  useEffect(() => () => { statusRequest.current++ }, [])
   const loadStatus = useCallback(async () => {
     const accepted = ++statusRequest.current
     try {
       const response = await api<Status>('status?view=web-v5')
       if (accepted !== statusRequest.current) return
       setStatus(response)
+      const wallet = { available: response.balance, held: response.heldBalance ?? 0 }
+      const last = lastWallet.current
+      lastWallet.current = wallet
+      if (!last || last.available !== wallet.available || last.held !== wallet.held) {
+        window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } }))
+      }
       setClockOffset(Date.parse(response.serverNow) - Date.now())
       setGuest(false)
     } catch (error) {
@@ -687,6 +695,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         }
         boxRequests.current.delete(key)
         savePending(key)
+        window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } }))
         // 时光倒流 / 最佳损友同样就地更新这一行，不能把用户甩回顶部。
         const captureRecord = action.startsWith('capture/') ? action.split('/')[1] : undefined
         if (captureRecord) holdScrollPosition(`shun-record-${captureRecord}`)
@@ -743,6 +752,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         attemptItems.current = undefined
         savePending('attempt')
         recordShunDiag('transaction-confirmed', { requestId: idempotencyId, transactionConfirmed: true })
+        window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } }))
 
         if (raw && typeof raw === 'object' && 'outcome' in raw && raw.outcome === 'DEFENDED'
           && 'reflected' in raw && typeof raw.reflected === 'number') {
@@ -952,6 +962,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       holdScrollPosition(`shun-record-${recordId}`)
       try {
         const outcome = await api<{ record: Round }>(`capture/${recordId}/guess`, { uid: selected, mode: capture.data.mode })
+        window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } }))
         setCaught(outcome.record)
         setCaptureStep('result')
         setCaptureMessage('')
@@ -1197,7 +1208,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       window.history.replaceState(window.history.state, '', url)
     }} />}
     {challengeId && <ShunChallengeLetter key={challengeId} id={challengeId}
-      onResult={() => { void loadStatus(); void loadItems(); void loadRecords() }}
+      onResult={() => { window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } })); void loadStatus(); void loadItems(); void loadRecords() }}
       onClose={() => {
         setChallengeId(undefined)
           void loadRecords()
@@ -1209,7 +1220,9 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       onClose={() => { setBoxOpen(false); setDelivery(undefined); setBoxError('') }}
       onPackReceipt={(receipt) => {
         const inventory = new Map(receipt.inventory.map((row) => [row.code, row]))
-        setStatus((current) => current ? { ...current, balance: receipt.balance } : current)
+        // The receipt confirms the transaction; read both wallet fields again as one snapshot.
+        void loadStatus()
+        window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } }))
         setBox((current) => {
           if (!current?.enabled) return current
           const items = current.items.map((item) => {
@@ -1221,6 +1234,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
       }}
       onDeliveryDone={() => { setDelivery(undefined); setBoxError('') }}
       onChallengeStarted={(id) => {
+        window.dispatchEvent(new CustomEvent('user:points-updated', { detail: { source: 'shun-master' } }))
         setBoxOpen(false)
         setChallengeId(id)
         void loadRecords()
@@ -1245,7 +1259,7 @@ export function ShunMasterClient({ focusedRecord, initialSide, initialGuest, aut
         {!guest && !status && <button onClick={() => void loadStatus()}>刷新状态</button>}
         {status && <>
           <dl className={styles.balanceSummary}>
-            <div><dt>我的挂号费</dt><dd className={String(status.balance + (status.heldBalance ?? 0)).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance + (status.heldBalance ?? 0))}</dd></div>
+            <div><dt>我的挂号费</dt><dd className={String(status.balance).length >= 8 ? styles.longBalance : undefined}><svg className={styles.coin} data-shun-balance-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#9b6a2d" strokeWidth="1.7"><circle cx="12" cy="12" r="10" /><path d="M9 12h6m-3-3v6" strokeLinecap="round" /></svg>{balanceFormatter.format(status.balance)}</dd>{Boolean(status.heldBalance) && <dd className={styles.heldBalance} aria-label="待结算冻结金额及总资产">冻结 {balanceFormatter.format(status.heldBalance!)} · 总资产 {balanceFormatter.format(status.balance + status.heldBalance!)}</dd>}</div>
           </dl>
           <dl className={styles.stats} aria-label="今日次数">
             <div><dt>普通剩余</dt><dd>{status.ordinaryRemaining ?? status.remaining}</dd></div>
