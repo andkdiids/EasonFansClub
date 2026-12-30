@@ -96,11 +96,11 @@ test('全部分类使用列对齐的派生表 UNION，并只按外层输出别�
 test('全部分类的 count/list 共享分类入口、已读语义和系统通知读取状态', () => {
   const list = unifiedListBlock()
   const union = unifiedUnionBlock()
-  assert.match(list, /const personalCategory: Prisma\.NotificationWhereInput = \{ AND: \[getNotificationCategoryFilter\(category, canReview\), visibility\] \}/)
+  assert.match(list, /const personalCategory: Prisma\.NotificationWhereInput = \{ AND: \[getNotificationCategoryFilter\(category, canReview\), visibility, nativeNotificationScopeWhere\(options.nativeScope\)\] \}/)
   assert.match(list, /const visibility = \{ AND: \[postReviewVisibilityWhere\(projection\), notificationReviewVisibilityWhere\(access\)\] \}/)
   assert.match(union, /\$\{postReviewVisibilitySql\(projection\)\}/)
   assert.match(list, /const personalCategorySql = getPersonalNotificationCategorySql\(category, canReview\)/)
-  assert.match(list, /const systemWhere = getSystemNotificationWhere\(now, category, userId, options\.unreadOnly\)/)
+  assert.match(list, /const systemWhere = \{ \.\.\.getSystemNotificationWhere\(now, category, userId, options\.unreadOnly\), \.\.\.nativeSystemScopeWhere\(options.nativeScope\) \}/)
   assert.match(list, /const systemCategorySql = getSystemNotificationCategorySql\(category\)/)
   assert.match(list, /readAt: null/)
   assert.match(service, /SystemNotificationRead: \{ none: \{ userId \} \}/)
@@ -121,9 +121,9 @@ test('系统分类的汇总、计数和 hydration 共享有效期、分类与已
   assert.match(aggregate, /sn\.published = 1[\s\S]*sn\.publishAt <= \$\{now\}[\s\S]*sn\.expireAt IS NULL OR sn\.expireAt > \$\{now\}[\s\S]*sn\.type <> 'UPDATE'/)
   assert.match(aggregate, /NOT EXISTS \([\s\S]*snr\.notificationId = sn\.id AND snr\.userId = \$\{userId\}/)
   assert.match(aggregate, /system: Number\(row\?\.total \?\? 0\) - feedback/)
-  assert.match(list, /const systemWhere = getSystemNotificationWhere\(now, category, userId, options\.unreadOnly\)/)
-  assert.match(list, /prisma\.systemNotification\.count\(\{ where: getSystemNotificationWhere\(now, category, userId, true\) \}\)/)
-  assert.match(list, /where: \{ id: \{ in: systemIds \}, \.\.\.getSystemNotificationWhere\(now, category, userId\) \}/)
+  assert.match(list, /const systemWhere = \{ \.\.\.getSystemNotificationWhere\(now, category, userId, options\.unreadOnly\), \.\.\.nativeSystemScopeWhere\(options.nativeScope\) \}/)
+  assert.match(list, /prisma\.systemNotification\.count\(\{ where: \{ \.\.\.getSystemNotificationWhere\(now, category, userId, true\), \.\.\.nativeSystemScopeWhere\(options.nativeScope\) \} \}\)/)
+  assert.match(list, /where: \{ id: \{ in: systemIds \}, \.\.\.getSystemNotificationWhere\(now, category, userId\), \.\.\.nativeSystemScopeWhere\(options.nativeScope\) \}/)
   assert.match(service, /category === 'system'\) return \{ AND: \[\{ OR:/)
 })
 
@@ -168,7 +168,7 @@ test('单条已读接口写入 readAt 并限定 recipientId', () => {
 
 test('全部已读使用 readAt 批量更新', () => {
   assert.match(service, /markAllUnifiedNotificationsRead\(userId: string, cutoff = new Date\(\), canReview = false\)/)
-  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ AND: \[getNotificationCategoryFilter\('all', canReview\), visibility\], createdAt: \{ lt: cutoff \}, updatedAt: \{ lt: cutoff \} \}\)[\s\S]*data: \{ isRead: true, readAt: now \}/)
+  assert.match(service, /where: getUnreadNotificationWhere\(userId, \{ AND: \[getNotificationCategoryFilter\('all', canReview\), visibility,nativeNotificationScopeWhere\(nativeScope\)\], createdAt: \{ lt: cutoff \}, updatedAt: \{ lt: cutoff \} \}\)[\s\S]*data: \{ isRead: true, readAt: now \}/)
 })
 
 test('普通用户不能看到审核分类', () => {

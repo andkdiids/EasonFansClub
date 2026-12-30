@@ -6,6 +6,7 @@ on:
       - 'app/api/notifications/**'
       - 'middleware.ts'
       - 'lib/notifications.ts'
+      - 'lib/native-notification-scope.ts'
       - 'lib/post-review-aggregate*.ts'
       - 'lib/security.ts'
       - 'lib/mobile-auth.ts'
