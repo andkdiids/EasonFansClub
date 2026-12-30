@@ -16,7 +16,7 @@ import { prisma } from '../lib/prisma'
 import { clearSettledShunAccountData } from '../lib/admin-user-deletion'
 import { openShunExclusiveChallenge, advanceShunExclusiveChallenge, getShunExclusiveChallenge } from '../lib/shun-exclusive-challenge'
 import { defaultShunConfig } from '../lib/shun-config'
-import { shunAttempt, shunStartExclusive, shunAdvanceExclusive } from '../lib/shun-master'
+import { shunAttempt, shunStartExclusive, shunAdvanceExclusive, shunStatus } from '../lib/shun-master'
 import { readShunDailyReceiveQuota } from '../lib/shun-daily-receive-limit'
 import { runExclusiveDeadlineSweep } from '../lib/shun-notify-worker'
 import { DEFAULT_SHUN_PACK } from '../lib/shun-pack-rules'
@@ -410,6 +410,13 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       userId: multiActor, amount: 12, action: 'ADMIN_ADJUST', reason: 'QA independent spend', businessKey: 'qa-multi-hold:' + trustHold.id,
     }))
     assert.equal(await spendable(multiActor), 77)
+    const wallet = await shunStatus(multiActor, true)
+    assert.equal(wallet.balance, 77)
+    assert.equal(wallet.heldBalance, 11)
+    assert.equal(wallet.balance + wallet.heldBalance!, 88)
+    const otherWallet = await shunStatus(multiFirst, true)
+    assert.equal(otherWallet.balance, 23)
+    assert.equal(otherWallet.heldBalance, 7)
     const chooseAt = new Date(started.getTime() + 1000)
     const forbiddenRefund = async () => { throw new Error('Unexpected extra refund') }
     await assert.rejects(tx(db => advanceShunExclusiveChallenge(db, trustHold.id, chooseAt,
@@ -424,6 +431,9 @@ qa('isolated MySQL: six identical concurrent requests, different requests, stale
       { viewerId: multiSecond, choice: 'PAPER', round: 2 }, forbiddenRefund))
     await Promise.all([1, 2].map(() => tx(db => advanceShunExclusiveChallenge(db, guessHold.id, guessHold.expiresAt, null, forbiddenRefund))))
     assert.equal(await spendable(multiActor), 88)
+    const released = await shunStatus(multiActor, true)
+    assert.equal(released.balance, 88)
+    assert.equal(released.heldBalance, 0)
     assert.equal(await spendable(multiFirst), 30)
     assert.equal(await spendable(multiSecond), 30)
     const phases = await prisma.shunEscrowMovement.findMany({ where: { userId: multiActor, kind: { not: 'HOLD' } } })

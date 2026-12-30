@@ -278,17 +278,26 @@ fi
 # app's exact release identity check. Ordinary rollback must not write the PM2 dump.
 save_pattern='^[[:space:]]*(if[[:space:]]+)?pm2[[:space:]]+save([[:space:]]|$)'
 [ "$(grep -Ec "$save_pattern" "$deploy_script" || true)" -eq 1 ] || fail "expected exactly one managed PM2 save"
-# Ordinary rollback must not persist a process dump. The two explicit,
-# already-released flag restoration branches are required to persist their
-# verified safety state after the exact rollback SHA + local health gate.
+# A verified rollback now restores the existing material/topic reboot flags.
+# These earlier protected activations added one save directly after exact SHA
+# verification, plus the post-review writer flag branch. Require all four
+# existing locations, no others, and preserve the exact health gate.
 awk -v save="$save_pattern" '
-  /verify_local_health \|\| die "Rollback release SHA or local health verification failed."/ { verified=1 }
+  /verify_local_health \|\| die "Rollback release SHA or local health verification failed."/ { verified=1; verifyLine=NR; branch="baseline" }
   /^if \[ "\$salary_force_off" = true \]; then$/ { branch="salary"; next }
   /^if \[ "\$title_writes_failed" != "\$title_writes_restore" \]; then$/ { branch="title"; next }
+  /^if \[ "\$post_review_restore" != 000 \]; then$/ { branch="review"; reviewChecked=0; next }
+  branch=="review" && /deploy_post_review_live_flags_match "\$post_review_restore"/ { reviewChecked=1 }
   /^[[:space:]]*fi[[:space:]]*$/ { branch="" }
-  $0 ~ save { if (!verified || (branch!="salary" && branch!="title") || seen[branch]++) exit 1 }
-  END { if (seen["salary"]!=1 || seen["title"]!=1) exit 1 }
-' "${script_dir}/rollback-production-git.sh" || fail "PM2 rollback dump may persist only the two existing gated flag restorations after verified SHA"
+  $0 ~ save {
+    if (!verified || (branch!="baseline" && branch!="salary" && branch!="title" && branch!="review") || seen[branch]++) exit 1
+    if (branch=="baseline" && NR!=verifyLine+1) exit 1
+    if (branch=="review" && !reviewChecked) exit 1
+  }
+  verified && /deploy_material_reminder_dump_matches "\$PM2_APP_NAME" "\$material_restore"/ { materialChecked=1 }
+  verified && /deploy_topic_suggestion_dump_matches "\$PM2_APP_NAME" "\$topic_restore"/ { topicChecked=1 }
+  END { if (seen["baseline"]!=1 || seen["salary"]!=1 || seen["title"]!=1 || seen["review"]!=1 || !materialChecked || !topicChecked) exit 1 }
+' "${script_dir}/rollback-production-git.sh" || fail "PM2 rollback dump must persist only the four existing verified flag restoration locations"
 awk -v save="$save_pattern" -v gate='if read_pm2_snapshot "${app_name}" && pm2_is_current_release "${app_name}" "${release_sha}"; then' '
   index($0, gate) { verified = 1 }
   verified && /PM2_RELEASE_SHA_MATCH app=/ { logged = 1 }
