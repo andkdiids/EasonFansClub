@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { requireRequestUser } from '@/lib/security'
 
 type RouteContext = { params: Promise<{ postId: string }> }
 type ProfilePinAction = 'pin' | 'unpin'
@@ -53,8 +53,8 @@ async function updateProfilePin(postId: string, userId: string, action: ProfileP
   })
 }
 
-async function handleProfilePin(context: RouteContext, action: ProfilePinAction) {
-  const guard = await requireUser()
+async function handleProfilePin(request: Request, context: RouteContext, action: ProfilePinAction) {
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const { postId } = await context.params
@@ -75,17 +75,17 @@ async function handleProfilePin(context: RouteContext, action: ProfilePinAction)
       isProfilePinned: Boolean(result.profilePinnedAt),
       profilePinnedAt: result.profilePinnedAt?.toISOString() || null,
       message: action === 'pin' ? '已置顶到个人主页' : '已取消置顶',
-    }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+    }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
   } catch (error) {
     logProfilePinError(error, postId, guard.user.id, action)
     return NextResponse.json({ message: '个人主页置顶暂时不可用，请稍后重试' }, { status: 503 })
   }
 }
 
-export async function POST(_request: Request, context: RouteContext) {
-  return handleProfilePin(context, 'pin')
+export async function POST(request: Request, context: RouteContext) {
+  return handleProfilePin(request, context, 'pin')
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
-  return handleProfilePin(context, 'unpin')
+export async function DELETE(request: Request, context: RouteContext) {
+  return handleProfilePin(request, context, 'unpin')
 }

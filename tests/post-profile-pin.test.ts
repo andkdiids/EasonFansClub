@@ -22,8 +22,8 @@ test('personal pin has its own nullable timestamp and profile-only index', () =>
   assert.doesNotMatch(migration, /isPinned|isFeatured/)
 })
 
-test('profile pin API enforces author-only access and a transactional two-post limit', () => {
-  assert.match(profilePinRoute, /requireUser\(\)/)
+test('profile pin API enforces author-only access and a transactional three-post limit', () => {
+  assert.match(profilePinRoute, /requireRequestUser\(request\)/)
   assert.match(profilePinRoute, /post\.authorId !== userId/)
   assert.match(profilePinRoute, /FOR UPDATE/)
   assert.match(profilePinRoute, /profilePinnedAt: \{ not: null \}/)

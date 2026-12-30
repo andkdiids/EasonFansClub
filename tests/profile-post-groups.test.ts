@@ -117,6 +117,8 @@ test('create, rename, reorder, delete and assignment APIs enforce owner boundari
   assert.match(groupMutationRoute, /where: \{ userId: guard\.user\.id \}/u)
   assert.match(groupMutationRoute, /direction === 'up'/u)
   assert.match(groupMutationRoute, /deleteMany\(\{ where: \{ id: groupId, userId: guard\.user\.id \} \}\)/u)
+  assert.match(groupCreateRoute, /requireRequestUser\(request\)/u)
+  assert.match(assignmentRoute, /requireRequestUser\(request\)/u)
   assert.match(assignmentRoute, /post\.authorId !== guard\.user\.id/u)
   assert.match(assignmentRoute, /where: \{ id: groupId, userId: guard\.user\.id \}/u)
   assert.match(assignmentRoute, /userPostGroupId: groupId/u)

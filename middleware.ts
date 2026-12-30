@@ -192,6 +192,12 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (request.method === 'POST' && pathname === '/api/angel-gift/cd-preview') return true
   if (['GET', 'HEAD'].includes(request.method) && /^\/api\/angel-gift\/cd-preview\/[A-Za-z0-9_-]{1,80}\/audio$/.test(pathname)) return true
   const socialId = '[a-zA-Z0-9_-]{1,191}'
+  // Native post management shares the Web handlers' owner/moderator checks.
+  if (request.method === 'GET' && new RegExp(`^/api/posts/${socialId}/edit$`).test(pathname)) return true
+  if (['PATCH', 'DELETE'].includes(request.method) && new RegExp(`^/api/posts/${socialId}$`).test(pathname) && !['/api/posts/draft', '/api/posts/scheduled', '/api/posts/reference-search'].includes(pathname)) return true
+  if (['POST', 'DELETE'].includes(request.method) && new RegExp(`^/api/posts/${socialId}/profile-pin$`).test(pathname)) return true
+  if (request.method === 'PATCH' && new RegExp(`^/api/posts/${socialId}/profile-group$`).test(pathname)) return true
+  if (request.method === 'POST' && pathname === '/api/profile/post-groups') return true
   // Salon handlers resolve the mobile session and retain owner/moderator checks.
   if (pathname === '/api/salon/posts' && ['GET', 'POST'].includes(request.method)) return true
   if (pathname === '/api/salon/posts/mine' && request.method === 'GET') return true
@@ -774,7 +780,15 @@ export async function middleware(request: NextRequest) {
       pathname === '/api/notifications/unread-count' || pathname === '/api/notifications')) ||
     (request.method === 'DELETE' && pathname === '/api/notifications') ||
     (request.method === 'POST' && /^\/api\/notifications\/[^/]+\/read$/.test(pathname))
-  if (privateNotification) {
+  const postIdPattern = '[a-zA-Z0-9_-]{1,191}'
+  const privatePostManagement =
+    (['GET', 'PATCH', 'DELETE'].includes(request.method) &&
+      new RegExp(`^/api/posts/${postIdPattern}$`).test(pathname) && !['/api/posts/draft', '/api/posts/scheduled', '/api/posts/reference-search'].includes(pathname)) ||
+    (request.method === 'GET' && new RegExp(`^/api/posts/${postIdPattern}/edit$`).test(pathname)) ||
+    (['POST', 'DELETE'].includes(request.method) && new RegExp(`^/api/posts/${postIdPattern}/profile-pin$`).test(pathname)) ||
+    (request.method === 'PATCH' && new RegExp(`^/api/posts/${postIdPattern}/profile-group$`).test(pathname)) ||
+    (request.method === 'POST' && pathname === '/api/profile/post-groups')
+  if (privateNotification || privatePostManagement) {
     response.headers.set('Cache-Control', 'private, ' + noStoreValue)
     const vary = (response.headers.get('Vary') || '').split(',').map(value => value.trim()).filter(Boolean)
     for (const value of ['Cookie', 'Authorization']) {

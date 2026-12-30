@@ -21,7 +21,7 @@ import { prisma } from '@/lib/prisma'
 import { emitRealtimeToAdmins } from '@/lib/realtime'
 import { getPublicUserDisplayName } from '@/lib/friend-remarks'
 import { getConfiguredForumBoardBySelectionId, withForumBoardDisplayName } from '@/lib/boards'
-import { requireUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
+import { requireRequestUser, resolveRequestAuth, sanitizeText } from '@/lib/security'
 import { checkPostForbiddenWords, formatPostForbiddenWordFieldErrors, formatPostForbiddenWordMessage, CONTENT_CONTAINS_BANNED_WORD, publicModerationText } from '@/lib/content-moderation'
 import { createManyNotifications } from '@/lib/notification-write'
 import { buildReviewCenterUrl } from '@/lib/review-center'
@@ -66,6 +66,7 @@ const postDetailSelect = {
   replyCount: true,
   isPinned: true,
   profilePinnedAt: true,
+  userPostGroupId: true,
   visibility: true,
   isFeatured: true,
   isDeleted: true,
@@ -94,6 +95,7 @@ const postDetailSelect = {
   expiryType: true,
   expiresAt: true,
   stickerId: true,
+  WebVideoSubmission: { select: { state: true } },
   User: {
     select: {
       id: true,
@@ -363,7 +365,12 @@ export async function GET(request: Request, { params }: Params) {
     return NextResponse.json({ message: '这条限时内容已经消失啦', code: 'POST_EXPIRED' }, { status: 404 })
   }
 
-  const { User, Board, Reply, PostMedia, PostTopic, ...postData } = post
+  const { User, Board, Reply, PostMedia, PostTopic, WebVideoSubmission, userPostGroupId, ...postData } = post
+  const viewerIsAuthor = Boolean(viewer && viewer.id === post.authorId)
+  const videoHeld = WebVideoSubmission?.state === 'PROCESSING' || WebVideoSubmission?.state === 'FAILED'
+  // Ordinary editor does not handle held submissions; leave that separate
+  // revision-based owner workflow untouched.
+  const canEdit = !videoHeld && Boolean(viewerCanManagePosts || (viewerIsAuthor && post.publicationStatus !== 'CANCELLED'))
   const viewerLikedReplyIds = viewer && Reply.length
     ? new Set((await prisma.replyLike.findMany({
       where: { userId: viewer.id, replyId: { in: Reply.map((reply) => reply.id) } },
@@ -406,6 +413,12 @@ export async function GET(request: Request, { params }: Params) {
       board: withForumBoardDisplayName(Board),
       topics: PostTopic.map(({ Topic }) => Topic),
       likedByMe: viewerLikedPost,
+      canEdit,
+      canManagePosts: viewerCanManagePosts,
+      canManageReplies: viewerCanManageReplies,
+      canDelete: viewerIsAuthor || viewerCanManagePosts,
+      canProfilePin: viewerIsAuthor,
+      userPostGroupId: viewerIsAuthor ? userPostGroupId : null,
       browsePermit: viewer && request.headers.has('authorization') ? createPostBrowsePermit(viewer.id, postId) : undefined,
       media: PostMedia.map((media) => ({
         ...media,
@@ -431,11 +444,11 @@ export async function GET(request: Request, { params }: Params) {
         } : { ...replyAuthor, nickname: getPublicUserDisplayName(replyAuthor), avatarUrl: publicImageUrl(replyAuthor.avatarUrl) },
       })),
     },
-  }, { headers: viewer ? { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } : { Vary: 'Cookie' } })
+  }, { headers: viewer ? { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } : { Vary: 'Cookie, Authorization' } })
 }
 
-export async function DELETE(_request: Request, { params }: Params) {
-  const guard = await requireUser()
+export async function DELETE(request: Request, { params }: Params) {
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const { postId } = await params
@@ -448,7 +461,7 @@ export async function DELETE(_request: Request, { params }: Params) {
 }
 
 export async function PATCH(request: Request, { params }: Params) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   let postId = 'unknown'

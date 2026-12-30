@@ -2,13 +2,13 @@ import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { privateProfileCollectionWritesEnabled } from '@/lib/profile-collection-private-rollout'
-import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import { isProfilePostGroupVisibility, MAX_PROFILE_POST_GROUPS, normalizeProfilePostGroupDescription, normalizeProfilePostGroupName } from '@/lib/profile-post-groups'
 
 export async function POST(request: Request) {
   const invalidOrigin = rejectInvalidRequestOrigin(request)
   if (invalidOrigin) return invalidOrigin
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
 
   const body = await request.json().catch(() => null) as { name?: unknown; description?: unknown; visibility?: unknown } | null
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       })
     })
     if (!group) return NextResponse.json({ code: 'PROFILE_POST_GROUP_LIMIT', message: `最多创建${MAX_PROFILE_POST_GROUPS}个分组` }, { status: 409 })
-    return NextResponse.json({ group }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+    return NextResponse.json({ group }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return NextResponse.json({ message: '同名分组已经存在' }, { status: 409 })
