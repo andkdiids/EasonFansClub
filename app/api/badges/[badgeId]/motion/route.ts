@@ -3,13 +3,16 @@ import { badgeGifPublicDetailPosterKey, badgeGifPublicDisplayKey } from '@/lib/b
 import { buildPublicMediaUrl } from '@/lib/media-url'
 import { BADGE_GIF_DISPLAY_LIMIT_BYTES } from '@/lib/gif-display-verification'
 import { prisma } from '@/lib/prisma'
+import { requireRequestUser } from '@/lib/security'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-const noStore = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
+const noStore = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Cookie, Authorization' }
 const missing = () => new Response(null, { status: 404, headers: noStore })
 
 export async function GET(request: Request, { params }: { params: Promise<{ badgeId: string }> }) {
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
   if (process.env.BADGE_GIF_DETAIL_ENABLED !== '1') return missing()
   const { badgeId } = await params
   if (!/^[a-zA-Z0-9_-]{1,191}$/.test(badgeId) || new URL(request.url).search) return missing()
