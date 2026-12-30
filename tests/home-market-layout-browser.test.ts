@@ -52,7 +52,7 @@ test('actual home columns stay compact with independent salon height and origina
           anywhereDoor:{id:'door-1',title:'随意门合成图片',authorUsername:'fixture',href:'/anywhere-door/door-1',publishedAt:date,media:[{id:'door-media',type:'IMAGE',url:'/photo.svg',thumbnailUrl:'/photo.svg',width:360,height:360,sortOrder:0}],mediaCount:1},
           salonPosts:[{id:'long-salon',category:'PHOTO',title:'高图作品',approvedAt:date,thumbnailUrl:'/portrait.svg'},{id:'wide-salon',category:'PHOTO',title:'宽图作品',approvedAt:date,thumbnailUrl:'/landscape.svg'},{id:'short-salon',category:'PHOTO',title:'简短文本作品',approvedAt:date,thumbnailUrl:null}],
           albums:[],dailyMusic:{id:'fixture-song',title:'合成歌曲标题',artist:'测试演唱者',releaseYear:2026,lyrics:null,coverUrl:null,previewUrl:'/fixture-preview',previewDuration:60,isFullPlayback:false,likedByMe:false,likeCount:4,album:{id:'fixture-album',name:'合成专辑',coverUrl:null}},stats:null,siteStats:{memberCount:127456,todayCheckIns:4273,todayBirthdays:18},checkedInToday:true,todayCheckInCount:4273,dailyPrescriptionReward:74,
-          todayEvents:[{id:'today-1',date,year:2006,month:12,day:27,type:'CUSTOM',title:'合成历史事件',content:'真实空白对照',href:'/today',status:'APPROVED'}]
+          todayEvents:[{id:'today-1',date,year:2006,month:12,day:27,type:'CUSTOM',title:'合成历史事件',content:'真实空白对照',href:'/today',status:'APPROVED'},{id:'today-2',date,year:2005,month:12,day:27,type:'CUSTOM',title:'需要稳定两行的较长的合成历史事件标题用于回归对照测试',content:'较长记录的描述',href:'/today',status:'APPROVED'},{id:'today-3',date,year:2004,month:12,day:27,type:'CUSTOM',title:'末页单条记录',content:'末页单条记录对照',href:'/today',status:'APPROVED'}]
         }})
         return route.fulfill({json:{}})
       })
@@ -64,12 +64,18 @@ test('actual home columns stay compact with independent salon height and origina
       await page.goto('http://post-qa.test/')
       await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
       await page.addScriptTag({content:bundle.js})
-      await page.getByText('合成历史事件').waitFor()
+      await page.getByText('合成历史事件',{exact:true}).waitFor()
       await page.locator('.home-market-product-link').nth(3).waitFor()
       await page.locator('.home-entertainment-mode-score').nth(6).waitFor()
       assert.equal(await page.locator('.home-activities-section').count(),1)
       assert.equal(await page.locator('.home-today-panel').count(),1)
       const before=await geometry(page)
+      const todayLast=page.getByRole("button",{name:width>=768?"查看第 2 页":"查看第 3 条",exact:true})
+      await todayLast.click()
+      await page.getByText("末页单条记录",{exact:true}).waitFor()
+      assert.deepEqual(await geometry(page),before,"Today pagination must not move the panel or another module")
+      await page.getByRole("button",{name:width>=768?"查看第 1 页":"查看第 1 条",exact:true}).click()
+      await page.getByText("合成历史事件",{exact:true}).waitFor()
       assert.equal(before.overflow,0)
       assert.equal(before.activity.x,before.door.x)
       assert.equal(before.activity.width,before.door.width)
@@ -91,7 +97,15 @@ test('actual home columns stay compact with independent salon height and origina
         const cells=await page.locator('.home-first-row-data > :is(div,a)').evaluateAll(els=>els.map(el=>({y:el.getBoundingClientRect().y,x:el.getBoundingClientRect().x,height:el.getBoundingClientRect().height,overflow:el.scrollWidth>el.clientWidth+1})))
         assert.equal(cells.length,4)
         assert.ok(cells.every((cell,i)=>Math.abs(cell.y-cells[0].y)<1&&!cell.overflow&&cell.height<=before.stats.height&&(i===0||cell.x>cells[i-1].x)))
-        if(width>=1000){assert.equal(before.door.y,before.stats.y);assert.equal(before.salon.y,before.stats.y);assert.ok(before.stats.x<before.door.x&&before.door.x<before.salon.x)}
+        if(width>=1000){
+          assert.equal(before.door.y,before.stats.y); assert.equal(before.salon.y,before.stats.y)
+          assert.ok(before.stats.x<before.door.x&&before.door.x<before.salon.x)
+          assert.equal(before.today.y+before.today.height,before.door.y+before.door.height)
+          assert.equal(before.salon.y+before.salon.height,before.door.y+before.door.height)
+          assert.equal(before.entertainment.y,before.activity.y); assert.equal(before.music.y,before.activity.y)
+          assert.equal(before.entertainment.x,before.stats.x); assert.equal(before.music.x,before.salon.x)
+          assert.ok(before.entertainment.x<before.activity.x&&before.activity.x<before.music.x)
+        }
         const thumb=page.locator('.home-salon-panel .home-salon-thumb')
         const thumbBefore=await thumb.boundingBox()
         assert.ok(thumbBefore&&thumbBefore.height<=209)

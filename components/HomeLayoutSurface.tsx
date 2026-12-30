@@ -538,6 +538,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
         </> : null}
         {failed ? <p className="community-error">{homeText.loadError}</p> : null}
 
+        <div className="home-dashboard-grid">
         <div className="home-first-row" aria-label="首页第一行">
         <div className="home-first-column">
         <section className="community-stats home-checkin-stats home-first-row-data home-mobile-status-overview" aria-label="E院数据与挂号状态">
@@ -612,6 +613,7 @@ export function HomeLayoutSurface({ siteConfig, slides, announcement, featuredCo
             {!data.albums.length && !failed ? <p className="community-empty">{homeText.noAlbums}</p> : null}
           </div>
         </section>
+        </div>
         </div>
       </div>
     </div>
