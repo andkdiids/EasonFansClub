@@ -98,6 +98,18 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   await prisma.post.update({where:{id:post},data:{visibility:'PRIVATE'}})
   assert.equal((await request(base,a.token,write)).status,404)
   assert.ok(!JSON.stringify((await request(base,a.token)).data).includes('qa public history canary'))
+  const retained = (await request(base+'?includeUnavailable=1',a.token)).data.items
+  const unavailable = retained.find((x:{unavailable?:boolean})=>x.unavailable)
+  assert.ok(unavailable)
+  assert.deepEqual(Object.keys(unavailable).sort(),['entityId','entityType','id','previewUrl','title','unavailable','viewedAt'].sort())
+  assert.equal(unavailable.entityId,null); assert.equal(unavailable.previewUrl,null)
+  assert.equal(unavailable.title,'原帖已不可查看')
+  assert.ok(!JSON.stringify(retained).includes('qa public history canary'))
+  assert.ok(!JSON.stringify(retained).includes(post))
+  assert.ok(retained.some((x:{entityId:string|null})=>x.entityId===ownPrivate))
+  assert.deepEqual((await request(base+'?includeUnavailable=1&userId='+a.id,b.token)).data.items,[])
+  assert.deepEqual((await request(base+'?includeUnavailable=1&q=canary',a.token)).data.items,[])
+  assert.ok(!(await request(base,a.token)).data.items.some((x:{unavailable?:boolean})=>x.unavailable))
   // Seed supplemental real rows for deterministic pagination/search independently of throttled visits.
   for(let i=0;i<22;i++){
     const p = await createPost('qa page searchable '+i)
@@ -110,6 +122,15 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   assert.equal(new Set([...search1.items,...search2.items].map((x:{id:string})=>x.id)).size,22)
   await prisma.post.update({where:{id:ownPrivate},data:{isDeleted:true}})
   assert.deepEqual((await request(base+'?q=owner',a.token)).data.items,[])
+  const allRetained = [
+    ...(await request(base+'?includeUnavailable=1&page=1',a.token)).data.items,
+    ...(await request(base+'?includeUnavailable=1&page=2',a.token)).data.items,
+  ]
+  assert.equal(allRetained.length,24)
+  assert.equal(new Set(allRetained.map((x:{id:string})=>x.id)).size,24)
+  assert.equal(allRetained.filter((x:{unavailable?:boolean})=>x.unavailable).length,2)
+  assert.ok(!JSON.stringify(allRetained).includes('qa owner private'))
+  assert.ok(!JSON.stringify(allRetained).includes(ownPrivate))
   await prisma.mobileAuthSession.update({where:{id:a.session},data:{revokedAt:new Date()}})
   assert.equal((await request(base,a.token)).status,401)
 })
