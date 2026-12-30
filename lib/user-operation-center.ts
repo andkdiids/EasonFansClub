@@ -757,19 +757,31 @@ async function loadPointEvents(options: OperationLoadOptions) {
     take: options.take,
     select: { id: true, userId: true, action: true, points: true, before: true, after: true, reason: true, createdAt: true, businessKey: true, reversalOfBusinessKey: true, growthTaskCode: true },
   }), [])
-  return rows.map((row) => event({
+  // Escrow holds change spendable points without becoming income/expense. Only
+  // add indexed account-scoped evidence; never create or rewrite PointLog rows.
+  const escrow = options.userId || options.userIds?.length ? await safeQuery('shun-escrow-movement', prisma.shunEscrowMovement.findMany({
+    where: { ...scopeFor('userId', options), createdAt: dateRange(options.from, options.to) },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: options.take,
+    select: { id: true, userId: true, challengeId: true, kind: true, stake: true, availableBefore: true, availableAfter: true, heldBefore: true, heldAfter: true, netDelta: true, createdAt: true },
+  }), []) : []
+  return [...rows.map((row) => event({
     id: `POINT_LOG:${row.id}`,
     userId: row.userId,
     category: 'REWARD',
     action: String(row.action),
     summary: getShunLedgerDisplay(row)?.label || row.reason || `挂号费变动 ${row.points >= 0 ? '+' : ''}${row.points}`,
     source: 'PointLog',
-    detail: detailOf({ points: row.points, before: row.before, after: row.after, businessKey: row.businessKey, growthTaskCode: row.growthTaskCode }),
+    detail: detailOf({ points: row.points, before: row.before, after: row.after, balanceBasis: row.businessKey?.startsWith('shun-challenge:') ? '总资产（含冻结）' : '可用余额', businessKey: row.businessKey, growthTaskCode: row.growthTaskCode }),
     operator: operator('SYSTEM'),
     target: null,
     riskLevel: null,
     occurredAt: row.createdAt,
-  }))
+  })), ...escrow.map(row => event({
+    id: `SHUN_ESCROW:${row.id}`, userId: row.userId, category: 'REWARD', action: 'SHUN_ESCROW_' + row.kind,
+    summary: row.kind === 'HOLD' ? '顺大师 · 冻结挂号费（待结算）' : row.kind === 'RELEASE' ? '顺大师 · 解除冻结' : '顺大师 · 托管结算（资金变动见对应积分流水）',
+    source: 'ShunEscrowMovement', detail: detailOf({ stake: row.stake, availableBefore: row.availableBefore, availableAfter: row.availableAfter, heldBefore: row.heldBefore, heldAfter: row.heldAfter, netDelta: row.netDelta, challengeId: row.challengeId }),
+    operator: operator('SYSTEM'), target: null, riskLevel: null, occurredAt: row.createdAt,
+  }))]
 }
 
 async function loadContentEvents(options: OperationLoadOptions) {

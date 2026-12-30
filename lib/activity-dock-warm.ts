@@ -12,6 +12,11 @@ export type GrowthDockCache<T> = {
 export const buildGrowthDockCache = <T>(): GrowthDockCache<T> => ({
   overview:null,freshUntil:0,revision:0,pending:null,pendingReconcile:false,needsReconcile:false,scroll:{today:0,'new-life':0},
 })
+/** Invalidate both warm and already-in-flight snapshots before fresh reads. */
+export function invalidateGrowthDockCache<T>(cache: GrowthDockCache<T>) {
+  cache.freshUntil = 0
+  cache.revision++
+}
 export type DockListStamp = { freshUntil:number; inFlight:boolean; dirty:boolean }
 export const buildDockListStamp = ():DockListStamp => ({freshUntil:0,inFlight:false,dirty:false})
 export function canStartDockValidation(stamp:DockListStamp, force:boolean, now=Date.now()):boolean {
