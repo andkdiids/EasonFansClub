@@ -15,7 +15,7 @@ test('isolated MySQL protected corrections: compare-and-set, acquisition display
  const edition=await prisma.badgeSerialEdition.create({data:{badgeId:badge.id,enabled:true,kind:'LIMITED',total:4,digits:3,method:'SEQUENTIAL'}})
  await prisma.badgeSerialSlot.create({data:{badgeId:badge.id,serial:4,reservedAt:new Date()}})
  const times=[new Date('2026-01-01T01:00:00Z'),new Date('2026-01-02T01:00:00Z'),new Date('2026-01-03T01:00:00Z')]
- for(let i=0;i<3;i++) await prisma.$transaction(tx=>grantBadgeWithTransaction(tx,{userId:users[i+1].id,badgeId:badge.id,sourceType:'TEST',grantKey:tag+i,specifiedSerial:i+1,obtainedAt:times[i]}))
+ for(let i=0;i<3;i++) await prisma.$transaction(tx=>grantBadgeWithTransaction(tx,{userId:users[i+1].id,badgeId:badge.id,sourceType:'ADMIN',actorId:admin.id,availabilityMode:'ADMIN_MANUAL',grantKey:tag+i,specifiedSerial:i+1,obtainedAt:times[i]}))
  const old=await prisma.userBadge.findMany({where:{badgeId:badge.id},select:{id:true,userId:true,obtainedAt:true,awardedAt:true}})
  const cRow=old.find(r=>r.userId===c.id)!
  await prisma.userBadge.update({where:{id:cRow.id},data:{status:'REVOKED',revokedAt:new Date(),activeKey:null}})

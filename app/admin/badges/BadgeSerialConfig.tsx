@@ -102,13 +102,13 @@ export function BadgeSerialConfig({badgeId}:{badgeId?:string|null}){
   const toggleEnabled=async(enabled:boolean)=>{
     if(!snapshot?.edition||!endpoint){setDraft(current=>({...current,enabled}));return}
     if(saving)return
-    setSaving(true);setMessage('')
+    setDraft(current=>({...current,enabled}));setSaving(true);setMessage('')
     try{
       const response=await fetch(endpoint,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'SET_ENABLED',enabled,revision:snapshot.edition.updatedAt})})
       const data=await response.json().catch(()=>null);if(!response.ok)throw Error(data?.message||'编号开关保存失败')
       setDraft(current=>({...current,enabled}));setSnapshot(current=>current?.edition?{...current,edition:{...current.edition,enabled,updatedAt:data.revision}}:current)
       setMessage(enabled?'编号已启用':'编号已关闭，展览馆隐藏编号，历史发行记录保留');notifySerialChange()
-    }catch(error){setMessage(error instanceof Error?error.message:'编号开关保存失败');reload(n=>n+1)}finally{setSaving(false)}
+    }catch(error){setDraft(current=>({...current,enabled:snapshot.edition!.enabled}));setMessage(error instanceof Error?error.message:'编号开关保存失败');reload(n=>n+1)}finally{setSaving(false)}
   }
   const openEdit=(row:RecordView,action:SerialAction)=>{setEdit({row,action});setNewSerial('');setReason('');setTargetPreview(null);setMessage('')}
   const previewTarget=async()=>{
