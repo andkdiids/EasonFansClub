@@ -3,6 +3,8 @@ name: Post Draft Lifecycle MySQL
 on:
   pull_request:
     paths:
+      - app/api/admin/user-rewards/batch/route.ts
+      - lib/user-rewards.ts
       - lib/admin-gif-chunk-route.ts
       - lib/activity-gif-jobs.ts
       - lib/activity-gif-worker.ts
@@ -97,6 +99,7 @@ jobs:
           WEB_AUTH_READ_POOL_QA: '1'
           DAILY_MUTATION_ADMISSION_QA: '1'
           REJECTED_RECOVERY_REAL_HTTP_QA: '1'
+          USER_REWARD_BATCH_REAL_HTTP_QA: '1'
         run: |
           set -euo pipefail
           docker exec "$MYSQL_CONTAINER" mysql -uroot -pisolated-post-draft-ci -e "CREATE DATABASE ecfc_web_account_qa"
@@ -106,6 +109,7 @@ jobs:
           grep -F 'REAL_DAILY_BADGE_EVENT_ATOMIC_RETRY_RECOVERY_IDENTITY=PASS' "$RUNNER_TEMP/daily-action-badge-mysql-qa.log"
           grep -F 'REAL_CHECKIN_PROJECTION_RETRY_DELETION=PASS' "$RUNNER_TEMP/daily-action-badge-mysql-qa.log"
           pnpm exec tsx --test tests/web-account-app.mysql.browser.integration.ts | tee "$RUNNER_TEMP/real-daily-mutation-qa.log"
+          grep -F 'REAL_USER_REWARD_BATCH_HTTP_SECURITY=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
           grep -F 'REAL_DAILY_MUTATION_SHARED_ADMISSION_BUSY_NO_WRITES_RETRY_IDEMPOTENCY=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
           grep -F 'REAL_REJECTED_RECOVERY_EDITOR_NETWORK_REPLAY_ACCOUNT_ISOLATION=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"
           grep -F 'REAL_REJECTED_RECOVERY_NEW_REVIEW_NOTICE=PASS' "$RUNNER_TEMP/real-daily-mutation-qa.log"

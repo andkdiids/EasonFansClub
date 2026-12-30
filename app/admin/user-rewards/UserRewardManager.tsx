@@ -1,11 +1,11 @@
 'use client'
 
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Pagination } from '@/components/ui/Pagination'
 import { publicImageVariantUrl } from '@/lib/image-variants'
 import { profileImageUrl } from '@/lib/images'
-import { USER_REWARD_MAX_AMOUNT, USER_REWARD_PAGE_SIZE } from '@/lib/user-reward-constants'
+import { USER_REWARD_BATCH_LIMIT, USER_REWARD_MAX_AMOUNT, USER_REWARD_PAGE_SIZE } from '@/lib/user-reward-constants'
 import { createUUID } from '@/lib/utils/uuid'
 import { adminUserMatchLabels, type AdminUserSearchMatch } from '@/lib/admin-user-search'
 
@@ -48,8 +48,9 @@ type HistoryPayload = {
   totalPages: number
 }
 
+type RewardRecipient = Pick<RewardUser, 'id' | 'uid' | 'username' | 'displayName'>
 type RewardDraft = {
-  user: RewardUser
+  users: RewardRecipient[]
   experienceAmount: number
   registrationFeeAmount: number
   reason: string
@@ -64,7 +65,7 @@ function formatTime(value: string) {
 }
 
 function createTransactionId() {
-  return `user-reward-${createUUID()}`
+  return createUUID()
 }
 
 function readAmount(value: string, label: string) {
@@ -102,12 +103,12 @@ function SearchMatchText({ value, query, exact = false }: { value: string; query
   return <>{value.slice(0, index)}<mark className={marker}>{value.slice(index, index + query.length)}</mark>{value.slice(index + query.length)}</>
 }
 
-export function UserRewardManager({ initialHistory, operators }: { initialHistory: HistoryPayload; operators: Operator[] }) {
+export function UserRewardManager({ initialHistory, operators, operatorId }: { initialHistory: HistoryPayload; operators: Operator[]; operatorId: string }) {
   const [query, setQuery] = useState('')
   const [searchedQuery, setSearchedQuery] = useState('')
   const searchGeneration = useRef(0)
   const [searchResults, setSearchResults] = useState<RewardUser[]>([])
-  const [selectedUser, setSelectedUser] = useState<RewardUser | null>(null)
+  const [selectedUsers, setSelectedUsers] = useState<RewardUser[]>([])
   const [searching, setSearching] = useState(false)
   const [experienceAmount, setExperienceAmount] = useState('0')
   const [registrationFeeAmount, setRegistrationFeeAmount] = useState('0')
@@ -115,6 +116,10 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
   const [confirmDraft, setConfirmDraft] = useState<RewardDraft | null>(null)
   const [transactionId, setTransactionId] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const submitLock = useRef(false)
+  const [attempted, setAttempted] = useState(false)
+  const [confirmVisible, setConfirmVisible] = useState(true)
+  const pendingKey = 'ecfc:user-reward-batch:' + operatorId
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [history, setHistory] = useState(initialHistory.items)
@@ -133,7 +138,6 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
     setSearching(false)
     setSearchedQuery('')
     setSearchResults([])
-    setSelectedUser(null)
     setError('')
   }
 
@@ -160,22 +164,57 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
     }
   }
 
-  function selectUser(user: RewardUser) {
-    searchGeneration.current++
-    setSearchedQuery('')
-    setSelectedUser(user)
-    setQuery('')
-    setSearchResults([])
+  // Pending submission metadata is scoped to the actual server-rendered
+  // operator. Never store email, phone or other unrelated search details.
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(pendingKey)
+      if (!raw) return
+      const persisted = JSON.parse(raw) as { transactionId?: unknown; operatorId?: unknown; draft?: RewardDraft }
+      const draft = persisted.draft
+      if (persisted.operatorId !== operatorId || typeof persisted.transactionId !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(persisted.transactionId) ||
+          !draft || !Array.isArray(draft.users) || !draft.users.length || draft.users.length > USER_REWARD_BATCH_LIMIT ||
+          !draft.users.every(u => typeof u.id === 'string' && typeof u.uid === 'number' && typeof u.displayName === 'string' && typeof u.username === 'string') ||
+          !Number.isSafeInteger(draft.experienceAmount) || !Number.isSafeInteger(draft.registrationFeeAmount) || typeof draft.reason !== 'string') return
+      setTransactionId(persisted.transactionId)
+      setConfirmDraft(draft)
+      setConfirmVisible(true)
+      setAttempted(true)
+      setError('上次奖励结果尚待确认，请使用原批次重试。')
+    } catch { /* absent or unreadable storage is never treated as a committed reward */ }
+  }, [operatorId, pendingKey])
+
+  function toggleUser(user: RewardUser) {
     setMessage('')
+    setError('')
+    if (selectedUsers.some(item => item.id === user.id)) {
+      setSelectedUsers(current => current.filter(item => item.id !== user.id))
+    } else if (selectedUsers.length < USER_REWARD_BATCH_LIMIT) {
+      setSelectedUsers(current => current.some(item => item.id === user.id) || current.length >= USER_REWARD_BATCH_LIMIT ? current : [...current, user])
+    } else setError('单批最多选择 '+USER_REWARD_BATCH_LIMIT+' 位用户')
+  }
+
+  function toggleSearchResults() {
+    const resultIds = new Set(searchResults.map(user => user.id))
+    const selectedIds = new Set(selectedUsers.map(user => user.id))
+    if (searchResults.every(user => selectedIds.has(user.id))) {
+      setSelectedUsers(current => current.filter(user => !resultIds.has(user.id)))
+    } else {
+      const next = [...selectedUsers, ...searchResults.filter(user => !selectedIds.has(user.id))]
+      if (next.length > USER_REWARD_BATCH_LIMIT) { setError('单批最多选择 '+USER_REWARD_BATCH_LIMIT+' 位用户，请减少名单'); return }
+      setSelectedUsers(next)
+    }
     setError('')
   }
 
   function openConfirm(event: FormEvent) {
     event.preventDefault()
+    if (confirmDraft && attempted) { setConfirmVisible(true); return }
     setMessage('')
     setError('')
-    if (!selectedUser) {
-      setError('请先搜索并选择用户')
+    if (!selectedUsers.length) {
+      setError('请先搜索并勾选用户')
       return
     }
     try {
@@ -185,8 +224,10 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
       if (!nextReason) throw new Error('奖励说明不能为空')
       if (nextExperience === 0 && nextRegistrationFee === 0) throw new Error('经验值和挂号费至少需要填写一项')
       setTransactionId(createTransactionId())
+      setConfirmVisible(true)
+      setAttempted(false)
       setConfirmDraft({
-        user: selectedUser,
+        users: selectedUsers.map(({ id, uid, username, displayName }) => ({ id, uid, username, displayName })),
         experienceAmount: nextExperience,
         registrationFeeAmount: nextRegistrationFee,
         reason: nextReason,
@@ -195,7 +236,6 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
       setError(validationError instanceof Error ? validationError.message : '请检查奖励填写内容')
     }
   }
-
   async function loadHistory(nextPage = historyPage) {
     setHistoryLoading(true)
     setError('')
@@ -225,55 +265,72 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
   }
 
   async function submitReward() {
-    if (!confirmDraft || submitting) return
+    if (!confirmDraft || submitLock.current || !transactionId) return
+    submitLock.current = true
     setSubmitting(true)
     setError('')
     try {
-      const response = await fetch('/api/admin/user-rewards', {
+      // Refuse to send when the original request cannot safely survive refresh.
+      window.sessionStorage.setItem(pendingKey, JSON.stringify({ transactionId, operatorId, draft: confirmDraft }))
+      setAttempted(true)
+      const response = await fetch('/api/admin/user-rewards/batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          transactionId,
-          userId: confirmDraft.user.id,
+          batchId: transactionId, expectedOperatorId: operatorId,
+          userIds: confirmDraft.users.map(user => user.id),
           experienceAmount: confirmDraft.experienceAmount,
           registrationFeeAmount: confirmDraft.registrationFeeAmount,
           reason: confirmDraft.reason,
         }),
       })
-      const data = await response.json().catch(() => null) as { message?: string; user?: RewardUser } | null
-      if (!response.ok) throw new Error(data?.message || '奖励发放失败')
-      if (data?.user) setSelectedUser(data.user)
+      const data = await response.json().catch(() => null) as {
+        ok?: boolean; message?: string; code?: string; batchId?: string; count?: number;
+        rewards?: Array<{ userId: string; experienceAmount: number; registrationFeeAmount: number }>
+      } | null
+      if (!response.ok) {
+        if ([400,404].includes(response.status) && ['INVALID_AMOUNT','INVALID_USER','INVALID_TRANSACTION_ID','REASON_REQUIRED','INVALID_REASON','REWARD_REQUIRED','USER_NOT_FOUND','BALANCE_OVERFLOW'].includes(data?.code || '')) {
+          // These explicit validation/atomic rollback responses did not commit.
+          window.sessionStorage.removeItem(pendingKey)
+          setAttempted(false)
+        }
+        throw new Error(data?.message || '奖励结果暂未确认，请使用原批次重试')
+      }
+      const expectedIds = new Set(confirmDraft.users.map(user => user.id))
+      if (!data?.ok || data.batchId !== transactionId || data.count !== expectedIds.size || !Array.isArray(data.rewards) ||
+          data.rewards.length !== expectedIds.size || new Set(data.rewards.map(row => row.userId)).size !== expectedIds.size ||
+          !data.rewards.every(row => expectedIds.has(row.userId) && row.experienceAmount === confirmDraft.experienceAmount && row.registrationFeeAmount === confirmDraft.registrationFeeAmount)) {
+        throw new Error('批次回执暂未确认，请使用原批次重试')
+      }
+      window.sessionStorage.removeItem(pendingKey)
+      setAttempted(false)
       setConfirmDraft(null)
       setTransactionId('')
+      setSelectedUsers([])
       setExperienceAmount('0')
       setRegistrationFeeAmount('0')
       setReason('')
-      setMessage(data?.message || '奖励发放成功')
-      await loadHistory(historyPage)
+      setMessage('奖励发放成功，共 '+data.count+' 位用户')
+      await loadHistory(1)
     } catch (submitError) {
-      // Keep the same transactionId and draft in the dialog so a network
-      // retry is idempotent instead of creating a new reward.
-      setError(submitError instanceof Error ? submitError.message : '奖励发放失败')
+      setError(submitError instanceof Error ? submitError.message : '奖励结果暂未确认，请使用原批次重试')
     } finally {
+      submitLock.current = false
       setSubmitting(false)
     }
   }
 
   const confirmationText = confirmDraft
     ? [
-        `用户：${confirmDraft.user.displayName}`,
-        `内部账号：${confirmDraft.user.username}`,
-        `用户 ID：${confirmDraft.user.id}`,
-        `UID：${formatUid(confirmDraft.user.uid)}`,
+        '已选择 '+confirmDraft.users.length+' 位用户',
+        '每人获得：'+rewardLines(confirmDraft).join(' · '),
+        '合计经验值：'+(confirmDraft.experienceAmount * confirmDraft.users.length).toLocaleString('zh-CN'),
+        '合计挂号费：'+(confirmDraft.registrationFeeAmount * confirmDraft.users.length).toLocaleString('zh-CN'),
         '',
-        '获得奖励：',
-        ...rewardLines(confirmDraft),
-        '',
-        `奖励说明：${confirmDraft.reason}`,
-        error ? `\n${error}` : '',
-      ].join('\n')
+        '奖励说明：'+confirmDraft.reason,
+        attempted ? '如结果未确认，请保留原批次重试。' : '',
+      ].filter(Boolean).join('\n')
     : ''
-
   return (
     <div className="space-y-5">
       <section className="rounded-[28px] border border-sky-100 bg-white/85 p-6 shadow-sm sm:p-8">
@@ -285,13 +342,19 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
       </section>
 
       {message ? <p className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-700">{message}</p> : null}
-      {error && !confirmDraft ? <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
+      {error && (!confirmDraft || !confirmVisible) ? <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-black text-red-600">{error}</p> : null}
 
+      {confirmDraft && attempted && !confirmVisible ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">
+          <span>上次奖励结果待确认。确认原批次之前不会发送新批次。</span>
+          <button type="button" className="rounded border border-amber-300 bg-white px-3 py-2" onClick={() => setConfirmVisible(true)}>继续确认原批次</button>
+        </div>
+      ) : null}
       <section className="rounded-[24px] border border-sky-100 bg-white/88 p-5 shadow-sm sm:p-6">
         <div>
           <p className="text-xs font-black uppercase tracking-[0.16em] text-brand-700">Step 1</p>
-          <h2 className="mt-1 text-2xl font-black text-brand-950">搜索并确认用户</h2>
-          <p className="mt-2 text-sm font-bold text-slate-500">支持昵称、登录账号、用户 ID、UID、手机号和邮箱。</p>
+          <h2 className="mt-1 text-2xl font-black text-brand-950">搜索并勾选用户</h2>
+          <p className="mt-2 text-sm font-bold text-slate-500">支持昵称、登录账号、用户 ID、UID、手机号和邮箱。更换关键词时，已选用户会保留。</p>
         </div>
         <form onSubmit={searchUsers} className="mt-4 flex flex-col gap-2 sm:flex-row">
           <input
@@ -307,8 +370,9 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
 
         {searchResults.length ? (
           <div className="mt-4 grid gap-2">
+            <div className="flex items-center justify-between gap-2 text-sm font-bold text-slate-600"><span>搜索结果 {searchResults.length} 人</span><button type="button" onClick={toggleSearchResults} className="rounded border border-sky-200 px-3 py-2 text-brand-700">{searchResults.every(user => selectedUsers.some(item => item.id === user.id)) ? '取消全选' : '全选当前结果'}</button></div>
             {searchResults.map((user) => (
-              <button key={user.id} type="button" onClick={() => selectUser(user)} className="flex w-full items-center gap-3 rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-left transition hover:border-sky-300 hover:bg-sky-50">
+              <label key={user.id} className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-left transition hover:border-sky-300 hover:bg-sky-50"><input type="checkbox" aria-label={'勾选 '+user.displayName+' UID '+formatUid(user.uid)} checked={selectedUsers.some(item => item.id === user.id)} onChange={() => toggleUser(user)} className="size-5 shrink-0 accent-brand-700" />
                 <Avatar user={user} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-black text-brand-950">
@@ -323,26 +387,24 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
                   {user.searchMatch ? <span data-admin-user-match={user.searchMatch.field} className="mt-1 inline-flex rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">{user.searchMatch.mode === 'EXACT' ? '精确' : user.searchMatch.mode === 'PREFIX' ? '开头' : '包含'}匹配：{adminUserMatchLabels[user.searchMatch.field]}</span> : null}
                 </span>
                 <span className="hidden shrink-0 text-right text-xs font-black text-slate-500 sm:block">经验 {user.experience}<br />挂号费 {user.points}</span>
-              </button>
+              </label>
             ))}
           </div>
         ) : searchedQuery && !searching ? <p className="mt-4 rounded-xl bg-sky-50 p-4 text-sm font-bold text-slate-500">没有找到匹配的有效用户。</p> : null}
 
-        {selectedUser ? (
-          <div className="mt-5 rounded-2xl border border-brand-200 bg-brand-50/55 p-4">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              <Avatar user={selectedUser} size="size-16" />
-              <div className="min-w-0 flex-1">
-                <p className="text-xl font-black text-brand-950">{selectedUser.displayName}</p>
-                <p className="mt-1 text-xs font-bold text-slate-500">内部账号：{selectedUser.username} · 用户 ID：{selectedUser.id} · UID {formatUid(selectedUser.uid)}</p>
-                <p className="mt-1 text-xs font-bold text-slate-500">{selectedUser.phone || '未绑定手机'} · {selectedUser.email || '未绑定邮箱'}</p>
-              </div>
-              <button type="button" onClick={() => setSelectedUser(null)} className="min-h-10 rounded-full border border-sky-200 bg-white px-4 text-sm font-black text-brand-700">重新选择</button>
+        {selectedUsers.length ? (
+          <div className="mt-5 rounded-xl border border-brand-200 bg-brand-50/55 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-black text-brand-950">已勾选 {selectedUsers.length}/{USER_REWARD_BATCH_LIMIT} 人</p>
+              <button type="button" onClick={() => setSelectedUsers([])} className="rounded border border-sky-200 bg-white px-3 py-2 text-xs font-bold text-brand-700">清空名单</button>
             </div>
-            <dl className="mt-4 grid gap-2 sm:grid-cols-2">
-              <div className="rounded-xl bg-white/80 p-3"><dt className="text-xs font-black text-slate-500">当前经验值</dt><dd className="mt-1 text-2xl font-black text-brand-950">{selectedUser.experience}</dd></div>
-              <div className="rounded-xl bg-white/80 p-3"><dt className="text-xs font-black text-slate-500">当前挂号费</dt><dd className="mt-1 text-2xl font-black text-brand-950">{selectedUser.points}</dd></div>
-            </dl>
+            <div className="mt-2 grid max-h-64 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              {selectedUsers.map(user => <div key={user.id} className="flex min-w-0 items-center gap-2 rounded border border-sky-100 bg-white px-2 py-2">
+                <Avatar user={user} size="size-8" />
+                <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{user.displayName}</p><p className="truncate text-xs text-slate-500">UID {formatUid(user.uid)} · {user.username}</p></div>
+                <button type="button" onClick={() => toggleUser(user)} aria-label={'移除 '+user.displayName+' UID '+formatUid(user.uid)} className="shrink-0 rounded px-2 py-1 text-sm font-black text-slate-500">×</button>
+              </div>)}
+            </div>
           </div>
         ) : null}
       </section>
@@ -370,7 +432,7 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
           </label>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sky-100 pt-4">
             <p className="text-xs font-bold text-slate-500">经验值和挂号费可以单独或同时奖励，但不能同时为 0。</p>
-            <button type="submit" disabled={!selectedUser || submitting} className="min-h-11 rounded-xl bg-brand-950 px-5 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50">发放奖励</button>
+            <button type="submit" disabled={!selectedUsers.length || submitting || Boolean(confirmDraft)} className="min-h-11 rounded-xl bg-brand-950 px-5 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-50">发放奖励（{selectedUsers.length} 人）</button>
           </div>
         </form>
       </section>
@@ -403,21 +465,26 @@ export function UserRewardManager({ initialHistory, operators }: { initialHistor
       </section>
 
       <ConfirmDialog
-        open={Boolean(confirmDraft)}
+        open={Boolean(confirmDraft) && confirmVisible}
         title="确认发放奖励？"
         description={confirmationText}
-        confirmLabel="确认发放"
-        cancelLabel="取消"
+        error={error}
+        confirmLabel={attempted ? '确认原批次' : '确认发放'}
+        cancelLabel={attempted ? '稍后确认' : '取消'}
         loading={submitting}
         onConfirm={() => void submitReward()}
         onCancel={() => {
-          if (!submitting) {
+          if (submitting) return
+          if (attempted) { setConfirmVisible(false); return }
+          {
             setConfirmDraft(null)
             setTransactionId('')
             setError('')
           }
         }}
-      />
+      >
+        <div className="mt-3 max-h-36 overflow-y-auto border border-sky-100 p-2 text-xs text-slate-600">{confirmDraft?.users.map(user => <p key={user.id} className="truncate py-1">{user.displayName} · UID {formatUid(user.uid)} · {user.username}</p>)}</div>
+      </ConfirmDialog>
     </div>
   )
 }

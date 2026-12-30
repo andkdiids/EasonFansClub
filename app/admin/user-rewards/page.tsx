@@ -9,7 +9,7 @@ import { UserRewardManager } from './UserRewardManager'
 export const dynamic = 'force-dynamic'
 
 export default async function AdminUserRewardsPage() {
-  await requireAdminPage('/admin/user-rewards', USER_REWARD_PERMISSION)
+  const operator = await requireAdminPage('/admin/user-rewards', USER_REWARD_PERMISSION)
   const [history, operators] = await Promise.all([
     listUserRewards({ page: 1 }),
     listUserRewardOperators(),
@@ -17,7 +17,7 @@ export default async function AdminUserRewardsPage() {
 
   return (
     <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-5 sm:py-8">
-      <UserRewardManager initialHistory={history} operators={operators} />
+      <UserRewardManager key={operator.id} operatorId={operator.id} initialHistory={history} operators={operators} />
     </main>
   )
 }

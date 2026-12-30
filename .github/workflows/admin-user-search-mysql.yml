@@ -6,6 +6,11 @@ on:
       - 'prisma/schema.prisma'
       - 'lib/admin-user-search*.ts'
       - 'lib/user-rewards.ts'
+      - 'lib/user-reward-constants.ts'
+      - 'app/api/admin/user-rewards/batch/route.ts'
+      - 'tests/user-rewards-batch-mysql.test.ts'
+      - 'tests/user-rewards-batch-browser.test.ts'
+      - 'app/admin/user-rewards/UserRewardManager.tsx'
       - 'lib/badge-service.ts'
       - 'app/api/admin/users/route.ts'
       - 'tests/admin-user-search-relevance-mysql.test.ts'
@@ -49,3 +54,9 @@ jobs:
           pnpm exec prisma db push --skip-generate
       - name: Verify database rank, paging, and existing filter scopes
         run: pnpm exec tsx --test tests/admin-user-search-relevance-mysql.test.ts
+      - name: Verify atomic bulk reward transactions and ledger consistency
+        run: pnpm exec tsx --test tests/user-rewards-batch-mysql.test.ts
+      - name: Verify real bulk reward manager desktop and mobile
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          USER_REWARD_BATCH_BROWSER_QA=1 pnpm exec tsx --test tests/user-rewards-batch-browser.test.ts
