@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import test from 'node:test'
@@ -114,7 +114,16 @@ test('isolated MySQL leases one worker, rejects stale completion and keeps sourc
     const grantFlag = process.env.BADGE_GIF_DETAIL_ENABLED
     try {
       process.env.BADGE_GIF_DETAIL_ENABLED='1'
-      const request = new Request('http://localhost/api/badges/'+oldBadge.id+'/motion')
+      // The public motion resource was already session-gated at middleware.
+      // Authenticate the direct route fixture using the real mobile session guard too.
+      process.env.MOBILE_ACCESS_TOKEN_SECRET=randomBytes(48).toString('hex')
+      process.env.JWT_SECRET=randomBytes(48).toString('hex')
+      const {createMobileAccessToken}=await import('../lib/mobile-auth')
+      const {setBetaAccessRequired}=await import('../lib/mobile-beta');await setBetaAccessRequired(false)
+      const viewer=await prisma.user.create({data:{username:'gif-qa-viewer',usernameNormalized:'gif-qa-viewer',nickname:'gif-qa-viewer',passwordHash:'fixture-only',status:'ACTIVE',role:'USER',Profile:{create:{displayName:'gif-qa-viewer'}}}})
+      const session=await prisma.mobileAuthSession.create({data:{userId:viewer.id,refreshTokenHash:randomBytes(32).toString('hex'),expiresAt:new Date(Date.now()+900_000)}})
+      const token=await createMobileAccessToken(viewer.id,session.id)
+      const request = new Request('http://localhost/api/badges/'+oldBadge.id+'/motion',{headers:{Authorization:'Bearer '+token}})
       const context = { params:Promise.resolve({badgeId: oldBadge.id}) }
       assert.equal((await motionGrant(request,context)).status,404)
       await prisma.badge.update({where:{id:oldBadge.id},data:{visibility:'PUBLIC'}})

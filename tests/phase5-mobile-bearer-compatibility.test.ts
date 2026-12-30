@@ -84,7 +84,8 @@ test('approved methods and paths are explicitly allowlisted, including audio HEA
   assert.match(middleware, /request\.method === 'HEAD'/)
   assert.match(middleware, /sessions\\\/\[\^\/\]\+\\\/audio/)
   assert.doesNotMatch(middleware, /pathname === '\/api\/checkin\/message'/)
-  assert.doesNotMatch(middleware, /pathname === '\/api\/checkin\/messages'/)
+  assert.match(middleware, /pathname === '\/api\/checkin\/messages'/)
+  assert.match(middleware, /pathname === '\/api\/entertainment\/daily-draw\/distribution'/)
 })
 
 test('Cookie mutation origin checks remain in place and native requests are not treated as browser CSRF', () => {

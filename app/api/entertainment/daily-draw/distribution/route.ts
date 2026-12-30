@@ -4,7 +4,7 @@ import { getDailyPrescriptionDistribution } from '@/lib/daily-prescription-distr
 import { withDbTimeout } from '@/lib/db-timeout'
 
 export const dynamic='force-dynamic'
-const headers={'Cache-Control':'private, no-store'}
+const headers={'Cache-Control':'private, no-store',Vary:'Cookie, Authorization'}
 export async function GET(request:Request){
   try{
     const guard=await requireRequestUser(request)

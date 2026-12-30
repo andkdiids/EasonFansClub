@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
 import { formatBeijingDate, parseBeijingDate, startOfLocalDay } from '@/lib/checkin'
 import { getCheckInMessagesPage, type CheckInMessageSort } from '@/lib/checkin-messages'
 import { CHECK_IN_DESKTOP_MESSAGE_PAGE_SIZE, CHECK_IN_MESSAGE_PAGE_SIZE } from '@/lib/checkin-pagination'
 import { withDbTimeout } from '@/lib/db-timeout'
 import { getFriendFollowedIds, getFriendIds } from '@/lib/friends'
-import { unauthenticatedResponse } from '@/lib/security'
+import { requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,10 +21,9 @@ function parseRequestedDate(value: string | null) {
 }
 
 export async function GET(request: Request) {
-  const user = await getCurrentUser()
-  if (!user) {
-    return unauthenticatedResponse()
-  }
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const user = guard.user
 
   const url = new URL(request.url)
   const selectedDate = parseRequestedDate(url.searchParams.get('date'))
@@ -71,7 +69,7 @@ export async function GET(request: Request) {
         pagination: messagePage.pagination,
         ...messagePage.pagination,
       },
-      { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' } },
+      { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } },
     )
   } catch (error) {
     console.error(

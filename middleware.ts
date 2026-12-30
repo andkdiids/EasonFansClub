@@ -265,9 +265,11 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/users/me/e-center-preferences'
       || pathname === '/api/checkin'
       || pathname === '/api/checkin/history'
+      || pathname === '/api/checkin/messages'
       || /^\/api\/checkin\/history\/[^/]+$/.test(pathname)
       || pathname === '/api/entertainment/daily-draw'
       || pathname === '/api/entertainment/daily-draw/history'
+      || pathname === '/api/entertainment/daily-draw/distribution'
       || pathname === '/api/points/today'
       || pathname === '/api/points/history'
       || pathname === '/api/entertainment/guess-song/sessions'
@@ -281,6 +283,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/users/me/badges'
       || /^\/api\/users\/me\/badges\/[^/]+$/.test(pathname)
       || /^\/api\/badge-series\/[^/]+$/.test(pathname)
+      || /^\/api\/badges\/[a-zA-Z0-9_-]{1,191}\/motion$/.test(pathname)
       || /^\/api\/posts\/[^/]+$/.test(pathname)
       || /^\/api\/posts\/[^/]+\/replies$/.test(pathname)
       || /^\/api\/posts\/[^/]+\/like$/.test(pathname)
