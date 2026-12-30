@@ -12,7 +12,7 @@ const id = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const cache = 'private, no-store, max-age=0'
 
 function notFound() {
-  return NextResponse.json({message: '视频不可访问'}, {status: 404, headers: {'Cache-Control': cache}})
+  return NextResponse.json({message: '视频不可访问'}, {status: 404, headers: {'Cache-Control': cache, Vary: 'Cookie, Authorization'}})
 }
 
 export async function deliverWebPostVideo(request: Request, assetId: string, kind: 'video' | 'cover',
@@ -49,7 +49,7 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
   const requestRange = kind === 'video' ? request.headers.get('range') : null
   const range = requestRange ? resolveByteRange(requestRange, total) : null
   if (requestRange && !range) return new Response(null, {status: 416, headers: {
-    'Cache-Control': cache, 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes */' + total,
+    'Cache-Control': cache, Vary: 'Cookie, Authorization', 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes */' + total,
   }})
   const length = range ? range.end - range.start + 1 : total
   try {
@@ -62,7 +62,7 @@ export async function deliverWebPostVideo(request: Request, assetId: string, kin
       object.destroy()
       return notFound()
     }
-    const headers = new Headers({'Cache-Control': cache, 'Content-Type': mime,
+    const headers = new Headers({'Cache-Control': cache, Vary: 'Cookie, Authorization', 'Content-Type': mime,
       'Content-Length': String(bytes), 'X-Content-Type-Options': 'nosniff'})
     if (kind === 'video') headers.set('Accept-Ranges', 'bytes')
     if (contentRange) headers.set('Content-Range', contentRange)

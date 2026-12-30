@@ -242,6 +242,9 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
     /^\/api\/clinic(?:\/(?:records|me|reports|daily-report|[a-z0-9]{1,40}(?:\/(?:aspirin|consultations))?|consultations\/[a-z0-9]{1,40}(?:\/(?:aspirin|mouthpiece))?))?$/.test(pathname)) return true
   if (pathname === '/api/redemption-codes/packets' && ['GET', 'POST'].includes(request.method)) return true
   if (pathname === '/api/media/live-photo' && ['GET', 'POST'].includes(request.method)) return true
+  // Only the existing owner-scoped upload-session endpoint is admitted.
+  if (pathname === '/api/media/post-video/upload' && ['GET', 'POST'].includes(request.method)) return true
+  if (request.method === 'GET' && /^\/api\/media\/post-video\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:cover|video)$/.test(pathname)) return true
   if (/^\/api\/media\/live-photo\/[a-zA-Z0-9_-]{8,64}$/.test(pathname) && ['GET', 'DELETE'].includes(request.method)) return true
   if (/^\/api\/media\/live-photo\/[a-zA-Z0-9_-]{8,64}\/cancel$/.test(pathname) && request.method === 'POST') return true
   if (request.method === 'GET' && /^\/api\/shun-master\/(?:status|config|records|items|item-history|target-friends)$/.test(pathname)) return true

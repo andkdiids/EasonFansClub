@@ -5,6 +5,7 @@ on:
       - 'middleware.ts'
       - 'app/api/profile/view-history/**'
       - 'app/api/posts/**/route.ts'
+      - 'app/api/media/post-video/upload/route.ts'
       - 'lib/post-browse-*.ts'
       - 'lib/recent-activity.ts'
       - 'prisma/schema.prisma'
