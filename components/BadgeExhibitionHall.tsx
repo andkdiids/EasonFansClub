@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { BadgeDetailDialog } from '@/components/BadgeCollectionPanel'
 import { BadgeMuseumPreview } from '@/components/BadgeMuseumPreview'
 import { getMuseumFoilMask } from '@/lib/badge-museum-foil-registry'
@@ -101,7 +102,14 @@ function useOccludedMuseumCards(wallRef: RefObject<HTMLDivElement | null>, selec
 }
 
 export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = false, equipmentOwner, publicCollection = false }: Props) {
+  const router = useRouter()
   const ownerUid = equipmentOwner?.uid
+  useEffect(()=>{
+    const refresh=()=>router.refresh?.()
+    const changed=(event:StorageEvent)=>{if(event.key==='ecfc-badge-serial-update')refresh()}
+    window.addEventListener('storage',changed);window.addEventListener('eason-badge-serial-updated',refresh)
+    return()=>{window.removeEventListener('storage',changed);window.removeEventListener('eason-badge-serial-updated',refresh)}
+  },[router])
   const [equippedIds, setEquippedIds] = useState<Set<string> | null>(null)
   const [equipmentError, setEquipmentError] = useState<{ id: string; message: string } | null>(null)
   const [equipmentBusy, setEquipmentBusy] = useState(false)
@@ -293,7 +301,7 @@ export function BadgeExhibitionHall({ gallery: initialGallery, previewOnly = fal
         </section>
       })}</div> : <MuseumEmptyState />}
 
-      {selected ? <BadgeDetailDialog badge={selected} museumPreview={selected.status !== 'HIDDEN' && !selected.isGrayed && selected.imageUrl ? <BadgeMuseumPreview key={selected.id} name={selected.name} imageUrl={selected.imageUrl} maskUrl={getMuseumFoilMask(selected.imageUrl)} serialEdition={selected.serialEdition} motionBadgeId={selected.hasMotion ? selected.id : undefined} detailMotion /> : undefined} tierItems={selectedTierItems} onClose={closeBadge} canEquip={Boolean(equipmentOwner) && !previewOnly && gallery.isAuthenticated && isEquipable(selected)} canTrack={gallery.isAuthenticated && canTrackBadgeView(selected)} refreshProgress={gallery.isAuthenticated} onEquip={() => void changeEquipment(selected, true)} onUnequip={() => void changeEquipment(selected, false)} busy={equipmentBusy} equipmentError={equipmentError?.id === selected.id ? equipmentError.message : undefined} /> : null}
+      {selected ? <BadgeDetailDialog badge={selected} museumPreview={selected.status !== 'HIDDEN' && !selected.isGrayed && selected.imageUrl ? (current)=>current.status!=='HIDDEN'&&!current.isGrayed&&current.imageUrl?<BadgeMuseumPreview key={current.id} name={current.name} imageUrl={current.imageUrl} maskUrl={getMuseumFoilMask(current.imageUrl)} serialEdition={current.serialEdition} motionBadgeId={current.hasMotion ? current.id : undefined} detailMotion />:null : undefined} tierItems={selectedTierItems} onClose={closeBadge} canEquip={Boolean(equipmentOwner) && !previewOnly && gallery.isAuthenticated && isEquipable(selected)} canTrack={gallery.isAuthenticated && canTrackBadgeView(selected)} refreshProgress={gallery.isAuthenticated} onEquip={() => void changeEquipment(selected, true)} onUnequip={() => void changeEquipment(selected, false)} busy={equipmentBusy} equipmentError={equipmentError?.id === selected.id ? equipmentError.message : undefined} /> : null}
     </section>
   )
 }

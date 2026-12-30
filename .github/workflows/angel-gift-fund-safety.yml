@@ -5,6 +5,7 @@ on:
       - 'lib/pharmacy.ts'
       - 'lib/badge-service.ts'
       - 'lib/badge-serial*.ts'
+      - 'tests/badge-serial-admin.mysql.integration.ts'
       - 'app/api/angel-gift/**'
       - 'tests/angel-gift-draw-http.mysql.integration.ts'
       - '.github/workflows/angel-gift-fund-safety.yml'
@@ -44,3 +45,5 @@ jobs:
       - run: pnpm exec prisma generate
       - name: Real HTTP draw, final serial, receipt and identity isolation
         run: pnpm exec tsx --test tests/angel-gift-draw-http.mysql.integration.ts
+      - name: Isolated serial correction and original acquisition evidence
+        run: pnpm exec tsx --test tests/badge-serial-admin.mysql.integration.ts
