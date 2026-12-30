@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requireUser } from '@/lib/security'
+import { requireRequestUser } from '@/lib/security'
 
 type RouteContext = { params: Promise<{ postId: string }> }
 
 export async function PATCH(request: Request, context: RouteContext) {
-  const guard = await requireUser()
+  const guard = await requireRequestUser(request)
   if (!guard.user) return guard.response
   const { postId } = await context.params
   const body = await request.json().catch(() => null) as { groupId?: unknown } | null
@@ -28,5 +28,5 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (result.kind === 'not-found') return NextResponse.json({ message: '帖子不存在或已经被删除' }, { status: 404 })
   if (result.kind === 'forbidden') return NextResponse.json({ message: '只能整理自己发布的帖子' }, { status: 403 })
   if (result.kind === 'invalid-group') return NextResponse.json({ message: '只能使用自己的个人分组' }, { status: 403 })
-  return NextResponse.json({ ok: true, userPostGroupId: result.updated.userPostGroupId }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
+  return NextResponse.json({ ok: true, userPostGroupId: result.updated.userPostGroupId }, { headers: { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' } })
 }
