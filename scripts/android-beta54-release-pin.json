@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.54",
+  "versionCode": 67,
+  "mobileCommit": "139c17f8eb24d899c89477fd36b607a4eb498505",
+  "builtSource": "139c17f8eb24d899c89477fd36b607a4eb498505",
+  "sha256": "AC3BC876BF9688DB60528AD6A35B1655930A17D64F70132F4B0564FE2248DE1B",
+  "size": 189053833,
+  "sourceFile": "ECFC-1.0.0-beta.54-integrated-native-139c17f.apk",
+  "releaseNotes": [
+    "天使的礼物：优化执药卡池、动画与等待过程",
+    "新增今日、歌·頌、沙龙原生体验",
+    "每日挂号与处方独立页面、挂号费流水筛选、口令红包优化",
+    "好友快速索引、私信分享与头像框特效、跳蚤市场",
+    "通知中心精准定位、医务部、评论布局和图片显示优化；恢复帖子浏览历史与账号隔离",
+    "Beta.54 内测版本"
+  ],
+  "rollback": {
+    "sha256": "A4A5918B4E9943F7B8080A58794324A4C35400C09DE6188560F405C589EF5FB1",
+    "size": 188181385,
+    "versionCode": 66,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.53-internal-code66-6867b532fcb055c570245764be7f2c7e177635f1-run52617618734-attempt1.apk"
+  }
+}
