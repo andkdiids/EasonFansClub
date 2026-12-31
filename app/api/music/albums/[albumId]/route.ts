@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import { musicFullPlaybackHint } from '@/lib/music-playback'
+import { getFullPlaybackSongIds } from '@/lib/music-playback-eligibility'
 import { getEasMusicAlbumLikeState, getEasMusicSongLikeStates } from '@/lib/easmusic-likes'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
@@ -30,9 +32,10 @@ export async function GET(request: Request, { params }: Context) {
   if (!album) return NextResponse.json({ message: '专辑不存在或暂未公开' }, { status: 404 })
   const auth = await resolveRequestAuth(request)
   if (auth.response) return auth.response
-  const [albumLike, songLikes] = await Promise.all([
+  const [albumLike, songLikes, fullIds] = await Promise.all([
     getEasMusicAlbumLikeState(album.id, auth.user?.id),
     getEasMusicSongLikeStates(album.MusicSong.map((song) => song.id), auth.user?.id),
+    getFullPlaybackSongIds(album.MusicSong.map(song=>song.id),auth.user),
   ])
   return NextResponse.json({ album: {
     ...album,
@@ -45,6 +48,7 @@ export async function GET(request: Request, { params }: Context) {
         ...metadata,
         coverUrl: toPublicMediaUrl(song.coverUrl || album.coverUrl),
         hasPreview: Boolean(toPublicMediaUrl(previewUrl)),
+        ...musicFullPlaybackHint(fullIds.has(song.id), auth.user),
         ...(songLikes.get(song.id) || { liked: false, likeCount: 0 }),
       }
     }),
