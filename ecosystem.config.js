@@ -50,9 +50,9 @@ module.exports = {
         WEB_AUTH_READ_POOL_V1: "1",
         WEB_MULTI_ACCOUNT_SESSION_SUPPORT_V1: "1",
         WEB_MULTI_ACCOUNT_V1: "1",
-        // Deploy the additive Listen schema/reader first; activate only after protected media QA.
+        // Enable bounded server-proven buffer recovery for the existing prepared single-GET playback.
         GUESS_SONG_PREPARED_PLAYBACK: "1",
-        GUESS_SONG_BUFFER_RECOVERY: "0",
+        GUESS_SONG_BUFFER_RECOVERY: "1",
         GUESS_SONG_SINGLE_GET_AUDIO: "1"
       }
     },
