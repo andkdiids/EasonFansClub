@@ -1,3 +1,4 @@
+import './fixtures/next-request-test-bootstrap'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -18,6 +19,9 @@ test('authenticated native daily reads and public badge GIF enforce exact ingres
   const {getBadgeExhibitionGallery}=await import('@/lib/badge-service')
   const {setBetaAccessRequired}=await import('@/lib/mobile-beta');await setBetaAccessRequired(false)
   const {middleware}=await import('../middleware');const {NextRequest}=await import('next/server')
+  const {workUnitAsyncStorage}=await import('next/dist/server/app-render/work-unit-async-storage.external')
+  const {workAsyncStorage}=await import('next/dist/server/app-render/work-async-storage.external')
+  const {createRequestStoreForAPI}=await import('next/dist/server/async-storage/request-store')
   const {startOfLocalDay}=await import('@/lib/checkin')
   const {getBeijingDateKey}=await import('@/lib/beijing-time')
   const messages=await import('../app/api/checkin/messages/route')
@@ -53,11 +57,15 @@ test('authenticated native daily reads and public badge GIF enforce exact ingres
     const path=new URL(local+req.url).pathname,method=req.method||'GET'
     const send=async(r:Response)=>{res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()))}
     const ingress=await middleware(new NextRequest(local+req.url,{method,headers}));if(ingress.headers.get('x-middleware-next')!=='1'){await send(ingress);return}
-    const request=new Request(local+req.url,{method,headers})
+    const request=new NextRequest(local+req.url,{method,headers})
     if(path==='/api/checkin/messages'&&method==='GET')await send(await messages.GET(request))
     else if(path==='/api/entertainment/daily-draw/distribution'&&method==='GET')await send(await distribution.GET(request))
     else if(/^\/api\/badges\/[^/]+\/motion$/.test(path)&&method==='GET')await send(await motion.GET(request,{params:Promise.resolve({badgeId:path.split('/')[3]})}))
-    else if(/^\/api\/users\/me\/badges\/[^/]+$/.test(path)&&method==='GET')await send(await detail.GET(request,{params:Promise.resolve({badgeId:path.split('/')[5]})}))
+    else if(/^\/api\/users\/me\/badges\/[^/]+$/.test(path)&&method==='GET'){
+      const context=createRequestStoreForAPI(request,request.nextUrl,{tags:[],expirationsByCacheKind:new Map()},undefined,undefined)
+      const workContext={route:path,isStaticGeneration:false} as Parameters<typeof workAsyncStorage.run>[0]
+      await send(await workAsyncStorage.run(workContext,()=>workUnitAsyncStorage.run(context,()=>detail.GET(request,{params:Promise.resolve({badgeId:path.split('/')[5]})}))))
+    }
     else await send(new Response(null,{status:404}))
   }catch(e){console.error('isolated native daily/motion HTTP failed',e);res.destroy()}})
   await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close()})
