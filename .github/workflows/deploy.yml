@@ -56,6 +56,7 @@ on:
       - 'scripts/android-beta53-release-pin.json'
       - 'scripts/android-beta54-release-pin.json'
       - 'scripts/android-beta55-release-pin.json'
+      - 'scripts/android-beta56-release-pin.json'
       - 'scripts/android-beta23-release.mjs'
       - 'scripts/android-rc14-release.json'
       - 'scripts/android-rc14-release.mjs'
