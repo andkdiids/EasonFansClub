@@ -1,23 +1,23 @@
 {
-  "versionName": "1.0.0-beta.57",
-  "versionCode": 70,
-  "mobileCommit": "15cb4706d438e4b51b91fb12e61d64781ce42410",
-  "builtSource": "15cb4706d438e4b51b91fb12e61d64781ce42410",
-  "sha256": "0DBBD1E52CC9496D688F315A016973FF61A2027E728C830EC152DF687BE71F64",
+  "versionName": "1.0.0-beta.58",
+  "versionCode": 71,
+  "mobileCommit": "23eba0e29e2b9366ab14c8f1b75747b6838e236c",
+  "builtSource": "23eba0e29e2b9366ab14c8f1b75747b6838e236c",
+  "sha256": "C38236AA2D67BC5FB32B40F8322C2353C5C266E88040075E3D77B63AAA076C8A",
   "size": 189348745,
-  "sourceFile": "ECFC-1.0.0-beta.57-integrated-native-15cb470.apk",
+  "sourceFile": "ECFC-1.0.0-beta.58-integrated-native-23eba0e.apk",
   "releaseNotes": [
-    "个人资料新增农历生日设置，修复隐私及关注列表访问",
-    "优化好友页、通知与帖子评论的布局和交互",
-    "优化首页、口令红包、每日处方分享及挂号月历入口",
-    "优化本地媒体缓存、加载提示及选择性清除缓存",
-    "改善账号切换头像显示及广场置顶帖布局",
-    "Beta.57 内测版本"
+    "优化 EasMusic 播放兼容性",
+    "改善音乐播放状态切换",
+    "优化播放时长显示及进度处理",
+    "改善账号切换后的播放器状态",
+    "优化音乐库歌曲播放入口",
+    "Beta.58 内测版本"
   ],
   "rollback": {
-    "sha256": "910A9F0A2C77FA5E31343EAF7CD9B8517E0C6E01FC89F3D1ACED3B48415727D9",
-    "size": 189279113,
-    "versionCode": 69,
-    "objectKey": "android/releases/ECFC-1.0.0-beta.56-internal-code69-494ab3798679a3455d1d09bcf70f2d5d022df2ac-run52865068064-attempt1.apk"
+    "sha256": "0DBBD1E52CC9496D688F315A016973FF61A2027E728C830EC152DF687BE71F64",
+    "size": 189348745,
+    "versionCode": 70,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.57-internal-code70-15cb4706d438e4b51b91fb12e61d64781ce42410-run52983285654-attempt1.apk"
   }
 }

@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.57",
+  "versionCode": 70,
+  "mobileCommit": "15cb4706d438e4b51b91fb12e61d64781ce42410",
+  "builtSource": "15cb4706d438e4b51b91fb12e61d64781ce42410",
+  "sha256": "0DBBD1E52CC9496D688F315A016973FF61A2027E728C830EC152DF687BE71F64",
+  "size": 189348745,
+  "sourceFile": "ECFC-1.0.0-beta.57-integrated-native-15cb470.apk",
+  "releaseNotes": [
+    "个人资料新增农历生日设置，修复隐私及关注列表访问",
+    "优化好友页、通知与帖子评论的布局和交互",
+    "优化首页、口令红包、每日处方分享及挂号月历入口",
+    "优化本地媒体缓存、加载提示及选择性清除缓存",
+    "改善账号切换头像显示及广场置顶帖布局",
+    "Beta.57 内测版本"
+  ],
+  "rollback": {
+    "sha256": "910A9F0A2C77FA5E31343EAF7CD9B8517E0C6E01FC89F3D1ACED3B48415727D9",
+    "size": 189279113,
+    "versionCode": 69,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.56-internal-code69-494ab3798679a3455d1d09bcf70f2d5d022df2ac-run52865068064-attempt1.apk"
+  }
+}
