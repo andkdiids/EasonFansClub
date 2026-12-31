@@ -1,6 +1,7 @@
 'use client'
 
 import { publicImageUrl } from '@/lib/images'
+import { fetchGuardedVideoShareCardPng } from '@/lib/guarded-share-card-preview'
 import { drawBrandedQrToCanvas } from '@/lib/branded-qr-client'
 import { shareCardEmojiAssetUrl, tokenizeShareCardText } from '@/lib/share-card-emoji'
 import { canonicalShareUrl, createShareCardFilename, shareCardQrPayload, shareCardTypeLabel, isTrustedShareCardDataUrl, isTrustedShareCardHttpsUrl, SHARE_CARD_LOGO_PATH, SHARE_CARD_MIME_TYPE, SHARE_CARD_WIDTH, type ShareCardData } from '@/lib/share-card'
@@ -371,6 +372,20 @@ function blobToDataUrl(blob: Blob) {
       reject(error)
     }
   })
+}
+
+/** Download the guarded server PNG through the current document's fetch
+ * wrapper, rather than asking a raw img request to cross an account fence.
+ */
+export async function readGuardedVideoShareCardImage(path: string, data: ShareCardData, height: number): Promise<GeneratedShareCardImage> {
+  const blob = await fetchGuardedVideoShareCardPng(path, height)
+  const previewSrc = await blobToDataUrl(blob)
+  const decoded = await loadLocalImage(previewSrc)
+  if (!decoded || decoded.naturalWidth !== SHARE_CARD_WIDTH || decoded.naturalHeight !== height) throw new Error('VIDEO_SHARE_CARD_DECODE_FAILED')
+  return {
+    source: 'remote', blob, previewSrc, fileName: createShareCardFilename(data.title),
+    width: SHARE_CARD_WIDTH, height, qrUrl: shareCardQrPayload(data.url),
+  }
 }
 
 function canvasToDataUrl(canvas: HTMLCanvasElement) {

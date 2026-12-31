@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { shareContent } from '@/lib/share'
 import { canonicalShareUrl, createShareCardFilename, isTrustedShareCardHttpsUrl, shareCardApiPath, shareCardQrPayload, SHARE_CARD_MIME_TYPE, SHARE_CARD_WIDTH, type ShareCardData } from '@/lib/share-card'
-import { generateShareCardImage, type GeneratedShareCardImage } from '@/lib/share-card-image'
+import { generateShareCardImage, readGuardedVideoShareCardImage, type GeneratedShareCardImage } from '@/lib/share-card-image'
+import { guardedVideoShareCardPath } from '@/lib/guarded-share-card-preview'
 import { ShareCardPreview } from './ShareCardPreview'
 import { PostShareSheet } from './PostShareSheet'
 import { ShareMethodDialog } from './ShareMethodDialog'
@@ -13,6 +14,7 @@ type ShareCardApiResponse = Readonly<{
   width?: unknown
   height?: unknown
   mimeType?: unknown
+  hash?: unknown
 }>
 
 class ShareCardNotShareableError extends Error {}
@@ -31,6 +33,18 @@ async function requestServerShareCard(data: ShareCardData): Promise<GeneratedSha
   const result = await response.json() as ShareCardApiResponse
   if (typeof result.url !== 'string' || !isTrustedShareCardHttpsUrl(result.url)) throw new Error('SHARE_CARD_API_URL_INVALID')
   if (result.mimeType !== SHARE_CARD_MIME_TYPE || result.width !== SHARE_CARD_WIDTH || typeof result.height !== 'number' || !Number.isSafeInteger(result.height) || result.height <= 0) throw new Error('SHARE_CARD_API_DIMENSIONS_INVALID')
+  // Raw img requests cannot carry the authenticated document's account-view
+  // assertion. Only an exact guarded video-card URL uses the fenced fetch.
+  if (new URL(result.url).searchParams.has('video-card')) {
+    try {
+      const path = guardedVideoShareCardPath(result.url, data.type === 'post' ? data.contentId : undefined, result.hash)
+      if (!path) throw new Error('VIDEO_SHARE_CARD_URL_INVALID')
+      return await readGuardedVideoShareCardImage(path, data, result.height)
+    } catch {
+      // Do not fall back to a poster without the selected video cover.
+      throw new ShareCardVideoCoverError('视频分享卡片暂时无法加载，请重试。')
+    }
+  }
   return {
     source: 'remote',
     blob: null,
@@ -261,7 +275,7 @@ export function ShareButton({ data, linkTitle, linkText, label = '分享', trigg
       ) : (
         <ShareMethodDialog open={methodOpen} canSaveCard={canSaveCard} onClose={() => setMethodOpen(false)} onSaveCard={() => { void generateCard() }} onShareLink={() => { void shareLink() }} />
       )}
-      {previewOpen ? <ShareCardPreview data={data} status={cardStatus} image={cardImage} error={cardError} onClose={closePreview} onRetry={() => { void generateCard() }} onShareSuccess={() => { void recordCardShare() }} /> : null}
+      {previewOpen ? <ShareCardPreview data={data} status={cardStatus} image={cardImage} error={cardError} onClose={closePreview} onRetry={() => { void generateCard() }} onImageError={() => { setCardImage(null); setCardError('分享卡片暂时无法加载，请重新生成。'); setCardStatus('error') }} onShareSuccess={() => { void recordCardShare() }} /> : null}
     </span>
   )
 }
