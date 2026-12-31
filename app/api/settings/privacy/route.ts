@@ -16,6 +16,14 @@ import { isProfileCheckInMessageWindow } from '@/lib/profile-checkin-message-win
 
 const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
 
+function protectResponse(response: Response) {
+  response.headers.set('Cache-Control', PRIVATE_HEADERS['Cache-Control'])
+  const vary = (response.headers.get('Vary') || '').split(',').map(value => value.trim()).filter(Boolean)
+  for (const value of ['Cookie', 'Authorization']) if (!vary.includes('*') && !vary.some(existing => existing.toLowerCase() === value.toLowerCase())) vary.push(value)
+  response.headers.set('Vary', vary.join(', '))
+  return response
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -37,7 +45,7 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   const originError = rejectInvalidRequestOrigin(request)
-  if (originError) { for (const [name, value] of Object.entries(PRIVATE_HEADERS)) originError.headers.set(name, value); return originError }
+  if (originError) return protectResponse(originError)
   const guard = await requireRequestUser(request)
   if (!guard.user) { for (const [name, value] of Object.entries(PRIVATE_HEADERS)) guard.response.headers.set(name, value); return guard.response }
 

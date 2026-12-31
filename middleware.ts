@@ -813,7 +813,8 @@ export async function middleware(request: NextRequest) {
     (['POST', 'DELETE'].includes(request.method) && new RegExp(`^/api/posts/${postIdPattern}/profile-pin$`).test(pathname)) ||
     (request.method === 'PATCH' && new RegExp(`^/api/posts/${postIdPattern}/profile-group$`).test(pathname)) ||
     (request.method === 'POST' && pathname === '/api/profile/post-groups')
-  if (privateNotification || privatePostManagement) {
+  const privatePrivacySettings = ['GET', 'PATCH'].includes(request.method) && pathname === '/api/settings/privacy'
+  if (privateNotification || privatePostManagement || privatePrivacySettings) {
     response.headers.set('Cache-Control', 'private, ' + noStoreValue)
     const vary = (response.headers.get('Vary') || '').split(',').map(value => value.trim()).filter(Boolean)
     for (const value of ['Cookie', 'Authorization']) {

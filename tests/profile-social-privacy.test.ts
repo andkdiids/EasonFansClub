@@ -145,7 +145,7 @@ const prismaFixture = {
     upsert: async (args: { update: Record<string, unknown>; create: Record<string, unknown> }) => {
       upserts.push(args.update)
       privacyRow = { hideSocialConnections: Boolean(args.update.hideSocialConnections) }
-      return { ...privacyRow, ...DEFAULT_USER_PRIVACY_SETTINGS }
+      return { ...DEFAULT_USER_PRIVACY_SETTINGS, ...privacyRow }
     },
   },
 }
@@ -166,6 +166,7 @@ const profileConnectionsFixture = {
 const securityFixture = {
   resolveRequestAuth: async () => ({ user: viewerId ? { id: viewerId } : null }),
   requireUser: async () => ({ user: viewerId ? { id: viewerId } : null }),
+  requireRequestUser: async (request: Request) => viewerId && request.headers.has('cookie') ? { user: { id: viewerId }, response: null } : { user: null, response: new Response(null, {status: 401}) },
   rejectInvalidRequestOrigin: () => null,
 }
 
@@ -236,13 +237,13 @@ test('本人开启隐私后仍能读取自己的关注与粉丝列表', async ()
 test('隐私开关可持久化，关闭后恢复公开展示', async () => {
   viewerId = 'target'
   privacyRow = { hideSocialConnections: true }
-  const readResponse = await privacyRoute.GET()
+  const readResponse = await privacyRoute.GET(new Request('https://ecfc.fans/api/settings/privacy', { headers: { cookie: 'eason_session=fixture' } }))
   const readBody = await readResponse.json() as { privacy: Record<string, boolean> }
   assert.equal(readBody.privacy.hideSocialConnections, true)
 
   const requestBody = (value: boolean) => new Request('https://ecfc.fans/api/settings/privacy', {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json', origin: 'https://ecfc.fans' },
+    headers: { 'content-type': 'application/json', origin: 'https://ecfc.fans', cookie: 'eason_session=fixture' },
     body: JSON.stringify({ hideSocialConnections: value }),
   })
   const patched = await privacyRoute.PATCH(requestBody(false))
