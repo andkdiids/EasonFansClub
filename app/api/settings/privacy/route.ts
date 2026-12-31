@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { rejectInvalidRequestOrigin, requireUser } from '@/lib/security'
+import { rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 import {
   DEFAULT_USER_PRIVACY_SETTINGS,
   USER_PRIVACY_KEYS,
@@ -14,7 +14,7 @@ import {
 import { isProfilePostWindow } from '@/lib/profile-post-window'
 import { isProfileCheckInMessageWindow } from '@/lib/profile-checkin-message-window'
 
-const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie' }
+const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 'Cookie, Authorization' }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -24,9 +24,9 @@ function errorResponse(message: string) {
   return NextResponse.json({ message }, { status: 503, headers: PRIVATE_HEADERS })
 }
 
-export async function GET() {
-  const guard = await requireUser()
-  if (!guard.user) return guard.response
+export async function GET(request: Request) {
+  const guard = await requireRequestUser(request)
+  if (!guard.user) { for (const [name, value] of Object.entries(PRIVATE_HEADERS)) guard.response.headers.set(name, value); return guard.response }
   try {
     return NextResponse.json({ privacy: await getUserPrivacySettings(guard.user.id), defaults: DEFAULT_USER_PRIVACY_SETTINGS }, { headers: PRIVATE_HEADERS })
   } catch (error) {
@@ -37,9 +37,9 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   const originError = rejectInvalidRequestOrigin(request)
-  if (originError) return originError
-  const guard = await requireUser()
-  if (!guard.user) return guard.response
+  if (originError) { for (const [name, value] of Object.entries(PRIVATE_HEADERS)) originError.headers.set(name, value); return originError }
+  const guard = await requireRequestUser(request)
+  if (!guard.user) { for (const [name, value] of Object.entries(PRIVATE_HEADERS)) guard.response.headers.set(name, value); return guard.response }
 
   const body = await request.json().catch(() => null) as unknown
   if (!isRecord(body)) return NextResponse.json({ message: '隐私设置参数无效' }, { status: 400, headers: PRIVATE_HEADERS })

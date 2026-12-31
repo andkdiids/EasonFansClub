@@ -5,6 +5,7 @@ on:
       - 'middleware.ts'
       - 'app/api/posts/**'
       - 'app/api/profile/post-groups/**'
+      - 'app/api/settings/privacy/route.ts'
       - 'lib/security.ts'
       - 'lib/auth.ts'
       - 'lib/admin-permissions.ts'

@@ -178,6 +178,8 @@ function isImmutablePublicPath(pathname: string) {
 function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
   if (!/^Bearer\s+/i.test(request.headers.get('authorization') || '')) return false
   if (['GET', 'POST'].includes(request.method) && pathname === '/api/profile/view-history') return true
+  // Owner-only privacy settings: exact methods, identity and CSRF remain in the handler.
+  if (['GET', 'PATCH'].includes(request.method) && pathname === '/api/settings/privacy') return true
   if (request.method === 'GET' && pathname === '/api/studio/frame-revenue') return true
   // Voice handlers enforce the actual native session, owner and resource permissions.
   if (request.method === 'GET' && pathname === '/api/voice-comment/permission') return true
