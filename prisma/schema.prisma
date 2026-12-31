@@ -5660,6 +5660,9 @@ model User {
   nicknameFreeChangeUsedAt                               DateTime?
   birthMonth                                             Int?
   birthDay                                               Int?
+  lunarBirthMonth                                        Int?
+  lunarBirthDay                                          Int?
+  lunarBirthIsLeap                                       Boolean?
   birthdaySetAt                                          DateTime?
   /// Counts only successful self-service changes after the first birthday set.
   /// Existing rows default to 0 so historical users retain one self-edit.
@@ -5924,6 +5927,7 @@ model User {
   @@index([uid])
   @@index([username])
   @@index([birthMonth, birthDay])
+  @@index([lunarBirthMonth, lunarBirthDay, lunarBirthIsLeap])
   @@index([nicknameViolationDisplay])
   @@index([equippedBadgeId])
 }

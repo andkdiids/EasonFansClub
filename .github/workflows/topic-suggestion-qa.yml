@@ -51,6 +51,7 @@ jobs:
           git show 'f62f24f93202c6ce5cd30cb55a5e3a53dd57a671:prisma/schema.prisma' > "$RUNNER_TEMP/topic-suggestion-base.prisma"
           pnpm exec prisma db push --schema "$RUNNER_TEMP/topic-suggestion-base.prisma" --skip-generate
           pnpm exec prisma db execute --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma db execute --file prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma generate
       - name: Default-off route blocks all use
         run: |

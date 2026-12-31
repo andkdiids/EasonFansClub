@@ -52,6 +52,7 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
   const pin = await import('../app/api/posts/[postId]/profile-pin/route')
   const createGroup = await import('../app/api/profile/post-groups/route')
   const privacy = await import('../app/api/settings/privacy/route')
+  const me = await import('../app/api/users/me/route')
   const view = await import('../app/api/posts/[postId]/view/route')
   const {createPostViewKey,parsePostViewHistory,shouldCountPostView,POST_VIEW_HISTORY_COOKIE}=await import('@/lib/post-views')
 
@@ -113,6 +114,8 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
         ...(['POST', 'PATCH'].includes(method) ? { body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } : {}),
       } as RequestInit)
       const result = await context.run(nextRequest, async () => {
+        if (path === '/api/users/me' && method === 'GET') return me.GET(request)
+        if (path === '/api/users/me' && method === 'PATCH') return me.PATCH(request)
         if (path === '/api/settings/privacy' && method === 'GET') return privacy.GET(request)
         if (path === '/api/settings/privacy' && method === 'PATCH') return privacy.PATCH(request)
         if (path === '/api/profile/post-groups' && method === 'POST') return createGroup.POST(request)
@@ -190,6 +193,23 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
   assert.equal(repeated.status,200);assert.equal((await repeated.json()).viewCount,beforeView.viewCount+1)
   assert.ok(!repeated.headers.getSetCookie().some(v=>v.startsWith(POST_VIEW_HISTORY_COOKIE+'=')), 'same compact cookie is not resent')
   assert.equal((await db.post.findUniqueOrThrow({where:{id:a.id},select:{viewCount:true}})).viewCount,beforeView.viewCount+1)
+  const mePath='/api/users/me'
+  const lunarFields={lunarBirthMonth:6,lunarBirthDay:30,lunarBirthIsLeap:true}
+  assert.equal((await call(mePath)).status,401)
+  assert.equal((await call(mePath,'invalid-token','GET',undefined,validCookie)).status,401)
+  assert.equal((await call(mePath,owner.token,'PATCH',{lunarBirthMonth:1})).status,400)
+  assert.equal((await call(mePath,owner.token,'PATCH',{...lunarFields},{origin:'https://unrelated.invalid','sec-fetch-site':'cross-site'})).status,403)
+  assert.equal((await call(mePath,owner.token,'PATCH',lunarFields)).status,200)
+  const lunarStored=await db.user.findUniqueOrThrow({where:{id:owner.id}})
+  assert.deepEqual([lunarStored.lunarBirthMonth,lunarStored.lunarBirthDay,lunarStored.lunarBirthIsLeap],[6,30,true])
+  assert.equal(lunarStored.birthMonth,null);assert.equal(lunarStored.birthDay,null);assert.equal(lunarStored.birthdateSelfEditCount,0)
+  const ownRead=await call(mePath,owner.token);assert.equal(ownRead.status,200);const ownProfile=(await ownRead.json()).profile
+  assert.deepEqual([ownProfile.lunarBirthMonth,ownProfile.lunarBirthDay,ownProfile.lunarBirthIsLeap],[6,30,true])
+  const otherRead=await call(mePath,other.token);assert.equal(otherRead.status,200);const otherProfile=(await otherRead.json()).profile
+  assert.deepEqual([otherProfile.lunarBirthMonth,otherProfile.lunarBirthDay,otherProfile.lunarBirthIsLeap],[null,null,null])
+  assert.equal((await call(mePath,owner.token,'PATCH',{lunarBirthMonth:null,lunarBirthDay:null,lunarBirthIsLeap:null})).status,200)
+  const cleared=await db.user.findUniqueOrThrow({where:{id:owner.id}})
+  assert.deepEqual([cleared.lunarBirthMonth,cleared.lunarBirthDay,cleared.lunarBirthIsLeap],[null,null,null]);assert.equal(cleared.birthdateSelfEditCount,0)
   const privacyPath='/api/settings/privacy'
   const privacyOwner=await expect(await call(privacyPath,owner.token),200)
   assert.equal((await privacyOwner.json()).privacy.showPosts,true)

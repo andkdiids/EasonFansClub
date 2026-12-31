@@ -11,6 +11,7 @@ import { safeNotificationWrite } from '@/lib/notification-transaction'
 import { evaluateUserAutoBadges, grantCurrentZodiacBadgeRewards } from '@/lib/badge-rule-engine'
 import { expireUserBadges } from '@/lib/badge-expiration'
 import { BIRTHDAY_BADGE_SLUG } from '@/lib/birthday-constants'
+import { lunarBirthdayCountFilter } from '@/lib/lunar-birthday'
 
 export { BIRTHDAY_BADGE_SLUG } from '@/lib/birthday-constants'
 
@@ -57,16 +58,21 @@ function getBirthdayDateContext(dateKey = getShanghaiDateKey()) {
   return { dateKey, date, ...getTodayMonthDay(date) }
 }
 
+let lastUnsupportedLunarDate: string | null = null
 export async function countTodayBirthdays(dateKey = getShanghaiDateKey()): Promise<number> {
   const { month, day } = getBirthdayDateContext(dateKey)
+  const lunar = lunarBirthdayCountFilter(dateKey)
+  if (!lunar && lastUnsupportedLunarDate !== dateKey) {
+    lastUnsupportedLunarDate = dateKey
+    console.warn('[birthday.lunar-calendar.out-of-range]', { dateKey })
+  }
   return safeDb(
     'User.count birthdays.today',
     prisma.user.count({
       where: {
         status: 'ACTIVE',
         isDeleted: false,
-        birthMonth: month,
-        birthDay: day,
+        OR: [{ birthMonth: month, birthDay: day }, ...(lunar ? lunar.lunarBirthIsLeap.in.map(leap => ({ lunarBirthMonth: lunar.lunarBirthMonth, lunarBirthDay: lunar.lunarBirthDay, lunarBirthIsLeap: leap })) : [])],
       },
     }),
     0,

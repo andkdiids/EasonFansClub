@@ -16,6 +16,7 @@ import { BANNED_WORD_MESSAGE, CONTENT_CONTAINS_BANNED_WORD, USERNAME_BANNED_WORD
 import { computeNicknameCooldownDays, generateUniqueViolationNickname } from '@/lib/nickname-violation'
 import { getNicknameChangeAvailability, serializeNicknameChange } from '@/lib/nickname-change'
 import { isValidBirthdayParts, type BirthdayParts } from '@/lib/zodiac'
+import { parseLunarBirthdayPatch, type LunarBirthdayParts } from '@/lib/lunar-birthday'
 import {
   BIRTHDAY_ALREADY_SET,
   BIRTHDAY_ALREADY_SET_MESSAGE,
@@ -241,6 +242,9 @@ export async function GET(request: Request) {
       phoneVerifiedAt: true,
       birthMonth: true,
       birthDay: true,
+      lunarBirthMonth: true,
+      lunarBirthDay: true,
+      lunarBirthIsLeap: true,
       birthdaySetAt: true,
       birthdateSelfEditCount: true,
       birthdayPublic: true,
@@ -322,6 +326,9 @@ export async function GET(request: Request) {
       customGender: profile.customGender,
       birthMonth: profile.birthMonth,
       birthDay: profile.birthDay,
+      lunarBirthMonth: profile.lunarBirthMonth,
+      lunarBirthDay: profile.lunarBirthDay,
+      lunarBirthIsLeap: profile.lunarBirthIsLeap,
       birthdaySetAt: profile.birthdaySetAt,
       birthdateSelfEditCount: birthdayState.birthdateSelfEditCount,
       hasBirthdate: birthdayState.hasBirthdate,
@@ -485,6 +492,10 @@ export async function PATCH(request: Request) {
     return profileFieldError('location', 'INVALID_LOCATION', '地区选择无效，请重新选择')
   }
 
+  let lunarBirthday: LunarBirthdayParts | undefined
+  try { lunarBirthday = parseLunarBirthdayPatch(body) } catch {
+    return profileFieldError('lunarBirthday', 'INVALID_LUNAR_BIRTHDAY', '请选择有效的农历出生月日')
+  }
   const hasBirthMonth = hasBodyField('birthMonth')
   const hasBirthDay = hasBodyField('birthDay')
   const birthdayFieldsProvided = hasBirthMonth || hasBirthDay
@@ -530,6 +541,9 @@ export async function PATCH(request: Request) {
     phone?: string | null
     phoneVerifiedAt?: Date | null
     birthdayPublic?: boolean
+    lunarBirthMonth?: number | null
+    lunarBirthDay?: number | null
+    lunarBirthIsLeap?: boolean | null
     showBadgeActivity?: boolean
     showBadgeProgressNotifications?: boolean
     gender?: Gender | null
@@ -597,6 +611,9 @@ export async function PATCH(request: Request) {
       customGender: true,
       birthMonth: true,
       birthDay: true,
+      lunarBirthMonth: true,
+      lunarBirthDay: true,
+      lunarBirthIsLeap: true,
       birthdayPublic: true,
       showBadgeActivity: true,
       showBadgeProgressNotifications: true,
@@ -643,6 +660,7 @@ export async function PATCH(request: Request) {
 
   const now = new Date()
 
+  if (lunarBirthday) Object.assign(data, lunarBirthday)
   if (birthdayPublic !== undefined) data.birthdayPublic = birthdayPublic
   if (showBadgeActivity !== undefined) data.showBadgeActivity = showBadgeActivity
   if (showBadgeProgressNotifications !== undefined) data.showBadgeProgressNotifications = showBadgeProgressNotifications
@@ -794,6 +812,9 @@ export async function PATCH(request: Request) {
         showBadgeProgressNotifications: true,
          birthMonth: true,
          birthDay: true,
+         lunarBirthMonth: true,
+         lunarBirthDay: true,
+         lunarBirthIsLeap: true,
          birthdaySetAt: true,
          birthdateSelfEditCount: true,
          birthdayPublic: true,
@@ -1002,6 +1023,9 @@ export async function PATCH(request: Request) {
       showBadgeProgressNotifications: updated.showBadgeProgressNotifications,
       birthMonth: updated.birthMonth,
       birthDay: updated.birthDay,
+      lunarBirthMonth: updated.lunarBirthMonth,
+      lunarBirthDay: updated.lunarBirthDay,
+      lunarBirthIsLeap: updated.lunarBirthIsLeap,
       birthdaySetAt: updated.birthdaySetAt,
       ...getBirthdayEditState(updated),
       birthdayPublic: updated.birthdayPublic,

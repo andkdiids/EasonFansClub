@@ -142,6 +142,7 @@ jobs:
           for migration in prisma/migrations/20261222121600_badge_cd_music_binding/migration.sql prisma/migrations/20261222122000_badge_cd_clip_authorization/migration.sql; do
             mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_cd_binding_qa < "$migration"
           done
+          pnpm exec prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql
           pnpm exec tsx --test tests/angel-gift-cd-binding.mysql.integration.ts
 
       - name: Verify prescription badge matched credits and idempotent grants on isolated MySQL
@@ -219,7 +220,16 @@ jobs:
         run: |
           set -euo pipefail
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE birthday_rewards_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-          trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS birthday_rewards_qa"' EXIT
+          trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS birthday_rewards_qa; DROP DATABASE IF EXISTS birthday_boundary_qa"' EXIT
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'CREATE TABLE `User` (id VARCHAR(191) PRIMARY KEY, birthMonth INT NULL, birthDay INT NULL); INSERT INTO `User` VALUES ("existing-fixture", 4, 27);'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa < prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql
+          test "$(mysql --protocol=TCP -N -s -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'SELECT COUNT(*) FROM `User` WHERE id="existing-fixture" AND birthMonth=4 AND birthDay=27 AND lunarBirthMonth IS NULL AND lunarBirthDay IS NULL AND lunarBirthIsLeap IS NULL')" = 1
+          test "$(mysql --protocol=TCP -N -s -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name="User" AND index_name="User_lunarBirthMonth_lunarBirthDay_lunarBirthIsLeap_idx"')" = 3
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'DROP TABLE `User`'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx tests/birthday-rewards.mysql.integration.ts
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE birthday_boundary_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export DATABASE_URL=mysql://root:recording-sessions-qa-only@127.0.0.1:3306/birthday_boundary_qa
           pnpm exec prisma db push --skip-generate
           pnpm exec tsx tests/birthday-rewards.mysql.integration.ts
 
@@ -299,6 +309,10 @@ jobs:
           if ! git cat-file -e "$BASE_SHA:$phase_a" 2>/dev/null; then
             pnpm exec prisma db execute --schema prisma/schema.prisma --file "$phase_a"
           fi
+          lunar_migration=prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql
+          if ! git cat-file -e "$BASE_SHA:$lunar_migration" 2>/dev/null; then
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file "$lunar_migration"
+          fi
           pnpm exec tsx --test tests/shun-master-mysql.test.ts
 
       - name: Verify FRIEND_RELATION_V3 formal migrations and reconciliation on isolated MySQL
@@ -331,7 +345,7 @@ jobs:
           if [ -f scripts/shun-pack-dark.version ]; then
             mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'SET GLOBAL log_bin_trust_function_creators=1'
           fi
-          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261209090000_add_direct_conversation_read_sequence 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge 20261212175000_scope_annual_memoir_snapshots_to_activity 20261213150000_add_topic_fixed_experience_kind 20261215193000_add_avatar_frame_effects 20261216003000_add_redemption_packets 20261216031000_add_badge_serial_editions 20261216125500_add_guess_song_playback_preparation 20261216160000_add_redemption_packet_distribution 20261216193600_add_guess_song_buffer_receipt 20261216211600_add_reusable_redemption_packet_codes 20261227070000_profile_checkin_message_window 20261227090000_avatar_frame_exclusive_series 20261227100000_topic_suggestion_v1 20261228010000_pharmacy_ranking_draw_order 20261228013000_pharmacy_ranking_projection 20261228023000_pharmacy_ranking_settlement 20261228041000_voice_comment_foundation 20261228044000_voice_comment_upload_leases 20261228062000_voice_activity_checkpoints 20261228193000_voice_chameleon; do
+          for entry in 20261206134000_add_official_avatar_frame_offer 20261206153500_redemption_avatar_frame_reward 20261206213500_add_sticker_pack_lifecycle 20261208091000_add_prescription_amount_badge_rule 20261209050000_add_post_draft_publish_settings 20261209060000_add_entertainment_theme 20261209070000_add_site_decoration_preference 20261209080000_add_profile_post_group_metadata 20261209090000_add_direct_conversation_read_sequence 20261210184000_add_shun_escrow_headroom_column 20261210185000_add_shun_item_pack_purchase 20261210204000_add_shun_exclusive_challenge 20261212175000_scope_annual_memoir_snapshots_to_activity 20261213150000_add_topic_fixed_experience_kind 20261215193000_add_avatar_frame_effects 20261216003000_add_redemption_packets 20261216031000_add_badge_serial_editions 20261216125500_add_guess_song_playback_preparation 20261216160000_add_redemption_packet_distribution 20261216193600_add_guess_song_buffer_receipt 20261216211600_add_reusable_redemption_packet_codes 20261227070000_profile_checkin_message_window 20261227090000_avatar_frame_exclusive_series 20261227100000_topic_suggestion_v1 20261228010000_pharmacy_ranking_draw_order 20261228013000_pharmacy_ranking_projection 20261228023000_pharmacy_ranking_settlement 20261228041000_voice_comment_foundation 20261228044000_voice_comment_upload_leases 20261228062000_voice_activity_checkpoints 20261228193000_voice_chameleon 20261231143000_optional_lunar_birthday; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261227061000_material_redemption_popup_v1)
@@ -536,7 +550,7 @@ jobs:
             20261223090000_post_draft_lifecycle_enrollment \
             20261225073000_web_post_video_selected_cover \
             20261226090000_frame_ai_declaration \
-            20261226100000_daily_action_badge_event 20261226130000_media_object_inventory 20261227030000_post_review_queue_event 20261227061000_material_redemption_popup_v1 20261227070000_profile_checkin_message_window 20261227090000_avatar_frame_exclusive_series 20261227100000_topic_suggestion_v1 20261228010000_pharmacy_ranking_draw_order 20261228013000_pharmacy_ranking_projection 20261228023000_pharmacy_ranking_settlement 20261228041000_voice_comment_foundation 20261228044000_voice_comment_upload_leases 20261228062000_voice_activity_checkpoints 20261228193000_voice_chameleon; do
+            20261226100000_daily_action_badge_event 20261226130000_media_object_inventory 20261227030000_post_review_queue_event 20261227061000_material_redemption_popup_v1 20261227070000_profile_checkin_message_window 20261227090000_avatar_frame_exclusive_series 20261227100000_topic_suggestion_v1 20261228010000_pharmacy_ranking_draw_order 20261228013000_pharmacy_ranking_projection 20261228023000_pharmacy_ranking_settlement 20261228041000_voice_comment_foundation 20261228044000_voice_comment_upload_leases 20261228062000_voice_activity_checkpoints 20261228193000_voice_chameleon 20261231143000_optional_lunar_birthday; do
             path="prisma/migrations/$entry/migration.sql"
             case "$entry" in
               20261210185000_add_shun_item_pack_purchase|20261210204000_add_shun_exclusive_challenge)
