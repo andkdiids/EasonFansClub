@@ -219,7 +219,16 @@ jobs:
         run: |
           set -euo pipefail
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE birthday_rewards_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-          trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS birthday_rewards_qa"' EXIT
+          trap 'mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e "DROP DATABASE IF EXISTS birthday_rewards_qa; DROP DATABASE IF EXISTS birthday_boundary_qa"' EXIT
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'CREATE TABLE `User` (id VARCHAR(191) PRIMARY KEY, birthMonth INT NULL, birthDay INT NULL); INSERT INTO `User` VALUES ("existing-fixture", 4, 27);'
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa < prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql
+          test "$(mysql --protocol=TCP -N -s -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'SELECT COUNT(*) FROM `User` WHERE id="existing-fixture" AND birthMonth=4 AND birthDay=27 AND lunarBirthMonth IS NULL AND lunarBirthDay IS NULL AND lunarBirthIsLeap IS NULL')" = 1
+          test "$(mysql --protocol=TCP -N -s -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name="User" AND index_name="User_lunarBirthMonth_lunarBirthDay_lunarBirthIsLeap_idx"')" = 3
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only birthday_rewards_qa -e 'DROP TABLE `User`'
+          pnpm exec prisma db push --skip-generate
+          pnpm exec tsx tests/birthday-rewards.mysql.integration.ts
+          mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only -e 'CREATE DATABASE birthday_boundary_qa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export DATABASE_URL=mysql://root:recording-sessions-qa-only@127.0.0.1:3306/birthday_boundary_qa
           pnpm exec prisma db push --skip-generate
           pnpm exec tsx tests/birthday-rewards.mysql.integration.ts
 
