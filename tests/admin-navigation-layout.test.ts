@@ -13,7 +13,7 @@ test('every existing permission is grouped exactly once without new keys',()=>{
   assert.deepEqual(adminPermissionCategories.find(category=>category.title==='审核管理')?.items.filter(item=>item.key.startsWith('voice_')).map(item=>item.key),['voice_review','voice_manage'])
 })
 test('all navigation entries are preserved and review modules are not grouped under account management',()=>{
-  assert.equal(adminNavigationGroups.flatMap(group=>group.items).length,68)
+  assert.equal(adminNavigationGroups.flatMap(group=>group.items).length,69)
   const review=adminNavigationGroups.find(group=>group.title==='审核管理')!
   for(const href of ['/admin/review','/admin/voice-comments/reports','/admin/voice-comments','/admin/avatar-frames']) assert.ok(review.items.some(item=>item.href===href))
   const account=adminNavigationGroups.find(group=>group.title==='账户与挂号')!
@@ -30,6 +30,9 @@ test('menu filters by original grants and review source availability not user ma
   assert.ok(!old.includes('/admin/voice-comments/reports'))
   assert.ok(!old.includes('/admin/review'))
   assert.ok(!links(visibleAdminNavigation(new Set<AdminPermissionKey>(['voice_review']),false,false)).includes('/admin/voice-comments/reports'))
-  assert.equal(links(visibleAdminNavigation(new Set(),true,true)).length,68)
+  assert.equal(links(visibleAdminNavigation(new Set(),true,true)).length,69)
+  for(const permission of ['post_manage','site_config_manage'] as const) assert.ok(links(visibleAdminNavigation(new Set<AdminPermissionKey>([permission]),false,true)).includes('/admin/review/videos'))
+  assert.ok(!reviewOnly.includes('/admin/review/videos'))
+  assert.deepEqual(adminNavigationPermissionKeys('/admin/review/videos'),['post_manage','site_config_manage'])
   assert.deepEqual(adminNavigationPermissionKeys('/admin/voice-comments/reports'),['voice_review'])
 })

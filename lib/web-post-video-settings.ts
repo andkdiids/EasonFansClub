@@ -3,6 +3,7 @@ import { parseVideoPolicy, VideoPolicyError, type DurationLimitSeconds, type Pol
 export type VideoPostSettings = Readonly<{
   enabled: boolean
   maxDurationSeconds: DurationLimitSeconds
+  adminMaxDurationSeconds?: DurationLimitSeconds
   maxBytes: number | null
   maxCount: number | null
   pilotUserId?: string
@@ -31,6 +32,12 @@ export function applyVideoPostPilot(
   return settings
 }
 
+// Legacy filters remain valid. The disabled private pilot is never expanded.
+export function applyVideoPostAdminDuration(settings: VideoPostSettings, role: string | null): VideoPostSettings {
+  if (!settings.enabled || (role !== 'ADMIN' && role !== 'SUPER_ADMIN')) return settings
+  return {...settings, maxDurationSeconds: settings.adminMaxDurationSeconds ?? null}
+}
+
 const keys = ['enabled', 'maxDurationSeconds', 'maxBytes', 'maxCount'] as const
 const isPilotId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(id)
 const unsetOrPositive = (value: unknown): value is number | null =>
@@ -41,15 +48,18 @@ export function parseVideoPostSettings(input: unknown): VideoPostSettings {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new VideoPolicyError('invalid_settings')
   const raw = input as Record<string, unknown>
   const hasPilot = Object.prototype.hasOwnProperty.call(raw, 'pilotUserId')
-  if (Object.keys(raw).length !== keys.length + Number(hasPilot) || !keys.every((key) => Object.prototype.hasOwnProperty.call(raw, key))) {
+  const hasAdminDuration = Object.prototype.hasOwnProperty.call(raw, 'adminMaxDurationSeconds')
+  if (Object.keys(raw).length !== keys.length + Number(hasPilot) + Number(hasAdminDuration) || !keys.every((key) => Object.prototype.hasOwnProperty.call(raw, key))) {
     throw new VideoPolicyError('invalid_settings')
   }
   const { enabled, maxDurationSeconds, maxBytes, maxCount } = raw
   if (typeof enabled !== 'boolean'
       || !(maxDurationSeconds === 15 || maxDurationSeconds === 30 || maxDurationSeconds === 60 || maxDurationSeconds === null)
       || !unsetOrPositive(maxBytes) || !unsetOrPositive(maxCount)) throw new VideoPolicyError('invalid_settings')
+  const adminDuration = raw.adminMaxDurationSeconds
+  if (hasAdminDuration && !(adminDuration === 15 || adminDuration === 30 || adminDuration === 60 || adminDuration === null)) throw new VideoPolicyError('invalid_settings')
   if (hasPilot && (!isPilotId(raw.pilotUserId) || enabled || maxDurationSeconds !== 15)) throw new VideoPolicyError('invalid_settings')
-  return { enabled, maxDurationSeconds, maxBytes, maxCount, ...(hasPilot ? {pilotUserId: raw.pilotUserId as string} : {}) }
+  return { enabled, maxDurationSeconds, maxBytes, maxCount, ...(hasAdminDuration ? {adminMaxDurationSeconds: adminDuration as DurationLimitSeconds} : {}), ...(hasPilot ? {pilotUserId: raw.pilotUserId as string} : {}) }
 }
 
 /** Only an authenticated settings administrator can nominate their own account; callers cannot supply an ID. */

@@ -3,7 +3,6 @@ import { requireAdminPage } from '@/components/AdminAccess'
 import { parseReviewStatus } from '@/lib/review-center'
 import { ReviewCenter } from './ReviewCenter'
 import { hasAdminPermission } from '@/lib/admin-permissions'
-import { PostVideoSettingsPanel } from './PostVideoSettingsPanel'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,8 +19,7 @@ export default async function AdminReviewCenterPage({ searchParams }: { searchPa
   const rawReviewId = Array.isArray(params.reviewId) ? params.reviewId[0] : params.reviewId
   const rawFocus = Array.isArray(params.focus) ? params.focus[0] : params.focus
   return <>
-    {canEditVideoSettings && <PostVideoSettingsPanel />}
-    {canViewVideoQueue && <Link href="/admin/review/videos" prefetch={false} className="mb-3 inline-block rounded border border-sky-200 px-3 py-2 text-sm font-semibold text-brand-700">视频处理记录</Link>}
+    {(canViewVideoQueue || canEditVideoSettings) && <Link href="/admin/review/videos" prefetch={false} className="mb-3 inline-block rounded border border-sky-200 px-3 py-2 text-sm font-semibold text-brand-700">视频管理</Link>}
     {canViewVoiceReports?<Link href="/admin/voice-comments/reports" prefetch={false} className="mb-3 inline-block rounded border border-sky-200 px-3 py-2 text-sm font-semibold text-brand-700">語音舉報</Link>:null}
     <ReviewCenter initialType={rawType || 'ALL'} initialStatus={parseReviewStatus(rawStatus)} initialTargetId={rawTargetId || rawSourceId || rawReviewId || rawFocus || ''} />
   </>

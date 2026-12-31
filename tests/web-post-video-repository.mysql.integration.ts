@@ -9,7 +9,7 @@ if (process.env.DATABASE_URL !== localUrl || process.env.WEB_POST_VIDEO_MYSQL_QA
 
 test('video upload reservation and background lease are atomic in disposable MySQL', async () => {
   const { prisma } = await import('../lib/prisma')
-  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, finishWebPostVideo, listResumableVideoParts, cancelOwnedVideoUpload, cancelOwnedVideoReservation, assertWebPostVideoUploadCapacity } =
+  const { reserveWebPostVideo, initializeOwnedVideoUpload, completeOwnedVideoUpload, claimWebPostVideo, deferDisabledWebPostVideo, finishWebPostVideo, listResumableVideoParts, cancelOwnedVideoUpload, cancelOwnedVideoReservation, assertWebPostVideoUploadCapacity } =
     await import('../lib/web-post-video-repository')
   const policy = {enabled: true, maxDurationSeconds: 15 as const, maxBytes: 1024, maxCount: 1, maxPixels: 2_000_000, maxFrameRate: 60, maxConcurrentUploads: 1, maxReservedUploadBytes: 1024}
   const owner = 'fixture-video-owner'
@@ -59,7 +59,23 @@ test('video upload reservation and background lease are atomic in disposable MyS
     assert.equal(completes, 1)
     await assert.rejects(cancelOwnedVideoUpload(a.id, owner), /video_cancel_conflict/)
     await assert.rejects(completeOwnedVideoUpload(a.id, owner, {...trim, startMs: 300}, policy, storage, new Date(), 500), /video_request_conflict/)
-    const now = new Date(Date.now() + 5_000)
+    let now = new Date(Date.now() + 5_000)
+    // A disabled public rollout with a private pilot never claims another owner's queued asset.
+    assert.equal(await claimWebPostVideo(now,other),null)
+    const pilotClaim = await claimWebPostVideo(now,owner)
+    assert.ok(pilotClaim?.leaseToken)
+    assert.equal(pilotClaim.id,a.id)
+    assert.equal(pilotClaim.attempts,1)
+    // Disablement after claiming defers the same lease, not a failed decode.
+    assert.equal(await deferDisabledWebPostVideo(a.id,pilotClaim.leaseToken,pilotClaim.attempts,now),true)
+    assert.equal(await deferDisabledWebPostVideo(a.id,pilotClaim.leaseToken,pilotClaim.attempts,now),false)
+    const paused = await prisma.webPostVideoAsset.findUniqueOrThrow({where:{id:a.id}})
+    assert.equal(paused.state,'QUEUED')
+    assert.equal(paused.attempts,0)
+    assert.equal(paused.leaseToken,null)
+    assert.equal(paused.leaseUntil,null)
+    assert.equal(await claimWebPostVideo(now,owner),null)
+    now = paused.nextAttemptAt
     const claims = (await Promise.all([claimWebPostVideo(now), claimWebPostVideo(now)])).filter(v => v !== null)
     assert.equal(claims.length, 1)
     const [first] = claims

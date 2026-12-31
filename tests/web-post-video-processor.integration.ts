@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { withProcessedPostVideo } from '../lib/web-post-video-processor'
+import { applyVideoPostAdminDuration, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
 
 const exec = promisify(execFile)
 
@@ -48,6 +49,15 @@ test('exact 15/30/60 second trims stay below the container limit; unlimited may 
     await exec(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
       '-i', 'testsrc2=duration=63:size=64x96:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=63',
       '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', source])
+    const configured = {enabled:true,maxDurationSeconds:15 as const,maxBytes:null,maxCount:null}
+    const envelope = {maxBytes:8_000_000,maxCount:1,maxPixels:1920*1080,maxFrameRate:60,maxConcurrentUploads:1,maxReservedUploadBytes:8_000_000}
+    const ordinary = resolveVideoPostPolicy(applyVideoPostAdminDuration(configured,'USER'),envelope)!
+    const admin = resolveVideoPostPolicy(applyVideoPostAdminDuration(configured,'ADMIN'),envelope)!
+    const selection = {startMs:1000,endMs:21_000}
+    await assert.rejects(withProcessedPostVideo(source,selection,ordinary,bin,async()=>assert.fail('ordinary over-limit video accepted')),/duration_limit/)
+    await withProcessedPostVideo(source,selection,admin,bin,async(_output,measured)=>{
+      assert.ok(measured.durationMs>=19_935&&measured.durationMs<=20_060)
+    })
     for (const cap of [15, 30, 60, null] as const) {
       const expected = (cap ?? 61) * 1_000
       const p = { enabled: true, maxDurationSeconds: cap, maxBytes: 8_000_000, maxCount: 1, maxPixels: 1920 * 1080, maxFrameRate: 60, maxConcurrentUploads: 1, maxReservedUploadBytes: 8_000_000 }

@@ -6,6 +6,7 @@ import type { VideoCompressionSettings } from '@/lib/web-post-video-compression'
 type VideoSetup = {
   enabled: boolean
   maxDurationSeconds: 15 | 30 | 60 | null
+  adminMaxDurationSeconds?: 15 | 30 | 60 | null
   maxBytes: number | null
   maxCount: number | null
   processing: VideoCompressionSettings
@@ -36,10 +37,10 @@ export function PostVideoSettingsPanel() {
     if (!config || busy) return
     setBusy(true)
     setMessage('')
-    const {enabled, maxDurationSeconds, maxBytes, maxCount, processing} = config
+    const {enabled, maxDurationSeconds, adminMaxDurationSeconds = null, maxBytes, maxCount, processing} = config
     try {
       const r = await fetch(endpoint, {method: 'PATCH', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({enabled,maxDurationSeconds,maxBytes,maxCount,processing})})
+        body: JSON.stringify({enabled,maxDurationSeconds,adminMaxDurationSeconds,maxBytes,maxCount,processing})})
       if (!r.ok) throw new Error()
       const body = await r.json() as {config: VideoSetup}
       setConfig(body.config)
@@ -56,7 +57,8 @@ export function PostVideoSettingsPanel() {
       {config ? <form onSubmit={save} className="mt-3 space-y-3">
         <fieldset disabled={busy} className="grid grid-cols-2 gap-3 border-0 p-0 md:grid-cols-4">
           <label>视频发帖<select className={control} value={String(config.enabled)} onChange={e=>setConfig({...config,enabled:e.target.value==='true'})}><option value="true">开放</option><option value="false">关闭</option></select></label>
-          <label>最长时长<select className={control} value={config.maxDurationSeconds ?? 'none'} onChange={e=>setConfig({...config,maxDurationSeconds:e.target.value==='none'?null:Number(e.target.value) as 15|30|60})}><option value={15}>15 秒</option><option value={30}>30 秒</option><option value={60}>60 秒</option><option value="none">不限时长</option></select></label>
+          <label>普通用户最长时长<select className={control} value={config.maxDurationSeconds ?? 'none'} onChange={e=>setConfig({...config,maxDurationSeconds:e.target.value==='none'?null:Number(e.target.value) as 15|30|60})}><option value={15}>15 秒</option><option value={30}>30 秒</option><option value={60}>60 秒</option><option value="none">不限时长</option></select></label>
+          <label>管理员最长时长<select className={control} value={config.adminMaxDurationSeconds ?? 'none'} onChange={e=>setConfig({...config,adminMaxDurationSeconds:e.target.value==='none'?null:Number(e.target.value) as 15|30|60})}><option value={15}>15 秒</option><option value={30}>30 秒</option><option value={60}>60 秒</option><option value="none">不限时长（仍受服务资源上限保护）</option></select></label>
           <label>单个文件上限（MB）<input className={control} type="number" min="1" max="128" step="1" placeholder="默认 128" value={config.maxBytes === null ? '' : config.maxBytes / 1048576}
             onChange={e=>setConfig({...config,maxBytes:e.target.value?Number(e.target.value)*1048576:null})}/></label>
           <label>每帖视频数量<input className={control} type="number" min="1" max="3" placeholder="默认 3" value={config.maxCount ?? ''}

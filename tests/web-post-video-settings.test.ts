@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkFinalOutput } from '../lib/web-post-video-policy'
-import { applyVideoPostPilot, DEFAULT_VIDEO_POST_SETTINGS, parseAdminVideoPostSettings, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
+import { applyVideoPostAdminDuration, applyVideoPostPilot, DEFAULT_VIDEO_POST_SETTINGS, parseAdminVideoPostSettings, parseVideoPostSettings, resolveVideoPostPolicy } from '../lib/web-post-video-settings'
 
 test('a dormant 15-second pilot admits only its authenticated test owner and worker', () => {
   const account = 'test-account-123'
@@ -24,6 +24,28 @@ const envelope = {
   maxFrameRate: 60, maxConcurrentUploads: 2, maxReservedUploadBytes: 2_000,
 }
 const media = { bytes: 100, durationMs: 1000, width: 100, height: 100, frameRate: 30 }
+
+test('administrator duration is independent of normal limits; no bypass of global switch, pilot or resource envelope', () => {
+  const settings = {...DEFAULT_VIDEO_POST_SETTINGS, enabled: true, maxDurationSeconds: 15} as const
+  for (const role of ['ADMIN','SUPER_ADMIN']) {
+    const policy = resolveVideoPostPolicy(applyVideoPostAdminDuration(settings, role), envelope)!
+    assert.equal(policy.maxDurationSeconds,null)
+    assert.doesNotThrow(()=>checkFinalOutput({...media,durationMs:31_000},policy))
+    assert.throws(()=>checkFinalOutput({...media,durationMs:31_000,bytes:1001},policy),/resource_limit/)
+    assert.equal(resolveVideoPostPolicy(applyVideoPostAdminDuration({...settings,adminMaxDurationSeconds:30},role),envelope)?.maxDurationSeconds,30)
+  }
+  for (const role of ['USER','MODERATOR',null]) {
+    const policy = resolveVideoPostPolicy(applyVideoPostAdminDuration(settings,role),envelope)!
+    assert.equal(policy.maxDurationSeconds,15)
+    assert.throws(()=>checkFinalOutput({...media,durationMs:31_000},policy),/duration_limit/)
+  }
+  const pilot = {...settings,enabled:false,pilotUserId:'private-test-owner'}
+  assert.deepEqual(applyVideoPostAdminDuration(pilot,'SUPER_ADMIN'),pilot)
+  assert.equal(applyVideoPostPilot(applyVideoPostAdminDuration(pilot,'ADMIN'),undefined,{userId:'private-test-owner'}).maxDurationSeconds,15)
+  assert.equal(applyVideoPostPilot(applyVideoPostAdminDuration(pilot,'ADMIN'),undefined,{userId:'another-admin'}).enabled,false)
+  for(const adminMaxDurationSeconds of [15,30,60,null] as const) assert.equal(parseVideoPostSettings({...settings,adminMaxDurationSeconds}).adminMaxDurationSeconds,adminMaxDurationSeconds)
+  for(const adminMaxDurationSeconds of [0,31,'60',true,undefined]) assert.throws(()=>parseVideoPostSettings({...settings,adminMaxDurationSeconds}),/invalid_settings/)
+})
 
 test('suggested default is 60 seconds, dormant, and does not invent resource defaults', () => {
   assert.deepEqual(DEFAULT_VIDEO_POST_SETTINGS, { enabled: false, maxDurationSeconds: 60, maxBytes: null, maxCount: null })

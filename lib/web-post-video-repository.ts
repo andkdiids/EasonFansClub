@@ -50,16 +50,17 @@ export async function reserveWebPostVideo(ownerId: string, input: { requestId: s
   }, {isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted})
 }
 
-export async function claimWebPostVideo(now = new Date()) {
+export async function claimWebPostVideo(now = new Date(), onlyOwnerId?: string) {
+  const owner = onlyOwnerId === undefined ? {} : {ownerId:onlyOwnerId}
   const [queued, overdue] = await Promise.all([
-    prisma.webPostVideoAsset.findFirst({where: {state: 'QUEUED', nextAttemptAt: {lte: now}, attempts: {lt: MAX_ATTEMPTS}}, orderBy: [{nextAttemptAt: 'asc'}, {id: 'asc'}], select: {id: true, nextAttemptAt: true}}),
-    prisma.webPostVideoAsset.findFirst({where: {state: 'PROCESSING', leaseUntil: {lte: now}, attempts: {lt: MAX_ATTEMPTS}}, orderBy: [{leaseUntil: 'asc'}, {id: 'asc'}], select: {id: true, leaseUntil: true}}),
+    prisma.webPostVideoAsset.findFirst({where: {...owner,state: 'QUEUED', nextAttemptAt: {lte: now}, attempts: {lt: MAX_ATTEMPTS}}, orderBy: [{nextAttemptAt: 'asc'}, {id: 'asc'}], select: {id: true, nextAttemptAt: true}}),
+    prisma.webPostVideoAsset.findFirst({where: {...owner,state: 'PROCESSING', leaseUntil: {lte: now}, attempts: {lt: MAX_ATTEMPTS}}, orderBy: [{leaseUntil: 'asc'}, {id: 'asc'}], select: {id: true, leaseUntil: true}}),
   ])
   const selected = !queued ? overdue : overdue?.leaseUntil && overdue.leaseUntil < queued.nextAttemptAt ? overdue : queued
   if (!selected) return null
   const leaseToken = randomUUID()
   const result = await prisma.webPostVideoAsset.updateMany({
-    where: {id: selected.id, attempts: {lt: MAX_ATTEMPTS}, OR: [
+    where: {...owner,id: selected.id, attempts: {lt: MAX_ATTEMPTS}, OR: [
       {state: 'QUEUED', nextAttemptAt: {lte: now}},
       {state: 'PROCESSING', leaseUntil: {lte: now}},
     ]},
@@ -80,6 +81,17 @@ export async function finishWebPostVideo(id: string, leaseToken: string, result:
     data: {...result, state: 'READY', leaseToken: null, leaseUntil: null, failureCode: null,
       ...keepOriginal ? {uploadId: null, nextAttemptAt: new Date('9998-01-01T00:00:00.000Z')}
         : {nextAttemptAt: advancing(now, 60 * 60_000)}},
+  })
+  return count === 1
+}
+
+/** A setting switch during a claim is not a failed decode. Release that exact
+ * lease and do not exhaust the user's processing retries while disabled. */
+export async function deferDisabledWebPostVideo(id: string, leaseToken: string, attempt: number, now = new Date()) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > MAX_ATTEMPTS) throw new Error('invalid_video_attempt')
+  const {count} = await prisma.webPostVideoAsset.updateMany({
+    where: {id, state:'PROCESSING', attempts:attempt, leaseToken, leaseUntil:{gt:now}},
+    data: {state:'QUEUED', leaseToken:null, leaseUntil:null, attempts:{decrement:1}, nextAttemptAt:advancing(now,60_000)},
   })
   return count === 1
 }
