@@ -34,7 +34,8 @@ export async function POST(request: Request, context: { params: Promise<{ postId
   const identity = user ? `user:${user.id}` : `anonymous:${anonymousId}`
   const key = createPostViewKey(postId, identity)
   const now = Date.now()
-  const history = parsePostViewHistory(cookieStore.get(POST_VIEW_HISTORY_COOKIE)?.value, now)
+  const incomingHistory = cookieStore.get(POST_VIEW_HISTORY_COOKIE)?.value
+  const history = parsePostViewHistory(incomingHistory, now)
   if (recentRequests.size > 1000) {
     recentRequests.forEach((timestamp, requestKey) => {
       if (timestamp <= now - POST_VIEW_WINDOW_MS) recentRequests.delete(requestKey)
@@ -65,7 +66,9 @@ export async function POST(request: Request, context: { params: Promise<{ postId
   }
 
   const response = NextResponse.json({ viewCount: post.viewCount, counted: shouldIncrement }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
-  response.cookies.set(POST_VIEW_HISTORY_COOKIE, serializePostViewHistory(recordPostView(history, key, now)), {
+  const encodedHistory = serializePostViewHistory(recordPostView(history, key, now))
+  // Upgrade a legacy cookie once; do not send an identical cookie again on a duplicate view.
+  if (encodedHistory !== incomingHistory) response.cookies.set(POST_VIEW_HISTORY_COOKIE, encodedHistory, {
     httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 24,
   })
   if (!user && anonymousId && !cookieStore.get(POST_VIEWER_COOKIE)) {
