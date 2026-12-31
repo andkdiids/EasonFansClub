@@ -51,6 +51,7 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
   const group = await import('../app/api/posts/[postId]/profile-group/route')
   const pin = await import('../app/api/posts/[postId]/profile-pin/route')
   const createGroup = await import('../app/api/profile/post-groups/route')
+  const privacy = await import('../app/api/settings/privacy/route')
 
   async function seed(label: string, permission?: 'post_manage' | 'reply_manage') {
     const name = 'qa-native-post-' + label + '-' + randomUUID()
@@ -110,6 +111,8 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
         ...(['POST', 'PATCH'].includes(method) ? { body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } : {}),
       } as RequestInit)
       const result = await context.run(nextRequest, async () => {
+        if (path === '/api/settings/privacy' && method === 'GET') return privacy.GET(request)
+        if (path === '/api/settings/privacy' && method === 'PATCH') return privacy.PATCH(request)
         if (path === '/api/profile/post-groups' && method === 'POST') return createGroup.POST(request)
         const match = /^\/api\/posts\/([A-Za-z0-9_-]+)(?:\/(edit|profile-group|profile-pin))?$/.exec(path)
         if (!match) return new Response(null, { status: 404 })
@@ -167,6 +170,23 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
     assert.equal((await call(closedPath!, owner.token, method!, method === 'PATCH' || method === 'POST' ? {} : undefined)).status, 401)
   }
   const validCookie = { cookie: authCookieName + '=' + owner.cookieToken }
+  const privacyPath='/api/settings/privacy'
+  const privacyOwner=await expect(await call(privacyPath,owner.token),200)
+  assert.equal((await privacyOwner.json()).privacy.showPosts,true)
+  await expect(await call(privacyPath),401)
+  await expect(await call(privacyPath,'invalid-token','GET',undefined,validCookie),401)
+  await expect(await call(privacyPath,owner.token,'PATCH',{showPosts:false,profilePostWindow:'THREE_DAYS',profileCheckInMessageWindow:'ONLY_ME'}),200)
+  assert.equal((await (await expect(await call(privacyPath,other.token),200)).json()).privacy.showPosts,true)
+  assert.equal((await (await expect(await call(privacyPath+'?userId='+other.id,owner.token),200)).json()).privacy.showPosts,false)
+  await expect(await call(privacyPath,owner.token,'PATCH',{showFavorites:false}),400)
+  await expect(await call(privacyPath,owner.token,'PATCH',{userId:other.id,showPosts:false}),400)
+  await expect(await call(privacyPath,owner.token,'PATCH',{showPosts:true},{origin:'https://unrelated.invalid','sec-fetch-site':'cross-site'}),403)
+  await expect(await call(privacyPath,undefined,'PATCH',{showPosts:true},{...validCookie,origin:'https://unrelated.invalid','sec-fetch-site':'cross-site'}),403)
+  assert.equal((await (await expect(await call(privacyPath,undefined,'GET',undefined,validCookie),200)).json()).privacy.showPosts,false)
+  await expect(await call(privacyPath,undefined,'PATCH',{showPosts:true,profilePostWindow:'ALL',profileCheckInMessageWindow:'ALL'},{...validCookie,origin}),200)
+  assert.equal((await db.userPrivacySetting.findUniqueOrThrow({where:{userId:owner.id}})).showPosts,true)
+  assert.equal(await db.userPrivacySetting.count({where:{userId:other.id}}),0)
+  assert.equal((await call(privacyPath,owner.token,'POST',{})).status,401)
   await expect(await call(path(a.id, '/edit')), 401)
   await expect(await call(path(a.id, '/edit'), 'invalid-token', 'GET', undefined, validCookie), 401)
   assert.deepEqual(flags(await describe(a.id, owner.token)), [true, false, false, true, true])
