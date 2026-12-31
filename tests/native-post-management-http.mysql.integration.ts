@@ -52,6 +52,8 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
   const pin = await import('../app/api/posts/[postId]/profile-pin/route')
   const createGroup = await import('../app/api/profile/post-groups/route')
   const privacy = await import('../app/api/settings/privacy/route')
+  const view = await import('../app/api/posts/[postId]/view/route')
+  const {createPostViewKey,parsePostViewHistory,shouldCountPostView,POST_VIEW_HISTORY_COOKIE}=await import('@/lib/post-views')
 
   async function seed(label: string, permission?: 'post_manage' | 'reply_manage') {
     const name = 'qa-native-post-' + label + '-' + randomUUID()
@@ -114,7 +116,7 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
         if (path === '/api/settings/privacy' && method === 'GET') return privacy.GET(request)
         if (path === '/api/settings/privacy' && method === 'PATCH') return privacy.PATCH(request)
         if (path === '/api/profile/post-groups' && method === 'POST') return createGroup.POST(request)
-        const match = /^\/api\/posts\/([A-Za-z0-9_-]+)(?:\/(edit|profile-group|profile-pin))?$/.exec(path)
+        const match = /^\/api\/posts\/([A-Za-z0-9_-]+)(?:\/(edit|profile-group|profile-pin|view))?$/.exec(path)
         if (!match) return new Response(null, { status: 404 })
         const params = { params: Promise.resolve({ postId: match[1]! }) }
         if (!match[2]) {
@@ -122,6 +124,7 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
           if (method === 'PATCH') return post.PATCH(request, params)
           if (method === 'DELETE') return post.DELETE(request, params)
         }
+        if (match[2] === 'view' && method === 'POST') return view.POST(request, params)
         if (match[2] === 'edit' && method === 'GET') return edit.GET(request, params)
         if (match[2] === 'profile-group' && method === 'PATCH') return group.PATCH(request, params)
         if (match[2] === 'profile-pin' && method === 'POST') return pin.POST(request, params)
@@ -170,6 +173,23 @@ test('real post management HTTP middleware + MySQL: capabilities, author/admin b
     assert.equal((await call(closedPath!, owner.token, method!, method === 'PATCH' || method === 'POST' ? {} : undefined)).status, 401)
   }
   const validCookie = { cookie: authCookieName + '=' + owner.cookieToken }
+  // Drive the real Cookie-authenticated view route with a full legacy history.
+  const now=Date.now(), oldKeys=Array.from({length:50},(_,i)=>createPostViewKey('fixture-other-post-'+i,'user:'+owner.id))
+  const legacy=Buffer.from(JSON.stringify(Object.fromEntries(oldKeys.map((key,i)=>[key,now-i*10])))).toString('base64url')
+  const beforeView=await db.post.findUniqueOrThrow({where:{id:a.id},select:{viewCount:true}})
+  const viewed=await call(path(a.id,'/view'),undefined,'POST',{}, {cookie:validCookie.cookie+'; '+POST_VIEW_HISTORY_COOKIE+'='+legacy})
+  assert.equal(viewed.status,200,await viewed.clone().text())
+  const compactCookie=viewed.headers.getSetCookie().find(v=>v.startsWith(POST_VIEW_HISTORY_COOKIE+'='))
+  assert.ok(compactCookie);const compactValue=compactCookie.split(';',1)[0]!.slice(POST_VIEW_HISTORY_COOKIE.length+1)
+  assert.ok(compactValue.startsWith('v2.'));assert.ok(compactValue.length<=1470)
+  const restored=parsePostViewHistory(compactValue,Date.now())
+  assert.equal(Object.keys(restored).length,50)
+  assert.equal(shouldCountPostView(restored,oldKeys[0]!,Date.now()),false)
+  assert.equal((await viewed.json()).viewCount,beforeView.viewCount+1)
+  const repeated=await call(path(a.id,'/view'),undefined,'POST',{}, {cookie:validCookie.cookie+'; '+POST_VIEW_HISTORY_COOKIE+'='+compactValue})
+  assert.equal(repeated.status,200);assert.equal((await repeated.json()).viewCount,beforeView.viewCount+1)
+  assert.ok(!repeated.headers.getSetCookie().some(v=>v.startsWith(POST_VIEW_HISTORY_COOKIE+'=')), 'same compact cookie is not resent')
+  assert.equal((await db.post.findUniqueOrThrow({where:{id:a.id},select:{viewCount:true}})).viewCount,beforeView.viewCount+1)
   const privacyPath='/api/settings/privacy'
   const privacyOwner=await expect(await call(privacyPath,owner.token),200)
   assert.equal((await privacyOwner.json()).privacy.showPosts,true)
