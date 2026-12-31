@@ -41,7 +41,7 @@ test('authenticated native daily reads and public badge GIF enforce exact ingres
   }
   const seedBadge=async(visibility:'PUBLIC'|'SECRET'|'HIDDEN',enabled=true,state:'READY'|'QUEUED'='READY')=>{
     const id=randomUUID(),rev=randomUUID();const asset=await db.badgeGifAsset.create({data:{id,uploaderId:a.id,sourceKey:'fixture/'+id,sourceBytes:123,state,displayKey:`badge-gif/ready/${id}/${rev}/display.gif`,displayBytes:123,verifiedAt:now}})
-    const badge=await db.badge.create({data:{name:'fixture '+id,slug:id,code:id,visibility,isEnabled:enabled,motionAssetId:asset.id}});return {badge,rev,asset}
+    const badgeIdentity=randomUUID();const badge=await db.badge.create({data:{name:'fixture '+badgeIdentity,slug:badgeIdentity,code:badgeIdentity,visibility,isEnabled:enabled,motionAssetId:asset.id}});return {badge,rev,asset}
   }
   const pub=await seedBadge('PUBLIC'),secret=await seedBadge('SECRET'),hiddenBadge=await seedBadge('HIDDEN'),disabled=await seedBadge('PUBLIC',false),queued=await seedBadge('PUBLIC',true,'QUEUED')
   const grayed=await seedBadge('PUBLIC'), inactive=await seedBadge('PUBLIC')
