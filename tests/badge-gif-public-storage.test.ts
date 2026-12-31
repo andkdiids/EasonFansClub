@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createBadgeGifSourceDisk } from '../lib/badge-gif-source-disk'
-import { badgeGifPublicDetailPosterKey, badgeGifPublicDisplayKey } from '../lib/badge-gif-public-display'
+import { badgeGifPublicDetailPosterKey, badgeGifPublicDisplayKey, getVerifiedPublicBadgeMotion } from '../lib/badge-gif-public-display'
 
 const id = '12345678-abcd-abcd-abcd-123456789abc'
 const lease = '87654321-abcd-abcd-abcd-123456789abc'
@@ -42,4 +42,12 @@ test('local originals remain unchanged and cannot be overwritten', async () => {
     const { rmdir } = await import('node:fs/promises')
     await rmdir(root)
   }
+})
+
+test('public motion detail hint and URL use the same verified revision and strict authorization gate',()=>{
+  const asset={id,state:'READY',displayKey:'badge-gif/ready/'+id+'/'+lease+'/display.gif',displayBytes:5926178,verifiedAt:new Date(0)}
+  const badge={visibility:'PUBLIC',isActive:true,isEnabled:true,MotionAsset:asset}
+  assert.deepEqual(getVerifiedPublicBadgeMotion(badge),{key:'badges/motion/'+id+'/'+lease+'/display.gif',detailKey:'badges/motion/'+id+'/'+lease+'/detail-v1.webp',displayBytes:5926178})
+  for (const patch of [{visibility:'HIDDEN'},{visibility:'SECRET'},{isActive:false},{isEnabled:false},{MotionAsset:null}]) assert.equal(getVerifiedPublicBadgeMotion({...badge,...patch}),null)
+  for(const patch of [{state:'QUEUED'},{verifiedAt:null},{displayBytes:0},{displayBytes:7000000},{displayKey:'badge-gif/raw/'+id+'/original.gif'},{id:lease}])assert.equal(getVerifiedPublicBadgeMotion({...badge,MotionAsset:{...asset,...patch}}),null)
 })

@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
-import { badgeGifPublicDetailPosterKey, badgeGifPublicDisplayKey } from '@/lib/badge-gif-public-display'
+import { getVerifiedPublicBadgeMotion } from '@/lib/badge-gif-public-display'
 import { buildPublicMediaUrl } from '@/lib/media-url'
-import { BADGE_GIF_DISPLAY_LIMIT_BYTES } from '@/lib/gif-display-verification'
 import { prisma } from '@/lib/prisma'
 import { requireRequestUser } from '@/lib/security'
 
@@ -20,12 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ badg
     isEnabled: true, isActive: true, visibility: true,
     MotionAsset: { select: { id: true, state: true, displayKey: true, displayBytes: true, verifiedAt: true } },
   } })
-  if (!badge?.isEnabled || !badge.isActive || badge.visibility !== 'PUBLIC') return missing()
-  const asset = badge.MotionAsset
-  if (asset?.state !== 'READY' || !asset.verifiedAt || !asset.displayKey || !asset.displayBytes ||
-      asset.displayBytes < 1 || asset.displayBytes >= BADGE_GIF_DISPLAY_LIMIT_BYTES) return missing()
-  const key = badgeGifPublicDisplayKey(asset.displayKey, asset.id)
-  const detailKey = badgeGifPublicDetailPosterKey(asset.displayKey, asset.id)
-  return key ? NextResponse.json({ url: buildPublicMediaUrl(key), displayBytes: asset.displayBytes,
-    detailPosterUrl: detailKey ? buildPublicMediaUrl(detailKey) : null, expiresInSeconds: 60 }, { headers: noStore }) : missing()
+  const motion = badge && getVerifiedPublicBadgeMotion(badge)
+  return motion ? NextResponse.json({ url: buildPublicMediaUrl(motion.key), displayBytes: motion.displayBytes,
+    detailPosterUrl: motion.detailKey ? buildPublicMediaUrl(motion.detailKey) : null, expiresInSeconds: 60 }, { headers: noStore }) : missing()
 }
