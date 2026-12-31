@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { once } from 'node:events'
+import { createConnection } from 'node:net'
+import { Agent, request as httpRequest } from 'node:http'
+import { getCloneableBody } from 'next/dist/server/body-streams'
 import { readFileSync } from 'node:fs'
 import { boundedPacketDatabaseUrl,createPacketHttpServer,packetHttpPath } from '../lib/redemption-packet-http'
 import { getWebAccountRequestActor,withWebAccountIngress } from '../lib/web-account-ingress'
@@ -132,4 +135,100 @@ test('finished HTTP response cannot release an unresolved dispatch during drain'
     assert.equal(await stopping,true)
     assert.equal(runtime.drainDiagnostics().activeDispatches,0)
   }finally{release();runtime.closeAllConnections()}
+})
+
+// Use the actual installed Next middleware clone, not a substitute stream.
+test('incomplete packet body on disconnected transport never reaches business dispatch',async()=>{
+  let entered=0
+  const runtime=createPacketHttpServer(async(_req,res)=>{entered++;res.end('unexpected')},'5'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  const client=createConnection({port:addr.port,host:'127.0.0.1'})
+  try{
+    await once(client,'connect')
+    client.write('POST '+packetHttpPath+' HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\nContent-Type: application/json\r\n\r\n{"x":')
+    const deadline=Date.now()+1000
+    while(runtime.drainDiagnostics().activeDispatches!==1&&Date.now()<deadline)await new Promise(r=>setTimeout(r,5))
+    assert.equal(runtime.drainDiagnostics().activeDispatches,1)
+    client.destroy();await once(client,'close')
+    assert.equal(await runtime.drain(1000),true)
+    assert.equal(entered,0);assert.equal(runtime.drainDiagnostics().activeDispatches,0)
+  }finally{client.destroy();runtime.closeAllConnections()}
+})
+
+test('complete POST body stays readable by actual Next clone after transport closes, while dispatch still owns admission',async()=>{
+  let entered!:()=>void,release!:()=>void
+  const inside=new Promise<void>(r=>{entered=r}),gate=new Promise<void>(r=>{release=r})
+  const data=Buffer.from('{"text":"synthetic-测试"}')
+  let verified=false
+  const runtime=createPacketHttpServer(async(req,res)=>{
+    entered();await gate
+    const clone=getCloneableBody(req)
+    const first:Buffer[]=[];for await(const chunk of clone.cloneBodyStream())first.push(Buffer.from(chunk))
+    await clone.finalize()
+    const second:Buffer[]=[];for await(const chunk of req)second.push(Buffer.from(chunk))
+    assert.deepEqual(Buffer.concat(first),data);assert.deepEqual(Buffer.concat(second),data)
+    assert.equal(req.method,'POST');assert.equal(req.url,packetHttpPath)
+    assert.equal(req.headers.authorization,'Bearer synthetic-token')
+    assert.equal(req.headers.cookie,'synthetic=only');assert.ok(res.destroyed)
+    verified=true
+  },'6'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  const ctrl=new AbortController()
+  const pending=fetch('http://127.0.0.1:'+addr.port+packetHttpPath,{method:'POST',body:data,headers:{authorization:'Bearer synthetic-token',cookie:'synthetic=only'},signal:ctrl.signal}).catch(()=>null)
+  try{
+    await inside;ctrl.abort();await pending
+    const stopping=runtime.drain(2000)
+    const deadline=Date.now()+1000
+    while(runtime.drainDiagnostics().disconnectedButActive!==1&&Date.now()<deadline)await new Promise(r=>setTimeout(r,5))
+    assert.equal(runtime.drainDiagnostics().activeDispatches,1)
+    assert.equal(runtime.drainDiagnostics().disconnectedButActive,1)
+    release();assert.equal(await stopping,true);assert.equal(verified,true)
+  }finally{release();runtime.closeAllConnections()}
+})
+
+test('complete packet requests reuse the live keep-alive socket and preserve raw headers and exact byte contents',async()=>{
+  const ports:number[]=[]
+  const runtime=createPacketHttpServer(async(req,res)=>{
+    const clone=getCloneableBody(req);const chunks:Buffer[]=[]
+    for await(const chunk of clone.cloneBodyStream())chunks.push(Buffer.from(chunk))
+    await clone.finalize()
+    ports.push(req.socket.remotePort??0)
+    const replay:Buffer[]=[];for await(const chunk of req)replay.push(Buffer.from(chunk))
+    assert.deepEqual(Buffer.concat(replay),Buffer.concat(chunks))
+    assert.ok(req.rawHeaders.includes('synthetic-identity'))
+    res.end(Buffer.concat(replay))
+  },'7'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  const agent=new Agent({keepAlive:true,maxSockets:1})
+  const send=(data:Buffer)=>new Promise<Buffer>((resolve,reject)=>{
+    const call=httpRequest({host:'127.0.0.1',port:addr.port,path:packetHttpPath,method:'POST',agent,headers:{'Content-Length':data.length,'X-Test-Identity':'synthetic-identity'}},res=>{
+      const out:Buffer[]=[];res.on('data',chunk=>out.push(Buffer.from(chunk)));res.on('end',()=>{if(res.statusCode!==200)reject(Error('HTTP '+res.statusCode));else resolve(Buffer.concat(out))});res.on('error',reject)
+    });call.on('error',reject);call.end(data)
+  })
+  try{
+    const one=Buffer.from('{"text":"测试"}'),two=Buffer.alloc(0)
+    assert.deepEqual(await send(one),one);assert.deepEqual(await send(two),two)
+    assert.equal(ports.length,2);assert.ok(ports[0]);assert.equal(ports[1],ports[0])
+  }finally{agent.destroy();runtime.closeAllConnections();await new Promise<void>(r=>runtime.close(()=>r()))}
+})
+// An open but stalled sender is also bounded before the business handler.
+test('incomplete open packet body times out without dispatch', {timeout:12000}, async()=>{
+  let entered=0
+  const runtime=createPacketHttpServer(async(_req,res)=>{entered++;res.end('unexpected')},'8'.repeat(40),()=>false)
+  runtime.listen(0,'127.0.0.1');await once(runtime,'listening')
+  const addr=runtime.address();assert.ok(addr&&typeof addr!=='string')
+  const client=createConnection({port:addr.port,host:'127.0.0.1'})
+  try{
+    await once(client,'connect')
+    const closed=once(client,'close')
+    client.write('POST '+packetHttpPath+' HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\n\r\n{"x":')
+    const deadline=Date.now()+1000
+    while(runtime.drainDiagnostics().activeDispatches!==1&&Date.now()<deadline)await new Promise(r=>setTimeout(r,5))
+    assert.equal(runtime.drainDiagnostics().activeDispatches,1)
+    await closed
+    assert.equal(await runtime.drain(1000),true);assert.equal(entered,0)
+  }finally{client.destroy();runtime.closeAllConnections()}
 })

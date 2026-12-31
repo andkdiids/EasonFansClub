@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, IncomingMessage, type ServerResponse } from 'node:http'
 import { performance } from 'node:perf_hooks'
 import type { Socket } from 'node:net'
 export const packetHttpPath='/api/redemption-codes/packets'
@@ -16,6 +16,40 @@ export function boundedPacketDatabaseUrl(raw:string) {
   url.searchParams.set('connect_timeout','3')
   return url.toString()
 }
+const MAX_PACKET_BODY_BYTES=8192
+const PACKET_BODY_READ_TIMEOUT_MS=8000
+
+// Next's middleware clones IncomingMessage using data/end events. It does not
+// propagate a premature close/error to the clone; a disconnected transport can
+// otherwise leave a dispatch waiting indefinitely. Only forward complete bounded
+// POST bodies. Replay exact bytes through a real independent IncomingMessage;
+// the real response/socket, identity headers and business promise stay intact.
+async function completePacketBody(request:IncomingMessage,length:number):Promise<IncomingMessage|null> {
+  const chunks:Buffer[]=[]
+  let bytes=0
+  const timeout=setTimeout(()=>request.destroy(new Error('PACKET_BODY_READ_TIMEOUT')),PACKET_BODY_READ_TIMEOUT_MS)
+  try {
+    for await(const chunk of request){
+      const data=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
+      bytes+=data.length
+      if(bytes>length||bytes>MAX_PACKET_BODY_BYTES)return null
+      chunks.push(data)
+    }
+    if(!request.complete||bytes!==length)return null
+    const replay=new IncomingMessage(request.socket)
+    replay.method=request.method
+    replay.url=request.url
+    replay.rawHeaders=[...request.rawHeaders]
+    replay.headers={...request.headers}
+    replay.httpVersion=request.httpVersion
+    replay.httpVersionMajor=request.httpVersionMajor
+    replay.httpVersionMinor=request.httpVersionMinor
+    replay.complete=true
+    if(bytes)replay.push(Buffer.concat(chunks,bytes))
+    replay.push(null)
+    return replay
+  }catch{return null}finally{clearTimeout(timeout)}
+}
 type Dispatch=(request:IncomingMessage,response:ServerResponse)=>void|Promise<void>
 export function createPacketHttpServer(dispatch:Dispatch,release:string,isHeld:()=>boolean) {
   const dispatches=new Set<{started:number;responseFinished:boolean;responseClosedEarly:boolean}>()
@@ -31,14 +65,22 @@ export function createPacketHttpServer(dispatch:Dispatch,release:string,isHeld:(
     if(request.method!=='GET'&&request.method!=='POST'){json(response,405,{ok:false},{Allow:'GET, POST',Connection:'close'});return}
     const length=request.headers['content-length']
     if(request.headers['transfer-encoding']||(request.method==='POST'&&length==null)){json(response,411,{ok:false},{Connection:'close'});return}
-    if((length!=null&&Number(length)>8192)||(request.method==='GET'&&Number(length??0)>0)){json(response,413,{ok:false},{Connection:'close'});return}
+    if(length!=null&&(!/^[0-9]+$/.test(length)||!Number.isSafeInteger(Number(length)))){json(response,400,{ok:false},{Connection:'close'});return}
+    if((length!=null&&Number(length)>MAX_PACKET_BODY_BYTES)||(request.method==='GET'&&Number(length??0)>0)){json(response,413,{ok:false},{Connection:'close'});return}
     if(draining||isHeld()||dispatches.size>=12){json(response,503,busy,{'Retry-After':'3',Connection:'close'});return}
     const state={started:performance.now(),responseFinished:false,responseClosedEarly:false}
     dispatches.add(state)
     response.once('finish',()=>{state.responseFinished=true})
     response.once('close',()=>{state.responseClosedEarly=!response.writableFinished})
     // Never free admission on client disconnect while a receipt may still be committed.
-    try { await dispatch(request,response) }
+    try {
+      const admitted=request.method==='POST'?await completePacketBody(request,Number(length)):request
+      // No business handler has been called yet. Never start a new operation
+      // after an incomplete body or a connection already known to be closed.
+      if(!admitted){if(!response.destroyed&&!response.headersSent)json(response,400,{ok:false},{Connection:'close'});return}
+      if(response.destroyed||request.socket.destroyed)return
+      await dispatch(admitted,response)
+    }
     catch { if(!response.headersSent)json(response,503,busy,{'Retry-After':'3',Connection:'close'});else response.destroy() }
     finally { dispatches.delete(state);onDispatchSettled() }
   })
