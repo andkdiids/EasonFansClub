@@ -60,6 +60,15 @@ export function canPlayFullMusic(user?: Pick<SessionUser, 'role' | 'canPlayFullM
   return user?.role === 'SUPER_ADMIN' || user?.canPlayFullMusic === true
 }
 
+/** Metadata only; the protected playback route independently checks the current
+ * account and whether the source exists. Never serialize the source key. */
+export function musicFullPlaybackHint(
+  sourceConfigured: boolean,
+  user?: Pick<SessionUser, 'role' | 'canPlayFullMusic'> | null,
+): {fullPlaybackAvailable?: true} {
+  return canPlayFullMusic(user) && sourceConfigured ? {fullPlaybackAvailable:true} : {}
+}
+
 export function getMusicPlaybackUrl(songId: string) {
   return `/api/music/songs/${encodeURIComponent(songId)}/playback`
 }

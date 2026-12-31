@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { canAnalyzeMusicPlaybackUrl, resolveMusicPlayback } from '../lib/music-playback'
+import { canAnalyzeMusicPlaybackUrl, musicFullPlaybackHint, resolveMusicPlayback } from '../lib/music-playback'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 
@@ -54,6 +54,14 @@ test('playback resolution keeps preview fallback and full permission separate', 
   assert.equal(resolveMusicPlayback({ id: 'song-3', previewUrl: 'https://public.example/preview.mp3', sourceAudioPath: null }, { role: 'ADMIN', canPlayFullMusic: true }).isFullPlayback, false)
 })
 
+test('private playback hint only projects existing authorization and configured source without exposing the key', () => {
+  assert.deepEqual(musicFullPlaybackHint(true,null),{})
+  assert.deepEqual(musicFullPlaybackHint(true,{role:'USER',canPlayFullMusic:false}),{})
+  assert.deepEqual(musicFullPlaybackHint(true,{role:'ADMIN',canPlayFullMusic:false}),{})
+  assert.deepEqual(musicFullPlaybackHint(true,{role:'ADMIN',canPlayFullMusic:true}),{fullPlaybackAvailable:true})
+  assert.deepEqual(musicFullPlaybackHint(true,{role:'SUPER_ADMIN',canPlayFullMusic:false}),{fullPlaybackAvailable:true})
+  assert.deepEqual(musicFullPlaybackHint(false,{role:'SUPER_ADMIN'}),{})
+})
 test('the single player resolves the API before assigning one audio source and logs sanitized state', () => {
   const provider = read('components/music/MusicPlayerProvider.tsx')
   const audioFactory = read('lib/music-browser-playback.ts')

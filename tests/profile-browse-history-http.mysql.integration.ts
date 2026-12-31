@@ -33,10 +33,18 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
   const remark = await import('../app/api/friends/[userId]/remark/route')
   const me = await import('../app/api/users/me/route')
   const video = await import('../app/api/media/post-video/upload/route')
+  const musicSong = await import('../app/api/music/songs/[songId]/route')
+  const musicAlbum = await import('../app/api/music/albums/[albumId]/route')
+  const musicPlayback = await import('../app/api/music/songs/[songId]/playback/route')
+  const musicAudio = await import('../app/api/music/songs/[songId]/playback/audio/route')
   const users: string[] = [], posts: string[] = [], videos: string[] = []
-  let board = '', origin = ''
+  let board = '', origin = '', fixtureMusicAlbum = ''
   const suffix = randomUUID()
   t.after(async () => {
+    if (fixtureMusicAlbum) {
+      await prisma.musicSong.deleteMany({where:{albumId:fixtureMusicAlbum}})
+      await prisma.musicAlbum.delete({where:{id:fixtureMusicAlbum}})
+    }
     await prisma.webPostVideoAsset.deleteMany({where:{id:{in:videos}}})
     await prisma.post.deleteMany({ where: { id: { in: posts } } })
     if (board) await prisma.board.deleteMany({ where: { id: board } })
@@ -53,6 +61,9 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
       const ingress = await middleware(new NextRequest(request.url, { method: request.method, headers }))
       const path = new URL(request.url).pathname
       const postId = /^\/api\/posts\/([^/]+)$/.exec(path)?.[1]
+      const music = /^\/api\/music\/songs\/([^/]+)(?:\/(playback(?:\/audio)?))?$/.exec(path)
+      const albumId = /^\/api\/music\/albums\/([^/]+)$/.exec(path)?.[1]
+      const musicContext = {params:Promise.resolve({songId:music?.[1]||''})}
       const social = /^\/api\/users\/([^/]+)\/(relationship|followers|following|follow)$/.exec(path)
       const remarkId = /^\/api\/friends\/([^/]+)\/remark$/.exec(path)?.[1]
       const socialContext = {params:Promise.resolve({userId:social?.[1]||''})}
@@ -60,6 +71,8 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
         : path === '/api/profile/view-history' && request.method === 'GET' ? await history.GET(request)
         : path === '/api/profile/view-history' && request.method === 'POST' ? await history.POST(request)
         : path === '/api/users/me' && request.method === 'GET' ? await me.GET(request)
+        : music && request.method === 'GET' ? (music[2] === 'playback/audio' ? await musicAudio.GET(request,musicContext) : music[2] === 'playback' ? await musicPlayback.GET(request,musicContext) : await musicSong.GET(request,musicContext))
+        : albumId && request.method === 'GET' ? await musicAlbum.GET(request,{params:Promise.resolve({albumId})})
         : path === '/api/media/post-video/upload' && request.method === 'GET' ? await video.GET(request)
         : path === '/api/media/post-video/upload' && request.method === 'POST' ? await video.POST(request)
         : social?.[2] === 'relationship' && request.method === 'GET' ? await relation.GET(request,socialContext)
@@ -115,6 +128,36 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
     await prisma.user.update({where:{id:policyAdmin.id},data:{role:'USER'}})
     assert.equal((await request(videoBase,policyAdmin.token)).data.maxDurationSeconds,15)
   } finally {await prisma.siteSetting.delete({where:{key:policyKey}})}
+  // Catalogue permission is a projection, not an authorization credential. No audio
+  // object is accessed: the only source key is a synthetic, nonexistent fixture.
+  const albumFixture = await prisma.musicAlbum.create({data:{name:'qa-catalogue-'+suffix,artist:'Synthetic fixture',releaseYear:2026,status:'PUBLISHED'}})
+  fixtureMusicAlbum=albumFixture.id
+  const privateKey='qa-only-nonexistent/'+randomUUID()+'.wav'
+  const track = await prisma.musicSong.create({data:{title:'qa fixture source',artist:'Synthetic fixture',albumId:fixtureMusicAlbum,trackNumber:1,releaseYear:2026,sourceAudioPath:privateKey}})
+  const missingTrack = await prisma.musicSong.create({data:{title:'qa fixture missing',artist:'Synthetic fixture',albumId:fixtureMusicAlbum,trackNumber:2,releaseYear:2026}})
+  const songPath='/api/music/songs/'+track.id, albumPath='/api/music/albums/'+fixtureMusicAlbum
+  await prisma.user.update({where:{id:policyAdmin.id},data:{role:'ADMIN',canPlayFullMusic:false}})
+  for (const token of [a.token,policyAdmin.token,policySuper.token]) {
+    const songResponse=await request(songPath+'?role=SUPER_ADMIN',token)
+    const albumResponse=await request(albumPath,token)
+    assert.equal(songResponse.status,200);assert.equal(albumResponse.status,200)
+    assert.match(songResponse.cache||'',/private.*no-store/);assert.match(albumResponse.cache||'',/private.*no-store/)
+    assert.match(songResponse.vary||'',/Authorization/);assert.match(albumResponse.vary||'',/Authorization/)
+    assert.equal(songResponse.data.song.fullPlaybackAvailable,token===policySuper.token?true:undefined)
+    assert.equal(albumResponse.data.album.songs.find((x:{id:string})=>x.id===track.id).fullPlaybackAvailable,token===policySuper.token?true:undefined)
+    assert.equal(albumResponse.data.album.songs.find((x:{id:string})=>x.id===missingTrack.id).fullPlaybackAvailable,undefined)
+    assert.ok(!JSON.stringify(songResponse.data).includes(privateKey));assert.ok(!JSON.stringify(albumResponse.data).includes(privateKey))
+    assert.ok(!JSON.stringify(albumResponse.data).includes('sourceAudioPath'))
+  }
+  assert.equal((await request(songPath,'invalid')).status,401)
+  assert.equal((await request(songPath+'/playback/audio',a.token)).status,403)
+  assert.equal((await request(songPath+'/playback',a.token)).status,404)
+  assert.equal((await request('/api/music/songs/'+missingTrack.id+'/playback/audio',policySuper.token)).status,404)
+  await prisma.user.update({where:{id:policyAdmin.id},data:{canPlayFullMusic:true}})
+  assert.equal((await request(songPath,policyAdmin.token)).data.song.fullPlaybackAvailable,true)
+  await prisma.user.update({where:{id:policyAdmin.id},data:{canPlayFullMusic:false}})
+  assert.equal((await request(songPath,policyAdmin.token)).data.song.fullPlaybackAvailable,undefined)
+  assert.equal((await request(songPath+'/playback/audio',policyAdmin.token)).status,403)
   const videoId=randomUUID();videos.push(videoId)
   await prisma.webPostVideoAsset.create({data:{id:videoId,ownerId:a.id,requestId:randomUUID(),state:'READY',rawKey:'web-post-video/raw/'+videoId,reservedBytes:1048576,partBytes:1048576,partCount:1,expiresAt:new Date(Date.now()+60000),nextAttemptAt:new Date(),durationMs:1000,width:320,height:180}})
   const capability=await request(videoBase,a.token)

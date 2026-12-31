@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import { musicFullPlaybackHint } from '@/lib/music-playback'
+import { getFullPlaybackSongIds } from '@/lib/music-playback-eligibility'
 import { getEasMusicSongLikeState } from '@/lib/easmusic-likes'
 import { toPublicMediaUrl } from '@/lib/media-url'
 import { prisma } from '@/lib/prisma'
@@ -24,12 +26,13 @@ export async function GET(request: Request, { params }: Context) {
   const auth = await resolveRequestAuth(request)
   if (auth.response) return auth.response
   const { previewUrl, ...metadata } = song
-  const like = await getEasMusicSongLikeState(song.id, auth.user?.id)
+  const [like, fullIds] = await Promise.all([getEasMusicSongLikeState(song.id, auth.user?.id), getFullPlaybackSongIds([song.id],auth.user)])
   return NextResponse.json({ song: {
     ...metadata,
     coverUrl: toPublicMediaUrl(song.coverUrl || song.MusicAlbum.coverUrl),
     album: { ...song.MusicAlbum, coverUrl: toPublicMediaUrl(song.MusicAlbum.coverUrl) },
     hasPreview: Boolean(toPublicMediaUrl(previewUrl)),
+    ...musicFullPlaybackHint(fullIds.has(song.id), auth.user),
     liked: like.liked,
     likeCount: like.likeCount,
   } }, { headers: { 'Cache-Control': auth.user ? 'private, no-store' : 'public, max-age=30, s-maxage=60', Vary: 'Cookie, Authorization' } })
