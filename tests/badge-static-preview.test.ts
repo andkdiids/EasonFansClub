@@ -64,7 +64,7 @@ test('publication gate rejects other keys and coalesces cold approved art into o
   let catalogReads = 0
   const get = createStaticBadgeHandler({
     caller,
-    loadPublished: async () => { catalogReads += 1; return new Set([valid]) },
+    loadPublished: async () => { catalogReads += 1; return new Map([[valid, 'v1']]) },
     fetchPublished: async key => {
       calls.push(key)
       return new Response(new Uint8Array(gif))
@@ -106,7 +106,7 @@ test('revocation clears access to warm bytes and requests that span a catalog ge
     caller, now: () => tick,
     loadPublished: async () => {
       if (outage) throw new Error('catalog failed')
-      return new Set(include ? [valid] : [])
+      return new Map(include ? [[valid, 'v1']] : [])
     },
     fetchPublished: async () => {
       fetches += 1
@@ -145,7 +145,7 @@ test('per-caller request and cold concurrency budgets preserve access for anothe
   let active = 0
   const get = createStaticBadgeHandler({
     caller,
-    loadPublished: async () => new Set(keys),
+    loadPublished: async () => new Map(keys.map(key => [key, 'v1'])),
     fetchPublished: async () => {
       active += 1
       maximum = Math.max(maximum, active)
@@ -180,4 +180,121 @@ test('feed and chat use the dedicated lightweight mode, while other consumers ke
   assert.match(summary, /result\.has\(row\.userId\)/)
   assert.match(summary, /resolveBadgeVisibility/)
   assert.doesNotMatch(summary, /BadgeRule|PharmacyPrize|acquisitionDescription|description:/)
+})
+
+test('revision-aware immutable previews avoid five-minute cold bursts without widening publication TTL', async () => {
+  const uuidA = '00000000-1111-2222-3333-444444444444'
+  const uuidB = '11111111-2222-3333-4444-555555555555'
+  const upload = 'badges/owner/' + uuidA + '.png'
+  const poster = 'badges/motion-posters/' + uuidA + '/' + uuidB + '.webp'
+  const legacy = 'badges/owner/old.png'
+  let tick = 0
+  let revision = 'v1'
+  let include = true
+  let outage = false
+  let catalogReads = 0
+  const calls = new Map<string, number>()
+  const get = createStaticBadgeHandler({
+    caller, now: () => tick,
+    loadPublished: async () => {
+      catalogReads++
+      if (outage) throw Error('test catalog outage')
+      return new Map([[poster, 'v1'], [legacy, 'v1'], ...(include ? [[upload, revision] as [string,string]] : [])])
+    },
+    fetchPublished: async k => {
+      calls.set(k, (calls.get(k) || 0) + 1)
+      return new Response(new Uint8Array(gif))
+    },
+  })
+  for (const k of [upload, poster, legacy]) assert.equal((await get(requestKey(k))).status, 200)
+  tick = 301_000
+  for (const k of [upload, poster, legacy]) assert.equal((await get(requestKey(k))).status, 200)
+  assert.deepEqual([calls.get(upload), calls.get(poster), calls.get(legacy)], [1, 1, 2])
+  assert.equal(catalogReads, 2)
+  // A reference/revision change invalidates the warm bytes at the ordinary catalog boundary.
+  revision = 'v2'
+  tick += 31_000
+  assert.equal((await get(requestKey(upload))).status, 200)
+  assert.equal(calls.get(upload), 2)
+  include = false
+  tick += 31_000
+  assert.equal((await get(requestKey(upload))).status, 404)
+  assert.equal(calls.get(upload), 2)
+  include = true
+  tick += 31_000
+  assert.equal((await get(requestKey(upload))).status, 200)
+  assert.equal(calls.get(upload), 3)
+  outage = true
+  tick += 31_000
+  assert.equal((await get(requestKey(poster))).status, 404)
+  outage = false
+  tick += 6_000
+  assert.equal((await get(requestKey(poster))).status, 200)
+  assert.equal(calls.get(poster), 2)
+  tick += 1_800_001
+  assert.equal((await get(requestKey(poster))).status, 200)
+  assert.equal(calls.get(poster), 3)
+})
+
+test('an in-flight old revision cannot seed or serve the new revision cache', async () => {
+  const key = 'badges/owner/00000000-1111-2222-3333-444444444444.png'
+  let tick = 0
+  let revision = 'v1'
+  let fetches = 0
+  let finish = () => {}
+  let started = () => {}
+  const began = new Promise<void>(resolve => { started = resolve })
+  const get = createStaticBadgeHandler({
+    caller, now: () => tick,
+    loadPublished: async () => new Map([[key, revision]]),
+    fetchPublished: async () => {
+      if (++fetches === 1) {
+        started()
+        await new Promise<void>(resolve => { finish = resolve })
+      }
+      return new Response(new Uint8Array(gif))
+    },
+  })
+  const old = get(requestKey(key, 'old'))
+  await began
+  revision = 'v2'
+  tick += 31_000
+  assert.equal((await get(requestKey(key, 'new'))).status, 503)
+  assert.equal(fetches, 1)
+  finish()
+  assert.equal((await old).status, 404)
+  assert.equal((await get(requestKey(key, 'new'))).status, 200)
+  assert.equal((await get(requestKey(key, 'other'))).status, 200)
+  assert.equal(fetches, 2)
+})
+
+test('bounded LRU keeps hot art while evicting cold bytes before exceeding four MiB', async () => {
+  const raw = Buffer.alloc(96 * 96 * 4)
+  // Pseudorandom fixture, no external/user artwork.
+  let x = 0x13579bdf
+  for (let i = 0; i < raw.length; i++) {
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5
+    raw[i] = x & 255
+  }
+  const png = await sharp(raw, { raw: { width: 96, height: 96, channels: 4 } }).png().toBuffer()
+  const preview = await firstFrameBadgePreview(png)
+  const capacity = Math.floor(4 * 1024 * 1024 / preview.length)
+  assert.ok(capacity > 2 && capacity < 128)
+  const keys = Array.from({length: capacity + 1}, (_, i) => 'badges/cache-test/art-' + i + '.png')
+  const calls = new Map<string, number>()
+  const get = createStaticBadgeHandler({
+    caller, now: () => 0,
+    loadPublished: async () => new Map(keys.map(k => [k, 'v1'])),
+    fetchPublished: async k => {
+      calls.set(k, (calls.get(k) || 0) + 1)
+      return new Response(new Uint8Array(png))
+    },
+  })
+  for (let i = 0; i < capacity; i++) assert.equal((await get(requestKey(keys[i], 'fixture-' + i))).status, 200)
+  assert.equal((await get(requestKey(keys[0], 'hot'))).status, 200)
+  assert.equal((await get(requestKey(keys[capacity], 'last'))).status, 200)
+  assert.equal((await get(requestKey(keys[0], 'hot'))).status, 200)
+  assert.equal(calls.get(keys[0]), 1)
+  assert.equal((await get(requestKey(keys[1], 'cold'))).status, 200)
+  assert.equal(calls.get(keys[1]), 2)
 })
