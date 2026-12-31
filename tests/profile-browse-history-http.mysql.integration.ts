@@ -98,6 +98,23 @@ test('actual HTTP detail permit, native browse history and account/privacy isola
     return { status: response.status, cache: response.headers.get('cache-control'), vary: response.headers.get('vary'), data: await response.json().catch(() => null) }
   }
   const videoBase='/api/media/post-video/upload'
+  const policyAdmin=await seed('video-admin'), policySuper=await seed('video-super')
+  await prisma.user.update({where:{id:policyAdmin.id},data:{role:'ADMIN'}})
+  await prisma.user.update({where:{id:policySuper.id},data:{role:'SUPER_ADMIN'}})
+  const policyKey='media.webPostVideo'
+  const activeSettings={enabled:true,maxDurationSeconds:15,maxBytes:null,maxCount:null}
+  await prisma.siteSetting.create({data:{key:policyKey,value:JSON.stringify(activeSettings),valueType:'JSON',group:'media',label:'qa-video-policy'}})
+  try {
+    const normal=await request(videoBase+'?role=SUPER_ADMIN',a.token)
+    const admin=await request(videoBase,policyAdmin.token), superAdmin=await request(videoBase,policySuper.token)
+    assert.equal(normal.status,200); assert.equal(normal.data.maxDurationSeconds,15)
+    for(const row of [admin,superAdmin]) {assert.equal(row.status,200);assert.equal(row.data.maxDurationSeconds,null);assert.equal(row.data.maxBytes,normal.data.maxBytes);assert.equal(row.data.maxCount,normal.data.maxCount);assert.equal(row.data.enabled,false)}
+    await prisma.siteSetting.update({where:{key:policyKey},data:{value:JSON.stringify({...activeSettings,adminMaxDurationSeconds:30})}})
+    assert.equal((await request(videoBase,policyAdmin.token)).data.maxDurationSeconds,30)
+    assert.equal((await request(videoBase,b.token)).data.maxDurationSeconds,15)
+    await prisma.user.update({where:{id:policyAdmin.id},data:{role:'USER'}})
+    assert.equal((await request(videoBase,policyAdmin.token)).data.maxDurationSeconds,15)
+  } finally {await prisma.siteSetting.delete({where:{key:policyKey}})}
   const videoId=randomUUID();videos.push(videoId)
   await prisma.webPostVideoAsset.create({data:{id:videoId,ownerId:a.id,requestId:randomUUID(),state:'READY',rawKey:'web-post-video/raw/'+videoId,reservedBytes:1048576,partBytes:1048576,partCount:1,expiresAt:new Date(Date.now()+60000),nextAttemptAt:new Date(),durationMs:1000,width:320,height:180}})
   const capability=await request(videoBase,a.token)

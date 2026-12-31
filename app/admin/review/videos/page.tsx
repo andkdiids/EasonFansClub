@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import { requireAdminPage } from '@/components/AdminAccess'
+import { hasAdminPermission } from '@/lib/admin-permissions'
+import { PostVideoSettingsPanel } from '../PostVideoSettingsPanel'
 import { safeDb } from '@/lib/db-timeout'
 import { listAdminVideoReviewJobs, parseVideoReviewTab, videoReviewTabs, type VideoReviewTab } from '@/lib/web-post-video-admin-queue'
 
@@ -9,16 +11,23 @@ const labels: Record<VideoReviewTab, string> = {active:'等待／处理中',fail
 const timestamp = new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Shanghai'})
 
 export default async function AdminVideoReviewPage({searchParams}: {searchParams: Promise<{tab?: string | string[]; before?: string | string[]}>}) {
-  await requireAdminPage(path, 'post_manage')
+  const admin = await requireAdminPage(path)
+  const [canViewQueue, canEditSettings] = await Promise.all([
+    hasAdminPermission(admin, 'post_manage'), hasAdminPermission(admin, 'site_config_manage'),
+  ])
+  if (!canViewQueue && !canEditSettings) await requireAdminPage(path, 'post_manage')
   const params = await searchParams
   const tab = parseVideoReviewTab(typeof params.tab === 'string' ? params.tab : undefined)
   const before = typeof params.before === 'string' ? params.before : undefined
-  const list = await safeDb('adminReview.videoQueue', listAdminVideoReviewJobs(tab, before), null)
+  const list = canViewQueue ? await safeDb('adminReview.videoQueue', listAdminVideoReviewJobs(tab, before), null) : null
   return <section className="space-y-4 p-4 sm:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-xl font-bold">视频处理记录</h1>
+      <h1 className="text-xl font-bold">视频管理</h1>
       <Link href="/admin/review?type=post" prefetch={false} className="text-brand-700">返回帖子审核</Link>
     </header>
+    {canEditSettings && <PostVideoSettingsPanel />}
+    {canViewQueue && <>
+    <h2 className="text-base font-semibold">视频处理记录</h2>
     <nav className="flex flex-wrap gap-2" aria-label="视频状态">
       {videoReviewTabs.map(entry=><Link key={entry} href={path+'?tab='+entry} prefetch={false}
         aria-current={entry===tab?'page':undefined} className={'rounded border px-3 py-2 text-sm '+
@@ -38,5 +47,6 @@ export default async function AdminVideoReviewPage({searchParams}: {searchParams
       {before && <Link prefetch={false} href={path+'?tab='+tab}>回到第一页</Link>}
       {list?.next && <Link prefetch={false} href={path+'?'+new URLSearchParams({tab,before:list.next})}>下一页</Link>}
     </footer>
+    </>}
   </section>
 }

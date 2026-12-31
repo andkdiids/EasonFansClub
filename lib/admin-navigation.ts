@@ -5,6 +5,7 @@ import { reviewSourceDefinitions } from '@/lib/review-center'
 /** Menu visibility only. The destination pages and APIs retain their own existing permission checks. */
 export function adminNavigationPermissionKeys(href: string): readonly AdminPermissionKey[] {
   const route = href.split(/[?#]/, 1)[0]
+  if (route === '/admin/review/videos') return ['post_manage', 'site_config_manage']
   if (route === '/admin/review') return [...new Set<AdminPermissionKey>([...reviewSourceDefinitions.map(item => item.permission), 'avatar_frame_manage'])]
   const exact = adminModulePermissions[route]
   if (exact) return [exact]
@@ -30,6 +31,7 @@ export const adminNavigationGroups: readonly AdminNavigationGroup[] = [
     desc: "审核与违规处置，集中处理用户提交内容。",
     area: "operations",
     items: [
+      { href: '/admin/review/videos', title: '视频管理', desc: '查看视频处理记录与发布设置。' },
       { href: '/admin/review', title: '审核中心', desc: '统一审核帖子、沙龙、创作平台、表情包、演唱会投稿和今日内容。' },
       { href: '/admin/voice-comments/reports', title: '語音舉報審核', desc: '獨立語音舉報工單與受限證據人工審核。' },
       { href: '/admin/voice-comments', title: '語音評論管理', desc: '語音小黑屋、成長權限配置及真實語音統計。' },

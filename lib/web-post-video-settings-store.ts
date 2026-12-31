@@ -21,7 +21,6 @@ export async function getVideoPostSettings(): Promise<VideoPostSettings> {
 
 export async function saveVideoPostSettings(input: unknown, adminId: string, processing?: VideoCompressionSettings): Promise<VideoPostSettings> {
   const after = parseVideoPostSettings(input)
-  const fields = { value: JSON.stringify(after), valueType: 'JSON' as const, group: 'media', label }
   // Serializable keeps the audit's before-image aligned with concurrent administrator updates.
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -33,6 +32,9 @@ export async function saveVideoPostSettings(input: unknown, adminId: string, pro
           try { before = parseVideoPostSettings(JSON.parse(row.value)) }
           catch { previousValueInvalid = true }
         }
+        const stored = after.adminMaxDurationSeconds === undefined && before?.adminMaxDurationSeconds !== undefined
+          ? {...after,adminMaxDurationSeconds:before.adminMaxDurationSeconds} : after
+        const fields = { value: JSON.stringify(stored), valueType: 'JSON' as const, group: 'media', label }
         await tx.siteSetting.upsert({ where: { key }, update: fields, create: { key, ...fields } })
         if (processing) {
           const field = {value: JSON.stringify(parseVideoCompression(processing)), valueType: 'JSON' as const, group: 'media', label: '视频压缩及原片设置'}
@@ -45,9 +47,9 @@ export async function saveVideoPostSettings(input: unknown, adminId: string, pro
           targetType: 'WEB_POST_VIDEO_SETTINGS',
           targetId: key,
           targetTitle: label,
-          metadata: { before: before ? { ...before } : null, after: { ...after, ...(processing ? {processing} : {}) }, previousValueInvalid },
+          metadata: { before: before ? { ...before } : null, after: { ...stored, ...(processing ? {processing} : {}) }, previousValueInvalid },
         })
-        return after
+        return stored
       }, { isolationLevel: 'Serializable' })
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null
