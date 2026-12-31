@@ -180,3 +180,41 @@ test('gallery issues zero GIF requests; one visible detail requests one motion i
     await browser.close()
   }
 })
+
+// The original anonymous fixture never exercises the detail-response replacement.
+test('authenticated museum refresh retains the verified motion hint and removes it after revocation', {
+  skip: process.env.BADGE_MUSEUM_ORIGINAL_GIF_QA !== '1', timeout: 120_000,
+}, async () => {
+  const hall=resolve('components/BadgeExhibitionHall.tsx')
+  const source=(await readFile(hall,'utf8')).replace("import './badgeMuseumHall.css'",'')
+  const [bundle,css,hallCss,poster,gif]=await Promise.all([
+    buildFixtureBundle(entry.replace('isAuthenticated: false','isAuthenticated: true'),new Map([[hall,source]])),
+    productionCss(),readFile('components/badgeMuseumHall.css','utf8'),
+    sharp({create:{width:192,height:144,channels:4,background:'#22dd22'}}).png().toBuffer(),
+    sharp(Buffer.concat([Buffer.alloc(192*144*4,Buffer.from([255,0,0,255])),Buffer.alloc(192*144*4,Buffer.from([0,255,0,255]))]),{raw:{width:192,height:288,channels:4,pageHeight:144}}).gif({delay:[300,300],loop:0,dither:0,keepDuplicateFrames:true}).toBuffer(),
+  ])
+  const browser=await chromium.launch()
+  try {
+    const context=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'no-preference'})
+    await serveShell(context,css+'\n'+bundle.css+'\n'+hallCss)
+    let revoked=false,refreshes=0,grants=0
+    await context.route('**/asset-poster.png',route=>route.fulfill({body:poster,contentType:'image/png'}))
+    await context.route('**/api/users/me/badges/asset-1',route=>{refreshes++;return route.fulfill({json:{badge:{id:'asset-1',name:'Museum 1',description:'Fresh server detail '+refreshes,sortOrder:1,status:'OBTAINED',isEnabled:true,isWearable:true,isEquipped:false,visibility:'PUBLIC',imageUrl:'/asset-poster.png',...(revoked?{}:{hasMotion:true}),effectType:'NONE',rarity:'COMMON'}}})})
+    await context.route('**/api/users/me/badge-tasks/**',route=>route.fulfill({status:404,body:''}))
+    await context.route('**/api/badges/asset-1/motion',route=>{grants++;return route.fulfill({json:{url:'https://motion-qa.test/authenticated.gif',displayBytes:gif.length}})})
+    await context.route('https://motion-qa.test/authenticated.gif',async route=>{await new Promise(resolve=>setTimeout(resolve,500));return route.fulfill({body:gif,contentType:'image/gif',headers:{'access-control-allow-origin':'*'}})})
+    const page=await context.newPage();await page.goto('http://post-qa.test/');await page.addScriptTag({content:bundle.js})
+    await page.locator('.badge-museum-item').getByText('Museum 1',{exact:true}).click()
+    const dialog=page.getByRole('dialog'), motion=dialog.locator('img[data-badge-museum-motion][aria-hidden="false"]')
+    await dialog.getByText('Fresh server detail 1',{exact:true}).waitFor()
+    await motion.waitFor()
+    const first=await motion.getAttribute('src');assert.ok(first?.startsWith('blob:'));assert.equal(grants,1)
+    await page.evaluate(()=>window.dispatchEvent(new Event('eason-badge-progress-updated')))
+    await dialog.getByText('Fresh server detail 2',{exact:true}).waitFor()
+    assert.equal(await motion.getAttribute('src'),first,'ordinary refresh does not restart the active GIF')
+    revoked=true;await page.evaluate(()=>window.dispatchEvent(new Event('eason-badge-progress-updated')))
+    await dialog.getByText('Fresh server detail 3',{exact:true}).waitFor()
+    await motion.waitFor({state:'detached'})
+    assert.equal(await page.evaluate(async url=>{try{await fetch(url!);return false}catch{return true}},first),true,'revoked playback URL released')
+  } finally { await browser.close() }
+})

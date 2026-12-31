@@ -14,6 +14,7 @@ import { resolveBadgeAcquisitionDescription } from '@/lib/badge-acquisition'
 import { generateBadgeAcquisitionDescription, getZodiacFromRuleConfig, type SupportedBadgeRuleType } from '@/lib/badge-rules'
 import { activeUserBadgeWhere, calculateBadgeExpiresAt, currentUserBadgeWhere, isUserBadgeActive, remainingBadgeDays } from '@/lib/badge-validity'
 import { canGrantBadgeGifMotion } from '@/lib/badge-gif-visibility'
+import { getVerifiedPublicBadgeMotion } from '@/lib/badge-gif-public-display'
 import { INCIDENT_INVALID_ZODIAC_PERIOD_GRANT, isBadgeRevokeReason, type BadgeRevokeReason } from '@/lib/badge-revocation'
 import { resolveZodiacBadgeGrantEligibility, type ZodiacGrantHistoryRecord } from '@/lib/birthday-zodiac-grant'
 import { completeTask } from '@/lib/growth-tasks/service'
@@ -704,8 +705,11 @@ export async function getBadgeCollection(userId: string, viewerId?: string | nul
  * stale museum/collection payload or calculating metrics in the browser.
  */
 export async function getBadgeDetailForUser(userId: string, badgeId: string, viewerId = userId, isAdmin = false): Promise<BadgeView | null> {
+  const exposeMotion = process.env.BADGE_GIF_DETAIL_ENABLED === '1'
   const [badge, record, equippedBadges] = await Promise.all([
-    prisma.badge.findUnique({ where: { id: badgeId }, select: BADGE_SERIAL_BADGE_SELECT }),
+    prisma.badge.findUnique({ where: { id: badgeId }, select: { ...BADGE_SERIAL_BADGE_SELECT,
+      ...(exposeMotion ? { MotionAsset: { select: { id: true, state: true, displayKey: true, displayBytes: true, verifiedAt: true } } } : {}),
+    } }),
     prisma.userBadge.findFirst({
       where: { userId, badgeId, ...currentUserBadgeWhere() },
       orderBy: [{ awardedAt: 'desc' }, { id: 'desc' }],
@@ -729,9 +733,14 @@ export async function getBadgeDetailForUser(userId: string, badgeId: string, vie
     ? (await getBadgeOwnershipStats([badge.id])).get(badge.id) || null
     : null
   const equippedPosition = equippedBadges.find((equipped) => equipped.id === badge.id)?.position
+  // A no-store detail refresh replaces the entire gallery DTO. Preserve only a fresh,
+  // server-verified motion hint (never merge a stale client hint after revocation).
+  const hasMotion = exposeMotion && viewerId === userId && Boolean(getVerifiedPublicBadgeMotion(badge))
+    && canGrantBadgeGifMotion(viewerId, badge, record ?? null)
   if (record) {
     if (!decision.canSeeMetadata) return null
     const detail = obtainedBadgeView(record, equippedPosition !== undefined, ownershipStats, false, equippedPosition)
+    if (hasMotion) detail.hasMotion = true
     detail.serialEdition = badgeSerialView(badge.serialEdition,record.serialSlot?.serial,true)
     detail.obtainedAt = (record.serialSlot?.firstObtainedAt ?? record.obtainedAt).toISOString()
     // Ownership does not make the live progress stale: sustained badges still
@@ -745,6 +754,7 @@ export async function getBadgeDetailForUser(userId: string, badgeId: string, vie
 
   const detail: BadgeView = {
     ...publicBadge(badge),
+    ...(hasMotion ? { hasMotion: true } : {}),
       serialEdition: badgeSerialView(badge.serialEdition),
     status: 'NOT_OBTAINED',
     obtainedAt: null,
