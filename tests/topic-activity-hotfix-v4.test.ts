@@ -1358,6 +1358,13 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261228041000_voice_comment_foundation/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'cf8dafe7ff94670ccf21ca9f0f1dd3a4c1ca2462555e932e548355c1aaad8905','exact reviewed additive voice DDL')
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261228044000_voice_comment_upload_leases/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'7168beb20d4b8e9871f7fae8543e8af5ff8bf52ce77eb60505594a20c28b216e','exact reviewed additive voice upload lease DDL')
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261228062000_voice_activity_checkpoints/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'8c639c7b846be24d4165c6331d21aa9292ca7e8087b1ed28b311c983f8766dab','exact reviewed voice-only checkpoint DDL')
+  // Exactly reviewed optional lunar birthday columns and index; no existing field may change.
+  for (const addition of ['lunarBirthMonth Int?', 'lunarBirthDay Int?', 'lunarBirthIsLeap Boolean?', '@@index([lunarBirthMonth, lunarBirthDay, lunarBirthIsLeap])']) {
+    const fields = comparableBlocks.get('User')!
+    assert.equal(fields.filter(field => field === addition).length, 1)
+    comparableBlocks.set('User', fields.filter(field => field !== addition))
+  }
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'06e95190fac6e72610b8107899f9d5f0ef95014990c8f20a78f889b3828ea9bc','exact reviewed additive lunar birthday DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

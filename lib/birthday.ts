@@ -72,7 +72,7 @@ export async function countTodayBirthdays(dateKey = getShanghaiDateKey()): Promi
       where: {
         status: 'ACTIVE',
         isDeleted: false,
-        OR: [{ birthMonth: month, birthDay: day }, ...(lunar ? [lunar] : [])],
+        OR: [{ birthMonth: month, birthDay: day }, ...(lunar ? lunar.lunarBirthIsLeap.in.map(leap => ({ lunarBirthMonth: lunar.lunarBirthMonth, lunarBirthDay: lunar.lunarBirthDay, lunarBirthIsLeap: leap })) : [])],
       },
     }),
     0,

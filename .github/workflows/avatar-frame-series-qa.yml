@@ -54,6 +54,7 @@ jobs:
           git show '8755c666162d08389a519fe38b45ea4e30e58ae7:prisma/schema.prisma' > "$RUNNER_TEMP/frame-series-base.prisma"
           pnpm exec prisma db push --schema "$RUNNER_TEMP/frame-series-base.prisma" --skip-generate
           pnpm exec prisma db execute --file prisma/migrations/20261227090000_avatar_frame_exclusive_series/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma db execute --file prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma generate
       - name: Actual authenticated HTTP, concurrent choice debit and rights
         run: |
