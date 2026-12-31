@@ -38,7 +38,7 @@ async function fixture(bundle?:string, options?:{initialFailure:boolean;retrySta
   const requests: {path:string;actor:string|undefined}[]=[]
   const retries: typeof requests = []
   const handler=createStaticBadgeHandler({
-    caller:()=> 'fixture', loadPublished:async()=>new Set([key]),
+    caller:()=> 'fixture', loadPublished:async()=>new Map([[key, 'v1']]),
     fetchPublished:async requested=>{assert.equal(requested,key);artworkReads++;return new Response(Uint8Array.from(source))},
   })
   const ingress=withWebAccountIngress(async(req,res)=>{

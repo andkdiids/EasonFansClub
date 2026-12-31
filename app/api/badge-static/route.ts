@@ -15,11 +15,20 @@ const handler = createStaticBadgeHandler({
     // resources. Only whole-site published badge artwork is permitted here.
     const badges = await prisma.badge.findMany({
       where: { visibility: 'PUBLIC', isActive: true, isEnabled: true, isWearable: true, iconUrl: { not: null } },
-      select: { iconUrl: true },
+      select: { id: true, iconUrl: true, updatedAt: true },
       orderBy: { id: 'asc' },
       take: MAX_PUBLIC_BADGES,
     })
-    return new Set(badges.flatMap(({ iconUrl }) => getPublicBadgeObjectKey(iconUrl) || []))
+    const references = new Map<string, [string, string][]>()
+    for (const badge of badges) {
+      const key = getPublicBadgeObjectKey(badge.iconUrl)
+      if (!key) continue
+      const entries = references.get(key) || []
+      entries.push([badge.id, badge.updatedAt.toISOString()])
+      references.set(key, entries)
+    }
+    // All current public references (in stable id order) contribute to the revision.
+    return new Map([...references].map(([key, entries]) => [key, JSON.stringify(entries)]))
   },
   caller: request => getClientIpResolution(request).ip,
   fetchPublished: key => fetch(buildPublicMediaUrl(key), {
