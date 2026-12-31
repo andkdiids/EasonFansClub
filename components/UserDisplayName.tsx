@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { EquippedBadgeView } from '@/lib/badge-types'
 import { getBadgeStaticUrl } from '@/lib/badge-static-url'
+import { recoverStaticBadge } from '@/lib/badge-static-recovery'
 import { showPostProfileCard, validPostProfileIdentity, type PostProfileIdentity } from '@/lib/post-profile-card'
 import { useAccountMediaURL } from '@/components/WebAccountMedia'
 import { getBadgeNicknameShineColor, isBadgeNicknameShineEnabled, normalizeBadgeColor } from '@/lib/badge-types'
@@ -196,14 +197,46 @@ export function BadgeImage({ badge, size = 'inline', className = '', grayscale =
 
 function StaticBadgeThumbnail({ badge }: { badge: UserDisplayNameBadge }) {
   const source = useAccountMediaURL(getBadgeStaticUrl(badge.imageUrl))
-  const [failed, setFailed] = useState<string | null>(null)
-  if (!source || failed === source) {
-    return <span className="user-badge-placeholder badge-image-inline" aria-label={badge.name}>?</span>
+  return <StaticBadgeArtwork key={source ?? ''} source={source} name={badge.name} />
+}
+
+function StaticBadgeArtwork({ source, name }: { source: string | null; name: string }) {
+  const [failed, setFailed] = useState(false)
+  const [recovered, setRecovered] = useState<string | null>(null)
+  const [invalidRecovery, setInvalidRecovery] = useState(false)
+  useEffect(() => {
+    if (!source || !failed) return
+    let objectUrl: string | null = null
+    const cancel = recoverStaticBadge(source, image => {
+      if (!image || document.documentElement.dataset.ecfcAccountRetired === '1') return
+      objectUrl = URL.createObjectURL(image)
+      setRecovered(objectUrl)
+    })
+    const retire = () => {
+      cancel()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      setRecovered(null)
+    }
+    window.addEventListener('ecfc:account-view-invalidated', retire)
+    return () => {
+      window.removeEventListener('ecfc:account-view-invalidated', retire)
+      cancel()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [source, failed])
+  const imageSource = failed ? (invalidRecovery ? null : recovered) : source
+  if (!imageSource) {
+    return <span className="user-badge-placeholder badge-image-inline" aria-label={name}>?</span>
   }
   return (
     <span className="badge-visual badge-image-inline">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={source} alt={badge.name} onError={() => setFailed(source)} className="user-badge-image" loading="lazy" referrerPolicy="no-referrer" />
+      <img src={imageSource} alt={name} onError={() => {
+        if (failed) {
+          if (recovered) URL.revokeObjectURL(recovered)
+          setInvalidRecovery(true)
+        } else setFailed(true)
+      }} className="user-badge-image" loading="lazy" referrerPolicy="no-referrer" />
     </span>
   )
 }
