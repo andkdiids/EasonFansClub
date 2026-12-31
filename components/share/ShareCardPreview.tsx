@@ -27,13 +27,14 @@ async function downloadShareCard(event: MouseEvent<HTMLAnchorElement>, image: Ge
   }
 }
 
-export function ShareCardPreview({ data, status, image, error, onClose, onRetry, onShareSuccess }: Readonly<{
+export function ShareCardPreview({ data, status, image, error, onClose, onRetry, onShareSuccess, onImageError }: Readonly<{
   data: ShareCardData
   status: 'generating' | 'ready' | 'error'
   image: GeneratedShareCardImage | null
   error: string
   onClose: () => void
   onRetry: () => void
+  onImageError?: () => void
   onShareSuccess?: () => void | Promise<void>
 }>) {
   const isDesktop = useIsDesktopMediaQuery()
@@ -78,7 +79,7 @@ export function ShareCardPreview({ data, status, image, error, onClose, onRetry,
             <p className="share-card-preview-hint">{isDesktop ? '点击保存图片下载 PNG' : '长按分享卡片，可保存图片或转发给好友'}</p>
             <div className="share-card-preview-image-wrap">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image.previewSrc} width={image.width} height={image.height} alt={`${data.title}分享卡片`} className="share-card-preview-image" data-share-card-image data-share-card-source={image.source} data-share-card-qr-url={image.qrUrl} data-allow-native-image-drag="true" />
+              <img src={image.previewSrc} width={image.width} height={image.height} alt={`${data.title}分享卡片`} className="share-card-preview-image" data-share-card-image data-share-card-source={image.source} data-share-card-qr-url={image.qrUrl} data-allow-native-image-drag="true" onError={onImageError} />
             </div>
             {isDesktop ? (
               <div className="share-card-preview-actions">

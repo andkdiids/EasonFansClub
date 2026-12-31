@@ -79,9 +79,10 @@ jobs:
           test -x "$FFPROBE_PATH"
           pnpm exec tsx --test --test-concurrency=1 tests/web-post-video-processor.integration.ts tests/web-post-video-cover.integration.ts tests/web-post-video-worker.integration.ts
 
-      - name: Verify video selection, cover frame and retry in Chromium
+      - name: Verify video selection, cover frame and guarded sharing in Chromium and WebKit
         env:
           COMPOSER_MEDIA_V3_QA: '1'
+          WEB_VIDEO_SHARE_CARD_BROWSER_QA: '1'
         run: |
-          pnpm exec playwright install --with-deps chromium
-          pnpm exec tsx --test tests/post-mobile-video-v3-browser.test.ts
+          pnpm exec playwright install --with-deps chromium webkit
+          pnpm exec tsx --test tests/post-mobile-video-v3-browser.test.ts tests/web-post-video-share-card-browser.test.ts
