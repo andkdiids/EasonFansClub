@@ -8,6 +8,7 @@ on:
       - 'components/Badge*.css'
       - 'lib/badge-*.ts'
       - 'tests/badge-*-browser.test.ts'
+      - 'tests/friend-badge-static-account.test.ts'
       - 'tests/fixtures/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/badge-center-browser-qa.yml'
@@ -44,4 +45,4 @@ jobs:
           BADGE_EQUIP_QA: "1"
           BADGE_STATIC_BROWSER_QA: "1"
           BADGE_SERIAL_BROWSER_QA: "1"
-        run: node --import tsx --test --test-concurrency=1 tests/badge-center-navigation-browser.test.ts tests/badge-year-review-browser.test.ts tests/badge-task-center-browser.test.ts tests/badge-equip-scroll-browser.test.ts tests/badge-equip-batch-browser.test.ts tests/badge-static-browser.test.ts tests/badge-museum-equipment-browser.test.ts tests/badge-serial-edition-browser.test.ts
+        run: node --import tsx --test --test-concurrency=1 tests/badge-center-navigation-browser.test.ts tests/badge-year-review-browser.test.ts tests/badge-task-center-browser.test.ts tests/badge-equip-scroll-browser.test.ts tests/badge-equip-batch-browser.test.ts tests/badge-static-browser.test.ts tests/friend-badge-static-account.test.ts tests/badge-museum-equipment-browser.test.ts tests/badge-serial-edition-browser.test.ts
