@@ -1,10 +1,8 @@
 import { getShanghaiDateKey, shiftShanghaiDateKey } from '@/lib/checkin'
 import { getEligibleMakeupDates } from '@/lib/checkin-makeup'
 
-export const ADMIN_MAKEUP_DEFAULT_RANGE_DAYS = 90
-export const ADMIN_MAKEUP_RANGE_OPTIONS = [30, 90, 180] as const
-
-export type AdminMakeupRangeDays = (typeof ADMIN_MAKEUP_RANGE_OPTIONS)[number]
+import { ADMIN_MAKEUP_DEFAULT_RANGE_DAYS, ADMIN_MAKEUP_RANGE_OPTIONS, type AdminMakeupRangeDays } from '@/lib/admin-checkin-makeup-options'
+export { ADMIN_MAKEUP_DEFAULT_RANGE_DAYS, ADMIN_MAKEUP_RANGE_OPTIONS, type AdminMakeupRangeDays } from '@/lib/admin-checkin-makeup-options'
 
 export type AdminMakeupWindow = {
   startDateKey: string
