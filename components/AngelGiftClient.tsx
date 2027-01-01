@@ -739,6 +739,20 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
       const payload = await response.json().catch(() => null) as { ok?: boolean; code?: string; data?: { draw: PharmacyDrawView; draws?: PharmacyDrawView[]; page?: PharmacyPageData | null; duplicateTotal?: number; duplicateRequired?: number | null }; message?: string }
       const nextDraws = payload?.data?.draws?.length ? payload.data.draws : payload?.data?.draw ? [payload.data.draw] : []
       if (!response.ok || !payload?.ok || !payload.data || nextDraws.length !== requestedCount || nextDraws.some((entry) => entry.campaignId !== campaignId)) {
+        if (response.status === 409 && payload?.ok === false && payload.code === 'DRAW_RESULT_VOIDED') {
+          // The server authenticated the complete original receipt as voided.
+          // Never automatically issue a new draw, nor clear an unrelated tab's newer key.
+          uncertainOutcome = false
+          const stored = readPendingDrawRequest(user.id, campaignId)
+          const inMemory = drawKeysByCampaignRef.current.get(campaignId)
+          if ((!stored || stored.key === request.key) && (!inMemory || inMemory.key === request.key)) {
+            drawKeysByCampaignRef.current.delete(campaignId)
+            setPendingDrawCounts((current) => { const next = { ...current }; delete next[campaignId]; return next })
+            clearPendingDrawRequest(user.id, campaignId)
+            try { await reloadPage(campaignId) } catch (refreshError) { console.error('[angel-gift.voided.refresh]', refreshError) }
+          }
+          throw new Error(errorMessage(payload, '上次执药已撤销，请重新选择次数。'))
+        }
         if (!response.ok && response.status < 500 && payload?.ok === false && payload.code !== 'IDEMPOTENCY_KEY_INVALID' && payload.code !== 'DRAW_RESULT_PENDING' && response.status !== 401 && response.status !== 403 && response.status !== 429) {
           uncertainOutcome = false
           drawKeysByCampaignRef.current.delete(campaignId)

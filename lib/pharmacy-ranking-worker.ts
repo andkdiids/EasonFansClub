@@ -8,7 +8,8 @@ import { settlePharmacyRankingPeriod } from '@/lib/pharmacy-ranking-settlement'
 
 const SWEEP_INTERVAL_MS=5000
 const MAX_READY=16
-const MAX_WAKE_MS=2000
+// Stay single-flight and bounded, but give each sweep time to drain ready events.
+const MAX_WAKE_MS=4500
 const SETTLEMENT_INTERVAL_MS=60_000
 
 /** Bounded ready selection. A gap or a not-yet-audited period cannot starve unrelated users. */

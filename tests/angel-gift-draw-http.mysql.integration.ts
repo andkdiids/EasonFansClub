@@ -597,6 +597,44 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   assert.equal((await prisma.user.findUniqueOrThrow({where:{id:cabinetOwner.id}})).points,beforeRecycle+26)
   assert.equal((await readCabinetPage(cabinetOther.token)).duplicateArchive[0].total,9)
   console.log('REAL_PHARMACY_CROSS_ROUND_INVENTORY_AND_RECYCLE=PASS')
+  // Simulate a short pool queue behind a campaign lock: more real authenticated
+  // requests than the isolated pool's 20 connections, with duplicate keys.
+  // This is a controlled concurrency fixture, not a production write or benchmark.
+  const pressureUsers=[]
+  for(let i=0;i<24;i++)pressureUsers.push(await seed())
+  await prisma.pharmacyDuplicateInventory.createMany({data:pressureUsers.map(u=>({userId:u.id,campaignId:cabinetPast.id,sourceBadgeId:cabinetPublic.id,quantity:4}))})
+  let notifyLocked!:()=>void
+  const locked=new Promise<void>(resolve=>{notifyLocked=resolve})
+  let releaseLock!:()=>void
+  const released=new Promise<void>(resolve=>{releaseLock=resolve})
+  const block=prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM PharmacyCampaign WHERE id=${cabinetPast.id} FOR UPDATE`
+    notifyLocked()
+    await released
+  },{maxWait:12000,timeout:15000})
+  await locked
+  const releaseTimer=setTimeout(releaseLock,3500)
+  try{
+    const keys=pressureUsers.map(()=>randomUUID())
+    const requests=pressureUsers.flatMap((u,i)=>Array.from({length:2},async()=>{
+      const r=await fetch(origin+'/api/angel-gift/recycle/all',{method:'POST',headers:{authorization:'Bearer '+u.token,'content-type':'application/json'},body:JSON.stringify({campaignId:cabinetPast.id,idempotencyKey:keys[i]}),signal:AbortSignal.timeout(60000)})
+      return {status:r.status,body:await r.json()}
+    }))
+    const results=await Promise.all(requests)
+    assert.ok(results.every(r=>r.status===200||r.status===503),'only success or explicit non-start busy may occur')
+    for(const [i,u] of pressureUsers.entries()){
+      const replay=await fetch(origin+'/api/angel-gift/recycle/all',{method:'POST',headers:{authorization:'Bearer '+u.token,'content-type':'application/json'},body:JSON.stringify({campaignId:cabinetPast.id,idempotencyKey:keys[i]})})
+      assert.equal(replay.status,200)
+      const logs=await prisma.pharmacyRecycleLog.findMany({where:{userId:u.id,campaignId:cabinetPast.id},include:{PointLogs:true}})
+      assert.equal(logs.length,1);assert.equal(logs[0].requiredCount,4);assert.equal(logs[0].rewardAmount,26)
+      assert.equal(logs[0].PointLogs.filter(x=>x.action==='PHARMACY_DUPLICATE_RECYCLE'&&x.points===26).length,1)
+      assert.equal((await prisma.user.findUniqueOrThrow({where:{id:u.id}})).points,226)
+      assert.equal((await prisma.pharmacyDuplicateInventory.findFirstOrThrow({where:{userId:u.id,campaignId:cabinetPast.id}})).quantity,0)
+    }
+    assert.equal((await prisma.pharmacyDuplicateInventory.findFirstOrThrow({where:{userId:cabinetOther.id,campaignId:cabinetPast.id}})).quantity,9)
+    console.log('REAL_PHARMACY_RECYCLE_POOL_PRESSURE=PASS',JSON.stringify({requests:results.length,success:results.filter(r=>r.status===200).length,busy:results.filter(r=>r.status===503).length}))
+  }finally{clearTimeout(releaseTimer);releaseLock();await block}
+
 
   // Matched isolated HTTP load, not a production benchmark. The same 16 synthetic accounts,
   // point-only pool, committed single draws, and request transport are used in both arms.
@@ -698,9 +736,13 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   })
   assert.equal((await prisma.user.findUniqueOrThrow({where:{id:voidOwner.id}})).points,200)
   assert.equal(await prisma.pointLog.count({where:{pharmacyDrawId:voidDraw.id,action:'PHARMACY_DRAW_COST'}}),1,'original debit is retained')
-  assert.equal((await post(voidOwner.token,voidRequest)).status,409,'voided request cannot return or regenerate a reward')
+  const voidReplay=await post(voidOwner.token,voidRequest);assert.equal(voidReplay.status,409);assert.equal(voidReplay.body.code,'DRAW_RESULT_VOIDED')
   const {readCommittedPharmacyDraw,getPharmacyHistoryPage}=await import('../lib/pharmacy')
-  await assert.rejects(readCommittedPharmacyDraw({...voidRequest,userId:voidOwner.id}),{code:'IDEMPOTENCY_KEY_INVALID'})
+  await assert.rejects(readCommittedPharmacyDraw({...voidRequest,userId:voidOwner.id}),{code:'DRAW_RESULT_VOIDED'})
+  const voidReceipt=await post(voidOwner.token,voidRequest,true);assert.equal(voidReceipt.status,409);assert.equal(voidReceipt.body.code,'DRAW_RESULT_VOIDED')
+  const mismatchedVoid=await post(voidOwner.token,{...voidRequest,drawCount:5},true);assert.equal(mismatchedVoid.status,409);assert.equal(mismatchedVoid.body.code,'IDEMPOTENCY_KEY_INVALID')
+  const crossAccountVoid=await post(loser.token,voidRequest,true);assert.equal(crossAccountVoid.status,404);assert.equal(crossAccountVoid.body.code,'DRAW_RESULT_PENDING')
+  assert.equal((await prisma.user.findUniqueOrThrow({where:{id:voidOwner.id}})).points,200,'terminal receipt and old replay never charge')
   assert.equal((await getPharmacyHistoryPage(voidOwner.id,voidRound.id)).items.length,0)
   assert.equal(await projectPharmacyRankingBatch(voidBatch.id),'VOIDED')
   const newRequest={...voidRequest,idempotencyKey:randomUUID()}
