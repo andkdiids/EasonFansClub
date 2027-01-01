@@ -4,7 +4,7 @@ import type {PharmacyRankingKind} from './pharmacy-ranking-core'
 /** V2 policy: only an actual pre-ordering legacy prefix can use the actual-count
  * fallback. A proven frozen target set can prove completion without proving its
  * ordinal. Never assign an invented completionOrdinal or leak target identifiers. */
-export const legacyActualEvidence=Prisma.sql`p.evidence='HISTORICAL_INCOMPLETE' AND EXISTS (SELECT 1 FROM PharmacyDraw d WHERE d.userId=p.userId AND d.campaignId=p.campaignId AND d.rankingOrdinal IS NULL)`
+export const legacyActualEvidence=Prisma.sql`p.evidence='HISTORICAL_INCOMPLETE' AND EXISTS (SELECT 1 FROM PharmacyDraw d WHERE d.userId=p.userId AND d.campaignId=p.campaignId AND d.voidedAt IS NULL AND d.rankingOrdinal IS NULL)`
 export const verifiedCollection=Prisma.sql`rp.targetEvidence='VERIFIED' AND JSON_LENGTH(rp.targets)>0 AND p.collected=JSON_LENGTH(rp.targets)`
 export function effectiveScore(kind:PharmacyRankingKind){
  const exact=kind==='FORTUNE'?Prisma.sql`p.fortuneScore`:Prisma.sql`p.blackScore`

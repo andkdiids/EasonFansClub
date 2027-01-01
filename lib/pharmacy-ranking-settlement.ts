@@ -59,15 +59,15 @@ export async function settlePharmacyRankingPeriod(campaignId: string, now = new 
     const effectiveEnd = pharmacyRankingSettlementCutoff(campaign,now)
     if (!effectiveEnd) return 'NOT_ENDED' as const
     if (!period.backfillComplete) return 'WAITING_HISTORY' as const
-    if (await tx.pharmacyRankingDrawBatch.count({where:{campaignId,processedAt:null}})) return 'WAITING_EVENTS' as const
+    if (await tx.pharmacyRankingDrawBatch.count({where:{campaignId,processedAt:null,voidedAt:null}})) return 'WAITING_EVENTS' as const
     // Compare each participant's counts and actual debit totals with authoritative committed draw rows.
     const [mismatch] = await tx.$queryRaw<{ n: bigint }[]>`
       SELECT COUNT(*) n FROM (
-        SELECT userId, COUNT(*) qty, SUM(drawCost) paid FROM PharmacyDraw WHERE campaignId=${campaignId} GROUP BY userId
+        SELECT userId, COUNT(*) qty, SUM(drawCost) paid FROM PharmacyDraw WHERE campaignId=${campaignId} AND voidedAt IS NULL GROUP BY userId
       ) source LEFT JOIN PharmacyRankingUserPeriod projection ON projection.campaignId=${campaignId} AND projection.userId=source.userId
       WHERE projection.userId IS NULL OR projection.actualDraws<>source.qty OR projection.cost<>source.paid
     `
-    const [source] = await tx.$queryRaw<{ n: bigint }[]>`SELECT COUNT(DISTINCT userId) n FROM PharmacyDraw WHERE campaignId=${campaignId}`
+    const [source] = await tx.$queryRaw<{ n: bigint }[]>`SELECT COUNT(DISTINCT userId) n FROM PharmacyDraw WHERE campaignId=${campaignId} AND voidedAt IS NULL`
     const projected = await tx.pharmacyRankingUserPeriod.count({where:{campaignId}})
     if (mismatch?.n!==BigInt(0) || source?.n!==BigInt(projected)) return 'WAITING_RECONCILIATION' as const
     const [invalid] = await tx.$queryRaw<{ n: bigint }[]>`

@@ -100,6 +100,7 @@ export async function projectPharmacyRankingBatch(batchId: string) {
     await tx.$queryRaw(Prisma.sql`SELECT id FROM PharmacyCampaign WHERE id = ${hint.campaignId} FOR UPDATE`)
     const batch = await tx.pharmacyRankingDrawBatch.findUnique({ where: { id: batchId } })
     if (!batch) return 'MISSING' as const
+    if (batch.voidedAt) return 'VOIDED' as const
     if (batch.processedAt) return 'PROCESSED' as const
     const period = await tx.pharmacyRankingPeriod.findUnique({ where: { campaignId: batch.campaignId } })
     if (!period?.backfillComplete || period.sealedAt) return 'WAITING_PERIOD' as const
@@ -109,7 +110,7 @@ export async function projectPharmacyRankingBatch(batchId: string) {
     if (previous.actualDraws + 1 !== batch.firstOrdinal) return 'WAITING_ORDER' as const
     if (!stringArray(batch.drawIds) || batch.drawIds.length !== batch.drawCount || ![1,5,10].includes(batch.drawCount)) throw new Error('RANKING_INVALID_BATCH')
     const ids = batch.drawIds
-    const draws = await tx.pharmacyDraw.findMany({ where: { id: { in: ids }, userId: batch.userId, campaignId: batch.campaignId },
+    const draws = await tx.pharmacyDraw.findMany({ where: { voidedAt: null, id: { in: ids }, userId: batch.userId, campaignId: batch.campaignId },
       select: { id:true,rankingOrdinal:true,drawCost:true,badgeId:true,prizeType:true,isDuplicate:true,drawAt:true } })
     if (draws.length !== ids.length) throw new Error('RANKING_SOURCE_MISSING')
     const byId = new Map(draws.map(row => [row.id,row]))

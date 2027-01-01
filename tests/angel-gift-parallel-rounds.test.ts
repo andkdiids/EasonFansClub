@@ -63,7 +63,7 @@ test('draw idempotency records are unique per user and batch keys are bound to c
   assert.match(draw, /existingRows\.some\(\(row\) => row\.campaignId !== campaignId\)/u)
   assert.match(draw, /existingRows\.length !== drawCount/u)
   assert.match(draw, /lockCampaign\(tx, campaignId\)/u)
-  assert.match(draw, /where: \{ userId: input\.userId, campaignId: campaign\.id/u)
+  assert.match(draw, /where: \{ voidedAt: null, userId: input\.userId, campaignId: campaign\.id/u)
   assert.match(draw, /userId_campaignId: \{ userId: input\.userId, campaignId: campaign\.id \}/u)
 })
 

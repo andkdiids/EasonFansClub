@@ -29,9 +29,9 @@ export async function initializeHistoricalPharmacyRankingPeriod(campaignId:strin
       PharmacyPrize:{select:{id:true,type:true,badgeId:true,enabled:true,weight:true,isHidden:true,createdAt:true,updatedAt:true,
         Badge:{select:{visibility:true,serialEdition:{select:{enabled:true,kind:true}}}}}}
     }})
-    const first=await tx.pharmacyDraw.findFirst({where:{campaignId},orderBy:{drawAt:'asc'},select:{drawAt:true}})
+    const first=await tx.pharmacyDraw.findFirst({where:{voidedAt:null,campaignId},orderBy:{drawAt:'asc'},select:{drawAt:true}})
     if(!first)return {status:'NO_HISTORY' as const,evidence:null,reason:'NO_HISTORY',backfillComplete:false}
-    const observed=await tx.pharmacyDraw.groupBy({by:['badgeId','isHiddenBadge'],where:{campaignId,prizeType:'BADGE'}})
+    const observed=await tx.pharmacyDraw.groupBy({by:['badgeId','isHiddenBadge'],where:{voidedAt:null,campaignId,prizeType:'BADGE'}})
     const hidden=new Set(observed.filter(row=>row.isHiddenBadge!==false).map(row=>row.badgeId))
     const prizeIds=new Set(campaign.PharmacyPrize.map(p=>p.id))
     // The prize mutation paths record the campaign id for row edits. Retain
@@ -66,13 +66,13 @@ async function recoverUserPrefix(campaignId:string,userId:string){
     if(period.backfillComplete||period.sealedAt)return 'CLOSED' as const
     const present=await tx.pharmacyRankingUserPeriod.findUnique({where:{campaignId_userId:{campaignId,userId}},select:{actualDraws:true}})
     if(present)return 'EXISTS' as const
-    const rows=await tx.pharmacyDraw.findMany({where:{campaignId,userId,rankingOrdinal:null},take:MAX_USER_ROWS+1,select:{
+    const rows=await tx.pharmacyDraw.findMany({where:{voidedAt:null,campaignId,userId,rankingOrdinal:null},take:MAX_USER_ROWS+1,select:{
       id:true,idempotencyKey:true,drawAt:true,drawCost:true,badgeId:true,prizeType:true,isDuplicate:true,balanceBefore:true,balanceAfter:true,
       PointLogs:{where:{action:'PHARMACY_DRAW_COST'},select:{userId:true,points:true,before:true,after:true}}
     }})
     if(!rows.length)return 'EMPTY' as const
     if(rows.length>MAX_USER_ROWS)throw new Error('RANKING_BACKFILL_USER_LIMIT')
-    const firstCapture=await tx.pharmacyDraw.findFirst({where:{campaignId,userId,rankingOrdinal:{not:null}},orderBy:{rankingOrdinal:'asc'},select:{rankingOrdinal:true}})
+    const firstCapture=await tx.pharmacyDraw.findFirst({where:{voidedAt:null,campaignId,userId,rankingOrdinal:{not:null}},orderBy:{rankingOrdinal:'asc'},select:{rankingOrdinal:true}})
     if(firstCapture&&firstCapture.rankingOrdinal!==rows.length+1)throw new Error('RANKING_BACKFILL_NON_PREFIX_GAP')
     for(const row of rows){
       const logs=row.PointLogs
@@ -97,7 +97,7 @@ export async function backfillPharmacyRankingPeriod(campaignId:string,limit=MAX_
   const users=await prisma.$queryRaw<{userId:string}[]>(Prisma.sql`
     SELECT DISTINCT d.userId FROM PharmacyDraw d
     LEFT JOIN PharmacyRankingUserPeriod p ON p.campaignId=d.campaignId AND p.userId=d.userId
-    WHERE d.campaignId=${campaignId} AND d.rankingOrdinal IS NULL AND p.userId IS NULL
+    WHERE d.campaignId=${campaignId} AND d.voidedAt IS NULL AND d.rankingOrdinal IS NULL AND p.userId IS NULL
     ORDER BY d.userId LIMIT ${limit}
   `)
   let processed=0
@@ -113,14 +113,14 @@ export async function backfillPharmacyRankingPeriod(campaignId:string,limit=MAX_
     const gaps=await tx.$queryRaw<{mismatches:bigint}[]>`
       SELECT COUNT(*) AS mismatches FROM (
         SELECT userId, COUNT(*) AS qty, SUM(drawCost) AS paid FROM PharmacyDraw
-        WHERE campaignId=${campaignId} AND rankingOrdinal IS NULL GROUP BY userId
+        WHERE campaignId=${campaignId} AND voidedAt IS NULL AND rankingOrdinal IS NULL GROUP BY userId
       ) AS totals
       LEFT JOIN PharmacyRankingUserPeriod p ON p.campaignId=${campaignId} AND p.userId=totals.userId
       WHERE p.userId IS NULL OR p.actualDraws<>totals.qty OR p.cost<>totals.paid
     `
     if(gaps[0]?.mismatches!==BigInt(0))return false
     const projected=await tx.pharmacyRankingUserPeriod.count({where:{campaignId}})
-    const distinct=await tx.$queryRaw<{users:bigint}[]>`SELECT COUNT(DISTINCT userId) AS users FROM PharmacyDraw WHERE campaignId=${campaignId} AND rankingOrdinal IS NULL`
+    const distinct=await tx.$queryRaw<{users:bigint}[]>`SELECT COUNT(DISTINCT userId) AS users FROM PharmacyDraw WHERE campaignId=${campaignId} AND voidedAt IS NULL AND rankingOrdinal IS NULL`
     if(BigInt(projected)!==distinct[0]?.users)return false
     await tx.pharmacyRankingPeriod.update({where:{campaignId},data:{backfillComplete:true}})
     return true
@@ -141,10 +141,10 @@ export async function rollbackHistoricalPharmacyRankingPrefix(campaignId:string,
   return prisma.$transaction(async tx=>{
     await lockCampaign(tx,campaignId)
     const period=await tx.pharmacyRankingPeriod.findUniqueOrThrow({where:{campaignId},select:{backfillComplete:true,sealedAt:true}})
-    if(period.sealedAt||await tx.pharmacyRankingSettlement.count({where:{campaignId}})||await tx.pharmacyRankingDrawBatch.count({where:{campaignId,processedAt:{not:null}}}))throw new Error('RANKING_BACKFILL_ROLLBACK_PUBLISHED_OR_CONSUMED')
+    if(period.sealedAt||await tx.pharmacyRankingSettlement.count({where:{campaignId}})||await tx.pharmacyRankingDrawBatch.count({where:{campaignId,voidedAt:null,processedAt:{not:null}}}))throw new Error('RANKING_BACKFILL_ROLLBACK_PUBLISHED_OR_CONSUMED')
     const candidates=await tx.pharmacyRankingUserPeriod.findMany({where:{campaignId},select:{userId:true,actualDraws:true,cost:true},orderBy:{userId:'asc'},take:limit})
     for(const row of candidates){
-      const source=await tx.pharmacyDraw.aggregate({where:{campaignId,userId:row.userId,rankingOrdinal:null},_count:{_all:true},_sum:{drawCost:true}})
+      const source=await tx.pharmacyDraw.aggregate({where:{voidedAt:null,campaignId,userId:row.userId,rankingOrdinal:null},_count:{_all:true},_sum:{drawCost:true}})
       if(source._count._all<1||source._count._all!==row.actualDraws||BigInt(source._sum.drawCost??0)!==row.cost)throw new Error('RANKING_BACKFILL_ROLLBACK_NOT_LEGACY_PREFIX')
     }
     if(period.backfillComplete)await tx.pharmacyRankingPeriod.update({where:{campaignId},data:{backfillComplete:false}})

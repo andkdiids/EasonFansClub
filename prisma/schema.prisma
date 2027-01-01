@@ -4273,6 +4273,9 @@ model PharmacyDraw {
   prizeId               String?
   idempotencyKey        String
   rankingOrdinal        Int?
+  rankingNamespace      String                 @default("ACTIVE") @db.VarChar(64)
+  voidedAt              DateTime?
+  voidReason            String?                @db.VarChar(64)
   drawAt                DateTime               @default(now())
   campaignTitle         String                 @db.VarChar(191)
   drawCost              Int
@@ -4303,7 +4306,7 @@ model PharmacyDraw {
   PointLogs             PointLog[]             @relation("PharmacyDrawPointLogs")
 
   @@unique([userId, idempotencyKey])
-  @@unique([userId, campaignId, rankingOrdinal])
+  @@unique([userId, campaignId, rankingOrdinal, rankingNamespace], map: "PharmacyDraw_ranking_active_namespace_key")
   @@index([campaignId, drawAt])
   @@index([userId, campaignId, drawAt])
   @@index([prizeId, drawAt])
@@ -4314,6 +4317,9 @@ model PharmacyRankingDrawBatch {
   campaignId   String
   userId       String
   firstOrdinal Int
+  rankingNamespace String @default("ACTIVE") @db.VarChar(64)
+  voidedAt DateTime?
+  voidReason String? @db.VarChar(64)
   drawCount    Int
   drawIds      Json
   createdAt    DateTime         @default(now())
@@ -4321,7 +4327,7 @@ model PharmacyRankingDrawBatch {
   Campaign     PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
   User         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, campaignId, firstOrdinal], map: "PharmacyRankingDrawBatch_order_key")
+  @@unique([userId, campaignId, firstOrdinal, rankingNamespace], map: "PharmacyRankingDrawBatch_namespace_key")
   @@index([processedAt, createdAt], map: "PharmacyRankingDrawBatch_pending_idx")
   @@index([campaignId])
 }
@@ -4436,6 +4442,8 @@ model PharmacyRecycleLog {
   userId         String
   campaignId     String
   idempotencyKey String
+  voidedAt       DateTime?
+  voidReason     String? @db.VarChar(64)
   campaignTitle  String           @db.VarChar(191)
   requiredCount  Int
   rewardAmount   Int

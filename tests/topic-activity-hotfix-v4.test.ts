@@ -1260,7 +1260,8 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   const rankingAdditions = new Map<string, string[]>([
     ['User', ['PharmacyRankingDrawBatches PharmacyRankingDrawBatch[]','PharmacyRankingUserPeriods PharmacyRankingUserPeriod[]','PharmacyRankingSettlements PharmacyRankingSettlement[]']],
     ['PharmacyCampaign', ['PharmacyRankingDrawBatch PharmacyRankingDrawBatch[]','PharmacyRankingPeriod PharmacyRankingPeriod?']],
-    ['PharmacyDraw', ['rankingOrdinal Int?','@@unique([userId, campaignId, rankingOrdinal])']],
+    ['PharmacyDraw', ['rankingOrdinal Int?','rankingNamespace String @default("ACTIVE") @db.VarChar(64)','voidedAt DateTime?','voidReason String? @db.VarChar(64)','@@unique([userId, campaignId, rankingOrdinal, rankingNamespace], map: "PharmacyDraw_ranking_active_namespace_key")']],
+    ['PharmacyRecycleLog', ['voidedAt DateTime?','voidReason String? @db.VarChar(64)']],
   ])
   for (const [model,fields] of rankingAdditions) {
     const actual=comparableBlocks.get(model)!
@@ -1268,11 +1269,11 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     comparableBlocks.set(model,actual.filter(field=>!fields.includes(field)))
   }
   assert.deepEqual(comparableBlocks.get('PharmacyRankingDrawBatch'), [
-    'id String @id @default(cuid())','campaignId String','userId String','firstOrdinal Int','drawCount Int','drawIds Json',
+    'id String @id @default(cuid())','campaignId String','userId String','firstOrdinal Int','rankingNamespace String @default("ACTIVE") @db.VarChar(64)','voidedAt DateTime?','voidReason String? @db.VarChar(64)','drawCount Int','drawIds Json',
     'createdAt DateTime @default(now())','processedAt DateTime?',
     'Campaign PharmacyCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)',
     'User User @relation(fields: [userId], references: [id], onDelete: Cascade)',
-    '@@unique([userId, campaignId, firstOrdinal], map: "PharmacyRankingDrawBatch_order_key")',
+    '@@unique([userId, campaignId, firstOrdinal, rankingNamespace], map: "PharmacyRankingDrawBatch_namespace_key")',
     '@@index([processedAt, createdAt], map: "PharmacyRankingDrawBatch_pending_idx")','@@index([campaignId])',
   ])
   assert.ok(comparableBlocks.delete('PharmacyRankingDrawBatch'))
