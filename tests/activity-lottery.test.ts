@@ -128,7 +128,8 @@ test('开奖和报名取消使用相同的活动锁顺序，开奖后取消被�
   assert.match(registration, /FOR UPDATE/)
   assert.match(registration, /status: 'DRAWN'/)
   assert.match(registration, /isActivityRegistrationCancellationOpen\(activity, now\)/)
-  assert.match(cancel, /cancelActivityRegistration\(\{ activityId, userId: guard\.user\.id, source: 'USER' \}\)/)
+  assert.match(cancel, /cancelActivityRegistration\(\{ activityId, userId: guard\.user\.id, registrationId, source: 'USER' \}\)/)
+  assert.match(registration, /if \(initial && input\.userId && !input\.registrationId && initial\.registrationAttempt > 1\)/)
 })
 
 test('活动开奖区分调度与管理员触发，结果落库并且重复执行幂等', () => {
