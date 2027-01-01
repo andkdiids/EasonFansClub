@@ -124,3 +124,16 @@ test('开奖在同一事务写入不可变候选快照，历史开奖不会伪�
   assert.match(migration, /FOREIGN KEY \(`registrationId`\)[^\n]*ON DELETE CASCADE/)
   assert.match(migration, /FOREIGN KEY \(`userId`\)[^\n]*ON DELETE CASCADE/)
 })
+
+test('repeat registrations of the same account never count as multiple accounts', () => {
+  const repeated = Array.from({ length: 7 }, (_, index) => registration(index, { userId: 'same-account' }))
+  const solo = evaluateActivityRisk(repeated)
+  assert.equal(solo.groups.length, 0)
+  assert.equal(solo.normalCount, 7)
+  const shared = evaluateActivityRisk([...repeated, registration(8, { userId: 'other-account' })])
+  assert.equal(shared.groups[0]?.accountCount, 2)
+  assert.equal(shared.groups[0]?.level, 'MEDIUM')
+  assert.equal(shared.groups[0]?.registrationCount, 8)
+  assert.ok(!shared.groups[0]?.signals.includes('SHARED_IP_BURST'))
+  assert.ok(!shared.groups[0]?.signals.includes('HIGH_FREQUENCY_IP'))
+})

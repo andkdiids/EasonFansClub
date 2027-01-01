@@ -74,6 +74,7 @@ type MutableRegistrationState = {
 
 type Window = {
   indexes: number[]
+  accountCount: number
   start: number
   end: number
 }
@@ -104,19 +105,24 @@ function groupIndexesByValue(values: Array<string | null | undefined>) {
   return groups
 }
 
-function largestWindow(indexes: number[], times: number[], windowSize: number): Window | null {
+function largestWindow(indexes: number[], times: number[], windowSize: number, users: string[]): Window | null {
   const sorted = indexes.filter((index) => Number.isFinite(times[index])).sort((left, right) => times[left] - times[right])
   if (!sorted.length) return null
   let best: number[] = []
-  let right = 0
+  let bestCount = 0
+  let right = -1
+  const counts = new Map<string, number>()
   for (let left = 0; left < sorted.length; left += 1) {
-    if (right < left) right = left
-    while (right + 1 < sorted.length && times[sorted[right + 1]] - times[sorted[left]] <= windowSize) right += 1
-    const candidate = sorted.slice(left, right + 1)
-    if (candidate.length > best.length) best = candidate
+    while (right + 1 < sorted.length && times[sorted[right + 1]] - times[sorted[left]] <= windowSize) {
+      const user = users[sorted[++right]]
+      counts.set(user, (counts.get(user) || 0) + 1)
+    }
+    if (counts.size > bestCount) { bestCount = counts.size; best = sorted.slice(left, right + 1) }
+    const user = users[sorted[left]], n = (counts.get(user) || 1) - 1
+    if (n === 0) counts.delete(user); else counts.set(user, n)
   }
   if (!best.length) return null
-  return { indexes: best, start: times[best[0]], end: times[best[best.length - 1]] }
+  return { indexes: best, accountCount: bestCount, start: times[best[0]], end: times[best[best.length - 1]] }
 }
 
 function isoOrNull(time: number) {
@@ -166,6 +172,9 @@ export function evaluateActivityRisk(inputs: readonly ActivityRiskRegistrationIn
     if (leftRoot !== rightRoot) parent[rightRoot] = leftRoot
   }
 
+  // A permitted re-registration is another record, not another account.
+  const users = inputs.map((input) => input.userId)
+  const distinctAccounts = (indexes: readonly number[]) => new Set(indexes.map(index => users[index])).size
   const deviceGroups = groupIndexesByValue(inputs.map((input) => input.registrationDeviceId))
   const ipGroups = groupIndexesByValue(inputs.map((input) => input.registrationIpHash))
   const deviceGroupCounts = new Map<string, number>()
@@ -174,24 +183,24 @@ export function evaluateActivityRisk(inputs: readonly ActivityRiskRegistrationIn
   const ipDayWindows = new Map<string, Window>()
 
   for (const [device, indexes] of deviceGroups) {
-    deviceGroupCounts.set(device, indexes.length)
-    if (indexes.length < 2) continue
+    deviceGroupCounts.set(device, distinctAccounts(indexes))
+    if (distinctAccounts(indexes) < 2) continue
     indexes.slice(1).forEach((index) => union(indexes[0], index))
     indexes.forEach((index) => states[index].signals.add('SHARED_DEVICE'))
   }
 
   for (const [ip, indexes] of ipGroups) {
-    ipGroupCounts.set(ip, indexes.length)
-    if (indexes.length < 2) continue
+    ipGroupCounts.set(ip, distinctAccounts(indexes))
+    if (distinctAccounts(indexes) < 2) continue
     indexes.slice(1).forEach((index) => union(indexes[0], index))
     indexes.forEach((index) => states[index].signals.add('SHARED_IP'))
-    const burst = largestWindow(indexes, times, thirtyMinutes)
-    if (burst && burst.indexes.length >= ACTIVITY_RISK_RULES.sharedIpBurstCount) {
+    const burst = largestWindow(indexes, times, thirtyMinutes, users)
+    if (burst && burst.accountCount >= ACTIVITY_RISK_RULES.sharedIpBurstCount) {
       ipBurstWindows.set(ip, burst)
       burst.indexes.forEach((index) => states[index].signals.add('SHARED_IP_BURST'))
     }
-    const day = largestWindow(indexes, times, oneDay)
-    if (day && day.indexes.length >= ACTIVITY_RISK_RULES.sharedIpDayCount) {
+    const day = largestWindow(indexes, times, oneDay, users)
+    if (day && day.accountCount >= ACTIVITY_RISK_RULES.sharedIpDayCount) {
       ipDayWindows.set(ip, day)
       day.indexes.forEach((index) => states[index].signals.add('HIGH_FREQUENCY_IP'))
     }
@@ -222,7 +231,7 @@ export function evaluateActivityRisk(inputs: readonly ActivityRiskRegistrationIn
     const signals = new Set<ActivityRiskSignal>()
     candidateIndexes.forEach((index) => states[index].signals.forEach((signal) => signals.add(signal)))
     const accountCount = new Set(candidateIndexes.map((index) => inputs[index].userId)).size
-    const newAccountCount = candidateIndexes.filter((index) => states[index].signals.has('NEW_ACCOUNT_REGISTRATION')).length
+    const newAccountCount = distinctAccounts(candidateIndexes.filter((index) => states[index].signals.has('NEW_ACCOUNT_REGISTRATION')))
     const componentDeviceCounts = [...deviceGroups.entries()]
       .filter(([, deviceIndexes]) => deviceIndexes.some((index) => indexes.includes(index)))
       .map(([device]) => deviceGroupCounts.get(device) || 0)
@@ -247,19 +256,19 @@ export function evaluateActivityRisk(inputs: readonly ActivityRiskRegistrationIn
         reasons.push(signalReason(signal, count))
       } else if (signal === 'SHARED_IP_BURST') {
         const windows = [...ipBurstWindows.values()].filter((window) => window.indexes.some((index) => indexes.includes(index)))
-        const window = windows.sort((left, right) => right.indexes.length - left.indexes.length)[0]
-        reasons.push(signalReason(signal, window?.indexes.length || 0))
+        const window = windows.sort((left, right) => right.accountCount - left.accountCount)[0]
+        reasons.push(signalReason(signal, window?.accountCount || 0))
         if (window) { windowStart = Math.min(windowStart, window.start); windowEnd = Math.max(windowEnd, window.end) }
       } else if (signal === 'HIGH_FREQUENCY_IP') {
         const windows = [...ipDayWindows.values()].filter((window) => window.indexes.some((index) => indexes.includes(index)))
-        const window = windows.sort((left, right) => right.indexes.length - left.indexes.length)[0]
-        reasons.push(signalReason(signal, window?.indexes.length || 0))
+        const window = windows.sort((left, right) => right.accountCount - left.accountCount)[0]
+        reasons.push(signalReason(signal, window?.accountCount || 0))
         if (window) { windowStart = Math.min(windowStart, window.start); windowEnd = Math.max(windowEnd, window.end) }
       } else if (signal === 'SHARED_IP') {
         reasons.push(signalReason(signal, Math.max(0, ...componentIpCounts)))
       } else {
-        const fiveMinuteCount = candidateIndexes.filter((index) => states[index].newAccountWindowMinutes === 5).length
-        const thirtyMinuteCount = candidateIndexes.filter((index) => states[index].newAccountWindowMinutes !== null).length
+        const fiveMinuteCount = distinctAccounts(candidateIndexes.filter((index) => states[index].newAccountWindowMinutes === 5))
+        const thirtyMinuteCount = distinctAccounts(candidateIndexes.filter((index) => states[index].newAccountWindowMinutes !== null))
         reasons.push(`注册后 30 分钟内报名 ${thirtyMinuteCount} 个账号${fiveMinuteCount ? `，其中 ${fiveMinuteCount} 个在 5 分钟内` : ''}`)
       }
     }
