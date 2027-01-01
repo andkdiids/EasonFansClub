@@ -27,6 +27,25 @@ function toCdDraw(draw: PharmacyDrawView): CdPrize {
 }
 import styles from './angelGiftV3.module.css'
 import type { PharmacyDrawView, PharmacyHistoryItem, PharmacyPageData } from '@/lib/pharmacy'
+
+// Render only the server's already-authorized projection, never derive odds or
+// reveal unavailable prizes from the cabinet, draw history, or a preview.
+export function PublishedProbabilityPanel({ campaign }: { campaign: PharmacyPageData['campaign'] }) {
+  if (!campaign || campaign.status !== 'ACTIVE' || campaign.probabilityPublic !== true) return null
+  const prizes = campaign.prizes.filter(prize =>
+    prize.badge?.locked !== true && typeof prize.probability === 'number' &&
+    Number.isFinite(prize.probability) && prize.probability >= 0 && prize.probability <= 100)
+  if (!prizes.length) return null
+  return <details key={campaign.id} className="angel-gift-panel" data-published-probabilities="">
+    <summary className="angel-gift-panel-heading" style={{cursor:'pointer'}}>
+      <strong>公開概率</strong><span>查看各獎品概率</span>
+    </summary>
+    <ul className={styles.prizeRows} aria-label="已公開獎品概率">{prizes.map(prize =>
+      <li key={prize.id}><span>{prize.name}</span><strong>{prize.probability!.toLocaleString('zh-CN',{maximumFractionDigits:4,useGrouping:false})}%</strong></li>
+    )}</ul>
+  </details>
+}
+
 import { ALLOWED_PHARMACY_DRAW_COUNTS, calculateAvailablePharmacyDraws, type PharmacyDrawCount } from '@/lib/pharmacy-draw-options'
 import { getAngelGiftDrawConfirmationStorageKey, getAngelGiftShanghaiDateKey, shouldConfirmAngelGiftDraw } from '@/lib/angel-gift-draw-confirmation'
 import { createUUID } from '@/lib/utils/uuid'
@@ -1102,6 +1121,7 @@ export function AngelGiftClient({ initialData, isolatedDeckPreview = false,ranki
         </section>
 
         {statusHint() ? <p className="angel-gift-controls">{statusHint()}</p> : null}
+        <PublishedProbabilityPanel key={campaign.id} campaign={campaign} />
         {rankingEnabled?<AngelGiftRankingEntries campaignId={campaign.id} currentDraws={user?.totalCount} viewerKey={rankingViewerKey}/>:null}
         <div className="angel-gift-limits">{campaign.dailyDrawLimit !== null ? <span>今日 {user?.todayCount || 0} / {campaign.dailyDrawLimit}</span> : null}{user ? <span>本期累计抽取 {user.totalCount} 次</span> : null}{campaign.totalDrawLimit !== null ? <span>本期上限 {user?.totalCount || 0} / {campaign.totalDrawLimit}</span> : null}</div>
 
