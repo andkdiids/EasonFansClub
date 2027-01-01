@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getPharmacyPageData, PharmacyError, recyclePharmacyDuplicates } from '@/lib/pharmacy'
+import { getPharmacyPageData, isPharmacyTransactionStartBusy, PharmacyError, recyclePharmacyDuplicates } from '@/lib/pharmacy'
 import { rejectInvalidRequestOrigin, requireRequestUser } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
@@ -8,6 +8,11 @@ const noStoreHeaders = { 'Cache-Control': 'private, no-store, max-age=0', Vary: 
 
 function errorResponse(error: unknown) {
   if (error instanceof PharmacyError) return NextResponse.json({ ok: false, code: error.code, message: error.message, details: error.details }, { status: error.status, headers: noStoreHeaders })
+  // Only a transaction which never acquired a connection is known not to
+  // have started. Preserve the request identity; do not automatically retry a write.
+  if (isPharmacyTransactionStartBusy(error)) {
+    return NextResponse.json({ ok: false, code: 'RECYCLE_BUSY', message: '当前回收人数较多，请稍后重试。' }, { status: 503, headers: { ...noStoreHeaders, 'Retry-After': '3' } })
+  }
   console.error('[angel-gift.recycle]', error)
   return NextResponse.json({ ok: false, code: 'SERVER_ERROR', message: '余药回收暂时无法完成，请稍后重试' }, { status: 500, headers: noStoreHeaders })
 }

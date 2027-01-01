@@ -72,6 +72,12 @@ export class PharmacyError extends Error {
   }
 }
 
+/** A P2028 after a transaction began is ambiguous and must not be reclassified. */
+export function isPharmacyTransactionStartBusy(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028' &&
+    /unable to start a transaction|start a transaction in the given time/i.test(error.message)
+}
+
 export type PharmacyCampaignDisplayStatus = PharmacyCampaignStatus
 
 const CAMPAIGN_STATUS_VALUES: readonly PharmacyCampaignStatus[] = ['DRAFT', 'SCHEDULED', 'ACTIVE', 'PAUSED', 'ENDED']
@@ -824,7 +830,7 @@ export async function recyclePharmacyDuplicates(input: { userId: string; campaig
     })
     const updated = await tx.pharmacyRecycleLog.update({ where: { id: recycleId }, data: { balanceAfter: awarded.totalPoints } })
     return { existing: updated, duplicateRequest: false, balance: awarded.totalPoints }
-  }, { timeout: 15000 })
+  }, { maxWait: 12000, timeout: 15000 })
   const duplicateTotal = await getDuplicateTotal(input.userId, outcome.existing.campaignId)
   return {
     ok: true,
@@ -937,7 +943,7 @@ export async function recycleAllPharmacyDuplicates(input: { userId: string; camp
       rewardAmount: updated.rewardAmount,
       balance: awarded.totalPoints,
     }
-  }, { timeout: 30000 })
+  }, { maxWait: 12000, timeout: 30000 })
 
   const duplicateTotal = await getDuplicateTotal(input.userId, outcome.campaignId)
   return { ok: true, ...outcome, duplicateTotal }
