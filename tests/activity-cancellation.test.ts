@@ -112,11 +112,11 @@ test('取消报名和活动后，后台与前台保留每条报名的真实状�
   assert.doesNotMatch(adminList, /displayStatus: activity\.status === 'CANCELLED'/)
   assert.match(manager, /registration\.status === 'CANCELLED' \? '已取消'/)
   assert.match(manager, /registration\.verifiedAt \? `已核销/)
-  assert.match(button, /!isActivityCancelled && !isRegistered && !isCancelled/)
+  assert.match(button, /!isActivityCancelled && !isRegistered && \(!isCancelled \|\| canReregister\)/)
   assert.match(button, /本活动已取消；您的报名已核销[\s\S]*本次不退款/)
   assert.match(activityApi, /const isRegistered = registration\?\.status === 'ACTIVE'/)
   assert.match(activityApi, /registrationStatus: registration\?\.status \|\| null/)
-  assert.match(activityApi, /canRegister: availability\.canRegister[\s\S]*!activityCancelled && !isRegistered && !isCancelled/)
+  assert.match(activityApi, /canRegister: availability\.canRegister[\s\S]*!activityCancelled && !isRegistered && \(!isCancelled \|\| view\.allowReregistration === true/)
 })
 
 test('活动取消与单独取消都会让核销接口拒绝，自动核销也跳过取消活动', () => {

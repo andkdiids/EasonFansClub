@@ -120,7 +120,7 @@ export default async function ActivityDetailPage({ params }: Readonly<{ params: 
   }
   const [registration, questions, topicStatusGroups, formSubmissionCount, topicParticipationRecord] = await Promise.all([
     viewer
-      ? await prisma.activityRegistration.findUnique({ where: { activityId_userId: { activityId: view.id, userId: viewer.id } }, select: activityRegistrationSelect })
+      ? await prisma.activityRegistration.findFirst({ where: { activityId: view.id, userId: viewer.id }, orderBy: { registrationAttempt: 'desc' }, select: activityRegistrationSelect })
       : Promise.resolve(null),
     getActivityRegistrationQuestions(prisma, view.id),
     viewer && view.type === 'TOPIC_ACTIVITY'
@@ -161,7 +161,7 @@ export default async function ActivityDetailPage({ params }: Readonly<{ params: 
 
   return (
     <main className="site-page-main flat-page mx-auto w-full max-w-[1440px] space-y-5 px-4 py-6 sm:px-5 sm:py-8" style={{ maxWidth: '1440px' }}>
-      <ActivityDetailView activity={view} shareAuthor={shareAuthor} isAuthenticated={Boolean(viewer)} currentUserId={viewer?.id} topicV2Enabled={topicV2Enabled} initialRegistration={registration ? serializeActivityRegistration(registration) : null} initialQuestions={questions} initialRegistrationState={availability.state} initialCanRegister={availability.canRegister && activityMaterialAvailable && Boolean(viewer) && registration?.status !== 'ACTIVE' && registration?.status !== 'CANCELLED'} initialTopicParticipation={topicStatus} lotteries={lotteries} benefits={benefits} />
+      <ActivityDetailView activity={view} shareAuthor={shareAuthor} isAuthenticated={Boolean(viewer)} currentUserId={viewer?.id} topicV2Enabled={topicV2Enabled} initialRegistration={registration ? serializeActivityRegistration(registration) : null} initialQuestions={questions} initialRegistrationState={availability.state} initialCanRegister={availability.canRegister && activityMaterialAvailable && Boolean(viewer) && registration?.status !== 'ACTIVE' && (registration?.status !== 'CANCELLED' || view.allowReregistration === true && !registration.verifiedAt && (!registration.LinkedMaterialRedemption || ['CANCELLED', 'REFUNDED'].includes(registration.LinkedMaterialRedemption.status)) && !lotteries.some(lottery=>lottery.status === 'DRAWN'))} initialTopicParticipation={topicStatus} lotteries={lotteries} benefits={benefits} />
       <p className="text-right text-xs font-bold text-[var(--foreground-muted)]"><ActivityViewCounter activityId={view.id} initialCount={view.viewCount} track={Boolean(viewer)} /></p>
     </main>
   )

@@ -14,6 +14,7 @@ export type ActivityEditableValues = {
   locationAddress: string | null
   onlineUrl: string | null
   registrationFee: number
+  allowReregistration?: boolean
   feeDescription: string | null
   linkedMaterialId: string | null
   startsAt: Date | null
@@ -139,6 +140,7 @@ export function normalizeActivityInput(bodyValue: unknown, existing?: ActivityEd
     locationAddress: nullableText(recordValue(body, 'locationAddress', existing?.locationAddress), 500),
     onlineUrl: onlineUrl.value,
     registrationFee: registrationFee.value ?? 0,
+    allowReregistration: parseBoolean(recordValue(body, 'allowReregistration', existing?.allowReregistration ?? false), existing?.allowReregistration ?? false),
     feeDescription: nullableText(recordValue(body, 'feeDescription', existing?.feeDescription), 2_000),
     linkedMaterialId: nullableText(recordValue(body, 'linkedMaterialId', existing?.linkedMaterialId), 191),
     startsAt: starts.value ?? (recordValue(body, 'startsAt', undefined) === undefined ? existing?.startsAt ?? null : null),

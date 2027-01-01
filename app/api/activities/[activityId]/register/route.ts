@@ -73,6 +73,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
           registrationEndAt: true,
           signupLimit: true,
           registrationFee: true,
+          allowReregistration: true,
           startsAt: true,
           endsAt: true,
           linkedMaterial: {
@@ -83,8 +84,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
       if (!activity) throw new ActivityRegistrationError('ACTIVITY_NOT_FOUND', '活动不存在', 404)
       if (activity.status === 'CANCELLED') throw new ActivityRegistrationError('ACTIVITY_CANCELLED', '活动已取消，无法报名', 409)
 
-      const existing = await tx.activityRegistration.findUnique({
-        where: { activityId_userId: { activityId, userId: guard.user.id } },
+      const existing = await tx.activityRegistration.findFirst({
+        where: { activityId, userId: guard.user.id },
+        orderBy: { registrationAttempt: 'desc' },
         select: activityRegistrationSelect,
       })
       const registrationCount = await countActiveActivityRegistrations(tx, activityId)
@@ -101,10 +103,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
         }
       }
 
-      // A cancelled row is intentionally retained.  It is a permanent
-      // per-user/activity block rather than an invitation to start a second
-      // fee/material lifecycle.
-      if (existing?.status === 'CANCELLED') throw new ActivityRegistrationError('ALREADY_CANCELLED', '你已取消过本活动报名，无法再次报名', 409)
+      // Preserve the original row, ledger, answers and verification token.
+      // Each new explicit confirmation creates an independent registration lifecycle.
+      const previousRegistrationId = typeof body.previousRegistrationId === 'string' ? body.previousRegistrationId : null
+      if (existing?.status === 'CANCELLED') {
+        if (!activity.allowReregistration) throw new ActivityRegistrationError('ALREADY_CANCELLED', '你已取消过本活动报名，无法再次报名', 409)
+        if (previousRegistrationId !== existing.id) throw new ActivityRegistrationError('REGISTRATION_CHANGED', '请刷新页面后重新确认报名。', 409)
+        if (existing.verifiedAt || existing.LinkedMaterialRedemption && !['CANCELLED', 'REFUNDED'].includes(existing.LinkedMaterialRedemption.status)) throw new ActivityRegistrationError('ALREADY_CANCELLED', '原报名已核销或物料仍未取消，无法重新报名。', 409)
+        if (await tx.lottery.findFirst({ where: { activityId, status: 'DRAWN' }, select: { id: true } })) throw new ActivityRegistrationError('ALREADY_CANCELLED', '活动已经开奖，无法重新报名。', 409)
+      } else if (previousRegistrationId) {
+        throw new ActivityRegistrationError('REGISTRATION_CHANGED', '报名记录已变化，请刷新页面。', 409)
+      }
 
       const availability = getActivityRegistrationState(activity, registrationCount)
       if (!availability.canRegister) throw stateError(availability.state)
@@ -126,6 +135,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
           activityId,
           userId: guard.user.id,
           status: 'ACTIVE',
+          registrationAttempt: (existing?.registrationAttempt ?? 0) + 1,
           paidRegistrationFee: activity.registrationFee,
           registeredAt: now,
           verificationToken: token,

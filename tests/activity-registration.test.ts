@@ -167,7 +167,7 @@ test('详情页报名不再把线上链接当作报名入口，白天模式使�
   assert.match(detail, /var\(--foreground\)/)
   assert.match(detail, /var\(--surface-elevated\)/)
   assert.match(page, /getCurrentUser/)
-  assert.match(page, /activityRegistration\.findUnique/)
+  assert.match(page, /activityRegistration\.findFirst\(\{ where: \{ activityId: view\.id, userId: viewer\.id \}, orderBy: \{ registrationAttempt: 'desc'/)
 })
 
 test('后台草稿保持宽松，正式发布由自定义校验返回明确错误', () => {

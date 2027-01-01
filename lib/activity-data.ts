@@ -16,6 +16,7 @@ export const activitySelect = {
   onlineUrl: true,
   pointsReward: true,
   registrationFee: true,
+  allowReregistration: true,
   feeDescription: true,
   signupLimit: true,
   signupCount: true,

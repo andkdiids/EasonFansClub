@@ -43,6 +43,7 @@ export type ActivityView = {
   onlineUrl: string | null
   pointsReward: number | null
   registrationFee: number
+  allowReregistration?: boolean
   feeDescription: string | null
   linkedMaterial: ActivityLinkedMaterialView | null
   signupLimit: number | null
@@ -169,6 +170,7 @@ export function serializeActivity(activity: {
   onlineUrl?: string | null
   pointsReward?: number | null
   registrationFee?: number
+  allowReregistration?: boolean
   feeDescription?: string | null
   linkedMaterial?: {
     id: string
@@ -227,6 +229,7 @@ export function serializeActivity(activity: {
     onlineUrl: activity.onlineUrl ?? null,
     pointsReward: activity.pointsReward ?? null,
     registrationFee: activity.registrationFee ?? 0,
+    allowReregistration: activity.allowReregistration === true,
     feeDescription: activity.feeDescription ?? null,
     linkedMaterial: activity.linkedMaterial
       ? {

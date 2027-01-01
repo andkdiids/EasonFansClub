@@ -25,7 +25,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
   if (!activityIdPattern.test(activityId)) return NextResponse.json({ ok: false, message: '活动不存在' }, { status: 404, headers: privateHeaders })
 
   try {
-    const result = await cancelActivityRegistration({ activityId, userId: guard.user.id, source: 'USER' })
+    const body = await request.json().catch(() => null) as { registrationId?: unknown } | null
+    const registrationId = typeof body?.registrationId === 'string' ? body.registrationId : undefined
+    const result = await cancelActivityRegistration({ activityId, userId: guard.user.id, registrationId, source: 'USER' })
     invalidateHomeDataCache()
     revalidatePath('/activities')
     revalidatePath(`/activities/${activityId}`)
