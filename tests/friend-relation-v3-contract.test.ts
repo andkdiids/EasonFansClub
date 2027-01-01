@@ -84,11 +84,11 @@ test('block immediately invalidates the derived friendship projection', () => {
 test('one-way follower can open a conversation and reach the single proactive message', () => {
   const conversations = read('app/api/direct-conversations/route.ts')
   assert.match(conversations, /getConversationRelation\(user\.id, target\.id\)/)
-  assert.match(conversations, /!relation\.isMutual && !relation\.isFollowing/)
+  assert.match(conversations, /!relation\.isMutual && !relation\.isFollowing && !relation\.isFollowedBy/)
   assert.doesNotMatch(conversations, /prisma\.friendship\.findUnique/)
 
   const profileActions = read('components/FriendProfileActions.tsx')
-  assert.match(profileActions, /isMutual \|\| relation === 'FOLLOWING'/)
+  assert.match(profileActions, /isMutual \|\| relation === 'FOLLOWING' \|\| relation === 'FOLLOW_BACK'/)
 })
 
 test('profile relationship counters all come from the unified relation layer', () => {

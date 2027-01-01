@@ -77,14 +77,15 @@ async function main() {
     assert.deepEqual(retry.stats, first.stats)
     assert.equal(await prisma.musicPlayRecord.count({ where: { userId: 'music-listening-user' } }), 3)
 
+    await db.$executeRaw`INSERT INTO \`User\` (\`id\`) VALUES ('music-midnight-user')`
     const crossMidnightStart = new Date('2027-01-01T15:59:30.000Z')
     const crossMidnightEnd = new Date('2027-01-01T16:00:30.000Z')
     await db.$executeRaw`
       INSERT INTO \`MusicPlayRecord\`
         (\`id\`, \`durationSeconds\`, \`playedAt\`, \`trackId\`, \`userId\`, \`source\`, \`eventId\`, \`startedAt\`, \`endedAt\`)
-      VALUES ('cross-midnight', 60, ${crossMidnightEnd}, NULL, 'music-listening-user', 'ONLINE', 'cross-midnight', ${crossMidnightStart}, ${crossMidnightEnd})
+      VALUES ('cross-midnight', 60, ${crossMidnightEnd}, NULL, 'music-midnight-user', 'ONLINE', 'cross-midnight', ${crossMidnightStart}, ${crossMidnightEnd})
     `
-    const crossMidnightStats = await getMusicListeningStats('music-listening-user', new Date('2027-01-02T00:00:30.000+08:00'))
+    const crossMidnightStats = await getMusicListeningStats('music-midnight-user', new Date('2027-01-02T00:00:30.000+08:00'))
     assert.equal(crossMidnightStats.todaySeconds, 30)
 
     await assert.rejects(
@@ -100,7 +101,7 @@ async function main() {
     ])
     assert.deepEqual(concurrentA.rejectedEventIds, [])
     assert.deepEqual(concurrentB.rejectedEventIds, [])
-    assert.equal(await prisma.musicPlayRecord.count({ where: { userId: 'music-listening-user' } }), 6)
+    assert.equal(await prisma.musicPlayRecord.count({ where: { userId: 'music-listening-user' } }), 5)
     console.log('REAL_MYSQL_MUSIC_LISTENING_IDEMPOTENCY_PARTIAL_ACCEPTANCE=PASS')
     console.log('REAL_MYSQL_MUSIC_LISTENING_USER_LOCK_CONCURRENCY=PASS')
   } finally {

@@ -163,7 +163,7 @@ test('关注按钮状态与取关确认：取消关注 → 回关 → 取消关�
     await page.waitForFunction(() => (window as unknown as { __followLog: string[] }).__followLog.includes('DELETE'))
     await page.waitForTimeout(150)
     assert.equal(await followButton(page).textContent(), '回关', '03 取关后对方仍关注显示回关')
-    assert.equal(await chatButton(page).count(), 0, '04 回关态不显示去聊天')
+    assert.equal(await chatButton(page).count(), 1, '04 对方仍关注时无需回关即可聊天')
     // 回关：POST → 重新显示取消关注
     await followButton(page).click()
     await page.waitForFunction(() => (window as unknown as { __followLog: string[] }).__followLog.filter((entry) => entry === 'POST').length >= 1)
