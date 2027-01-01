@@ -514,6 +514,7 @@ const angelGiftRecycleSelect = {
 
 function angelGiftDrawWhere(options: OperationLoadOptions, includeCampaign = true): Prisma.PharmacyDrawWhereInput {
   return {
+    voidedAt: null,
     ...scopeFor('userId', options),
     drawAt: dateRange(options.from, options.to),
     ...(includeCampaign && options.campaignId ? { campaignId: options.campaignId } : {}),
@@ -522,6 +523,7 @@ function angelGiftDrawWhere(options: OperationLoadOptions, includeCampaign = tru
 
 function angelGiftRecycleWhere(options: OperationLoadOptions): Prisma.PharmacyRecycleLogWhereInput {
   return {
+    voidedAt: null,
     ...scopeFor('userId', options),
     createdAt: dateRange(options.from, options.to),
     ...(options.campaignId ? { campaignId: options.campaignId } : {}),

@@ -676,6 +676,48 @@ test('isolated real HTTP, authenticated draw and receipt: concurrent last serial
   process.env.ANGEL_GIFT_RANKING_REPAIR_ENABLED='0'
   console.log('REAL_ACTIVE_LEGACY_FIRST_COMPLETION_LOCK_AND_AUDIT=PASS')
 
+  // Voided draws keep their original receipts and debit evidence, but may never be replayed or counted.
+  const voidOwner=await seed()
+  const voidBadge=await prisma.badge.create({data:{name:'Incident QA',code:'HTTP_VOID_QA',slug:'http-void-qa'}})
+  const voidRound=await prisma.pharmacyCampaign.create({data:{title:'HTTP void fixture',status:'ACTIVE',drawCost:7,...window,dailyDrawLimit:1,totalDrawLimit:1,
+    PharmacyPrize:{create:{type:'BADGE',badgeId:voidBadge.id,weight:100}}}})
+  const voidRequest={campaignId:voidRound.id,drawCount:1,idempotencyKey:randomUUID()}
+  assert.equal((await post(voidOwner.token,voidRequest)).status,200)
+  const voidDraw=await prisma.pharmacyDraw.findFirstOrThrow({where:{campaignId:voidRound.id,userId:voidOwner.id}})
+  const voidBatch=await prisma.pharmacyRankingDrawBatch.findFirstOrThrow({where:{campaignId:voidRound.id,userId:voidOwner.id}})
+  assert.equal(await projectPharmacyRankingBatch(voidBatch.id),'APPLIED')
+  const {revokeBadgeAcquisitionSource}=await import('../lib/badge-service')
+  const {awardRegistrationFee}=await import('../lib/registration-fee')
+  const voidAt=new Date()
+  await prisma.$transaction(async tx=>{
+    await revokeBadgeAcquisitionSource({userId:voidOwner.id,badgeId:voidBadge.id,sourceType:'ANGEL_GIFT',sourceId:voidDraw.id,transaction:tx,deferOwnershipRecheck:true})
+    await awardRegistrationFee(tx,{userId:voidOwner.id,requestedAmount:7,action:'ADMIN_ADJUST',reason:'isolated void QA',businessKey:'http-void-qa:'+voidDraw.id})
+    await tx.pharmacyDraw.update({where:{id:voidDraw.id},data:{voidedAt:voidAt,voidReason:'QA',rankingNamespace:'QA_VOID'}})
+    await tx.pharmacyRankingDrawBatch.update({where:{id:voidBatch.id},data:{voidedAt:voidAt,voidReason:'QA',rankingNamespace:'QA_VOID'}})
+    await tx.pharmacyRankingUserPeriod.delete({where:{campaignId_userId:{campaignId:voidRound.id,userId:voidOwner.id}}})
+  })
+  assert.equal((await prisma.user.findUniqueOrThrow({where:{id:voidOwner.id}})).points,200)
+  assert.equal(await prisma.pointLog.count({where:{pharmacyDrawId:voidDraw.id,action:'PHARMACY_DRAW_COST'}}),1,'original debit is retained')
+  assert.equal((await post(voidOwner.token,voidRequest)).status,409,'voided request cannot return or regenerate a reward')
+  const {readCommittedPharmacyDraw,getPharmacyHistoryPage}=await import('../lib/pharmacy')
+  await assert.rejects(readCommittedPharmacyDraw({...voidRequest,userId:voidOwner.id}),{code:'IDEMPOTENCY_KEY_INVALID'})
+  assert.equal((await getPharmacyHistoryPage(voidOwner.id,voidRound.id)).items.length,0)
+  assert.equal(await projectPharmacyRankingBatch(voidBatch.id),'VOIDED')
+  const newRequest={...voidRequest,idempotencyKey:randomUUID()}
+  assert.equal((await post(voidOwner.token,newRequest)).status,200,'void does not consume same-day or total limit')
+  const replacement=await prisma.pharmacyDraw.findFirstOrThrow({where:{campaignId:voidRound.id,userId:voidOwner.id,voidedAt:null}})
+  assert.equal(replacement.rankingOrdinal,1)
+  assert.equal(voidDraw.rankingOrdinal,1)
+  assert.notEqual(replacement.id,voidDraw.id)
+  const replacementBatch=await prisma.pharmacyRankingDrawBatch.findFirstOrThrow({where:{campaignId:voidRound.id,userId:voidOwner.id,voidedAt:null}})
+  assert.equal(replacementBatch.firstOrdinal,1)
+  assert.equal(await projectPharmacyRankingBatch(replacementBatch.id),'APPLIED')
+  const validPeriod=await prisma.pharmacyRankingUserPeriod.findUniqueOrThrow({where:{campaignId_userId:{campaignId:voidRound.id,userId:voidOwner.id}}})
+  assert.deepEqual([validPeriod.actualDraws,validPeriod.completionOrdinal],[1,1])
+  assert.equal((await getPharmacyHistoryPage(voidOwner.id,voidRound.id)).items.filter(x=>x.kind==='DRAW').length,1)
+  assert.equal(await prisma.pharmacyDraw.count({where:{campaignId:voidRound.id}}),2,'both original and new receipts remain preserved')
+  console.log('VOIDED_RECEIPT_REPLAY_AND_NEW_ORDINAL_QA=PASS')
+
   await prisma.mobileAuthSession.update({ where: { id: loser.sessionId }, data: { revokedAt: new Date() } })
   assert.equal((await post(loser.token, body, true)).status, 401)
   assert.equal((await rankGet(loser.token,'scope=summary')).status,401,'revoked Bearer reaches and is denied by route-level ranking auth')

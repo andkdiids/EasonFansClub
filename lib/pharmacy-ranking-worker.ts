@@ -18,7 +18,7 @@ export async function readyPharmacyRankingBatches(limit=MAX_READY) {
     SELECT b.id FROM PharmacyRankingDrawBatch b
     JOIN PharmacyRankingPeriod p ON p.campaignId=b.campaignId
     LEFT JOIN PharmacyRankingUserPeriod u ON u.campaignId=b.campaignId AND u.userId=b.userId
-    WHERE b.processedAt IS NULL AND p.backfillComplete=TRUE AND p.sealedAt IS NULL
+    WHERE b.voidedAt IS NULL AND b.processedAt IS NULL AND p.backfillComplete=TRUE AND p.sealedAt IS NULL
       AND b.firstOrdinal=COALESCE(u.actualDraws,0)+1
     ORDER BY b.createdAt,b.id LIMIT ${limit}
   `)
@@ -27,7 +27,7 @@ export async function readyPharmacyRankingBatches(limit=MAX_READY) {
 /** Capture started scheduled/active periods even if nobody draws. Legacy records are recovered separately. */
 export async function captureDuePharmacyRankingPeriods(now=new Date()){
   if(process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED!=='1')return 0
-  const due=await prisma.$queryRaw<{id:string}[]>`SELECT c.id FROM PharmacyCampaign c WHERE c.status IN ('ACTIVE','SCHEDULED','PAUSED') AND (c.startsAt IS NULL OR c.startsAt<=${now}) AND (c.endsAt IS NULL OR c.endsAt>${now}) AND NOT EXISTS(SELECT 1 FROM PharmacyRankingPeriod p WHERE p.campaignId=c.id) AND NOT EXISTS(SELECT 1 FROM PharmacyDraw d WHERE d.campaignId=c.id) ORDER BY c.startsAt,c.id LIMIT 4`
+  const due=await prisma.$queryRaw<{id:string}[]>`SELECT c.id FROM PharmacyCampaign c WHERE c.status IN ('ACTIVE','SCHEDULED','PAUSED') AND (c.startsAt IS NULL OR c.startsAt<=${now}) AND (c.endsAt IS NULL OR c.endsAt>${now}) AND NOT EXISTS(SELECT 1 FROM PharmacyRankingPeriod p WHERE p.campaignId=c.id) AND NOT EXISTS(SELECT 1 FROM PharmacyDraw d WHERE d.campaignId=c.id AND d.voidedAt IS NULL) ORDER BY c.startsAt,c.id LIMIT 4`
   let captured=0
   for(const row of due){
     if(isDeploymentDbMaintenanceHeld())break

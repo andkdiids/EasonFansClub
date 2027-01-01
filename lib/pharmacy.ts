@@ -338,6 +338,7 @@ const drawSelect = {
   campaignId: true,
   prizeId: true,
   idempotencyKey: true,
+  voidedAt: true,
   drawAt: true,
   campaignTitle: true,
   drawCost: true,
@@ -596,6 +597,7 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     const lockedUser = await lockUser(tx, input.userId)
     const existingRows = await tx.pharmacyDraw.findMany({ where: { userId: input.userId, idempotencyKey: { in: allKeys } }, select: drawSelect })
     if (existingRows.length) {
+      if (existingRows.some(row => row.voidedAt)) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该次异常执药已作废并退款，请重新发起执药。', 409)
       if (existingRows.some((row) => row.campaignId !== campaignId)) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该执药请求标识已经用于其他主题', 409)
       const expected = new Set(keys)
       if (existingRows.length !== drawCount || existingRows.some((row) => !expected.has(row.idempotencyKey))) {
@@ -619,8 +621,8 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     const rankingCapture = process.env.ANGEL_GIFT_RANKING_CAPTURE_ENABLED === '1'
     if (rankingCapture && await captureNewPharmacyRankingPeriod(tx, campaign) === 'SEALED') throw new PharmacyError('CAMPAIGN_ENDED', '该主题已经结束', 409)
     const [todayCount, totalCount] = await Promise.all([
-      campaign.dailyDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id, drawAt: { gte: start, lt: end } } }),
-      campaign.totalDrawLimit === null && !rankingCapture ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { userId: input.userId, campaignId: campaign.id } }),
+      campaign.dailyDrawLimit === null ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { voidedAt: null, userId: input.userId, campaignId: campaign.id, drawAt: { gte: start, lt: end } } }),
+      campaign.totalDrawLimit === null && !rankingCapture ? Promise.resolve(0) : tx.pharmacyDraw.count({ where: { voidedAt: null, userId: input.userId, campaignId: campaign.id } }),
     ])
     if (campaign.dailyDrawLimit !== null && todayCount + drawCount > campaign.dailyDrawLimit) throw new PharmacyError('DAILY_LIMIT_REACHED', '今日剩余执药次数不足，无法完成本次执药。', 409, { current: todayCount, requested: drawCount, limit: campaign.dailyDrawLimit, dateKey })
     if (campaign.totalDrawLimit !== null && totalCount + drawCount > campaign.totalDrawLimit) throw new PharmacyError('TOTAL_LIMIT_REACHED', '本期剩余执药次数不足，无法完成本次执药。', 409, { current: totalCount, requested: drawCount, limit: campaign.totalDrawLimit })
@@ -751,6 +753,7 @@ export async function readCommittedPharmacyDraw(input: { userId: string; campaig
   const keys = batchIdempotencyKeys(idempotencyKey, count)
   const rows = await prisma.pharmacyDraw.findMany({ where: { userId, idempotencyKey: { in: batchIdempotencyKeys(idempotencyKey, 10) } }, select: drawSelect })
   if (!rows.length) return null
+  if (rows.some(row => row.voidedAt)) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该次异常执药已作废并退款，请重新发起执药。', 409)
   const byKey = new Map(rows.map((row) => [row.idempotencyKey, row]))
   if (rows.length !== count || keys.some((key) => byKey.get(key)?.campaignId !== campaignId)) {
     throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '本次执药编号已用于其他场次或次数', 409)
@@ -786,6 +789,7 @@ export async function recyclePharmacyDuplicates(input: { userId: string; campaig
     const lockedUser = await lockUser(tx, input.userId)
     const existing = await tx.pharmacyRecycleLog.findUnique({ where: { userId_idempotencyKey: { userId: input.userId, idempotencyKey } } })
     if (existing) {
+      if (existing.voidedAt) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该次异常余药回收已作废。', 409)
       if (existing.campaignId !== campaignId) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该回收请求标识已经用于其他主题', 409)
       return { existing, duplicateRequest: true, balance: existing.balanceAfter }
     }
@@ -857,6 +861,7 @@ export async function recycleAllPharmacyDuplicates(input: { userId: string; camp
     const lockedUser = await lockUser(tx, input.userId)
     const existing = await tx.pharmacyRecycleLog.findUnique({ where: { userId_idempotencyKey: { userId: input.userId, idempotencyKey } } })
     if (existing) {
+      if (existing.voidedAt) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该次异常余药回收已作废。', 409)
       if (requestedCampaignId && existing.campaignId !== requestedCampaignId) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该回收请求标识已经用于其他主题', 409)
       return {
         campaignId: existing.campaignId,
@@ -1124,8 +1129,8 @@ export async function getPharmacyHistoryPage(userId: string, campaignId: string,
   const page = Math.max(1, Math.trunc(options.page || 1) || 1)
   const visibleCount = page * pageSize
   const [draws, recycles] = await Promise.all([
-    prisma.pharmacyDraw.findMany({ where: { userId, campaignId }, orderBy: [{ drawAt: 'desc' }, { id: 'desc' }], take: visibleCount + 1, select: drawSelect }),
-    prisma.pharmacyRecycleLog.findMany({ where: { userId, campaignId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: visibleCount + 1 }),
+    prisma.pharmacyDraw.findMany({ where: { voidedAt: null, userId, campaignId }, orderBy: [{ drawAt: 'desc' }, { id: 'desc' }], take: visibleCount + 1, select: drawSelect }),
+    prisma.pharmacyRecycleLog.findMany({ where: { voidedAt: null, userId, campaignId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: visibleCount + 1 }),
   ])
   const items: PharmacyHistoryItem[] = [
     ...draws.slice(0, visibleCount + 1).map((draw) => ({ id: draw.id, kind: 'DRAW' as const, createdAt: draw.drawAt.toISOString(), drawCost: draw.drawCost, result: draw.isNewBadge ? `${draw.prizeName} · 新药` : draw.isDuplicate ? `${draw.prizeName} · 余药 +1` : draw.resultType === 'POINTS_REWARD' ? `药房找零 +${draw.rewardAmount || 0}` : draw.prizeName, resultType: draw.resultType, rewardAmount: draw.rewardAmount, badgeName: draw.badgeName, isHiddenBadge: drawIsHiddenBadge(draw), isNewBadge: draw.isNewBadge, isDuplicate: draw.isDuplicate, balanceAfter: draw.balanceAfter })),
@@ -1168,8 +1173,8 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
   const selectableIds = selectableCampaigns.map((candidate) => candidate.id)
   const dayRange = getShanghaiDayRange(now)
   const [dailyCounts, totalCounts] = userId && selectableIds.length ? await Promise.all([
-    prisma.pharmacyDraw.groupBy({ by: ['campaignId'], where: { userId, campaignId: { in: selectableIds }, drawAt: { gte: dayRange.start, lt: dayRange.end } }, _count: { _all: true } }),
-    prisma.pharmacyDraw.groupBy({ by: ['campaignId'], where: { userId, campaignId: { in: selectableIds } }, _count: { _all: true } }),
+    prisma.pharmacyDraw.groupBy({ by: ['campaignId'], where: { voidedAt: null, userId, campaignId: { in: selectableIds }, drawAt: { gte: dayRange.start, lt: dayRange.end } }, _count: { _all: true } }),
+    prisma.pharmacyDraw.groupBy({ by: ['campaignId'], where: { voidedAt: null, userId, campaignId: { in: selectableIds } }, _count: { _all: true } }),
   ]) : [[], []]
   const dailyCountByCampaign = new Map(dailyCounts.map((row) => [row.campaignId, row._count._all]))
   const totalCountByCampaign = new Map(totalCounts.map((row) => [row.campaignId, row._count._all]))
@@ -1225,8 +1230,8 @@ export async function getPharmacyPageData(userId?: string | null, campaignId?: s
       },
     }) : Promise.resolve([]),
     userId ? getPharmacyHistoryPage(userId, campaign.id) : Promise.resolve({ items: [] as PharmacyHistoryItem[], hasMore: false, page: 1, pageSize: PHARMACY_HISTORY_PAGE_SIZE }),
-    userId && campaign.dailyDrawLimit !== null ? prisma.pharmacyDraw.count({ where: { userId, campaignId: campaign.id, drawAt: { gte: getShanghaiDayRange(now).start, lt: getShanghaiDayRange(now).end } } }) : Promise.resolve(0),
-    userId ? prisma.pharmacyDraw.count({ where: { userId, campaignId: campaign.id } }) : Promise.resolve(0),
+    userId && campaign.dailyDrawLimit !== null ? prisma.pharmacyDraw.count({ where: { voidedAt: null, userId, campaignId: campaign.id, drawAt: { gte: getShanghaiDayRange(now).start, lt: getShanghaiDayRange(now).end } } }) : Promise.resolve(0),
+    userId ? prisma.pharmacyDraw.count({ where: { voidedAt: null, userId, campaignId: campaign.id } }) : Promise.resolve(0),
   ])
   const { totalWeight } = campaign.PharmacyPrize.reduce((state, prize) => ({ totalWeight: state.totalWeight + (prize.enabled && prize.weight > 0 ? prize.weight : 0) }), { totalWeight: 0 })
   const visibleCollectionBadgeIds = new Set(collection.visibleBadges.map((badge) => badge.id))
@@ -1336,15 +1341,15 @@ export async function getAdminPharmacyCampaigns() {
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: 200,
     include: {
-      _count: { select: { PharmacyPrize: true, PharmacyDraw: true, PharmacyRecycleLog: true } },
+      _count: { select: { PharmacyPrize: true, PharmacyDraw: { where: { voidedAt: null } }, PharmacyRecycleLog: { where: { voidedAt: null } } } },
       CollectionRewardBadge: { select: { id: true, name: true } },
       PharmacyPrize: { where: { type: 'BADGE', enabled: true }, select: { isHidden: true } },
     },
   })
   return Promise.all(campaigns.map(async (campaign) => {
     const [participants, cost] = await Promise.all([
-      prisma.pharmacyDraw.groupBy({ by: ['userId'], where: { campaignId: campaign.id } }),
-      prisma.pharmacyDraw.aggregate({ where: { campaignId: campaign.id }, _sum: { drawCost: true } }),
+      prisma.pharmacyDraw.groupBy({ by: ['userId'], where: { voidedAt: null, campaignId: campaign.id } }),
+      prisma.pharmacyDraw.aggregate({ where: { voidedAt: null, campaignId: campaign.id }, _sum: { drawCost: true } }),
     ])
     const { CollectionRewardBadge, PharmacyPrize, ...campaignData } = campaign
     const seriesBadgeCount = PharmacyPrize.length
@@ -1366,14 +1371,14 @@ export async function getAdminPharmacyCampaign(campaignId: string) {
   const campaign = await prisma.pharmacyCampaign.findUnique({ where: { id: campaignId }, include: { CollectionRewardBadge: { select: { id: true, name: true, code: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, acquisitionDescription: true, BadgeRule: { select: { ruleType: true, threshold: true, configJson: true } } } }, PharmacyPrize: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], include: { Badge: { select: { id: true, name: true, code: true, iconUrl: true, rarity: true, visibility: true, isEnabled: true, isActive: true, acquisitionDescription: true, motionAssetId: true } } } } } })
   if (!campaign) return null
   const [drawCount, participants, costs, rewards, recycleRewards, prizeStats, duplicateStats, recycled, inventoryStats] = await Promise.all([
-    prisma.pharmacyDraw.count({ where: { campaignId } }),
-    prisma.pharmacyDraw.groupBy({ by: ['userId'], where: { campaignId } }),
-    prisma.pharmacyDraw.aggregate({ where: { campaignId }, _sum: { drawCost: true } }),
-    prisma.pharmacyDraw.aggregate({ where: { campaignId, resultType: 'POINTS_REWARD' }, _sum: { rewardAmount: true } }),
-    prisma.pharmacyRecycleLog.aggregate({ where: { campaignId }, _sum: { rewardAmount: true } }),
-    prisma.pharmacyDraw.groupBy({ by: ['prizeId', 'isNewBadge', 'isDuplicate'], where: { campaignId }, _count: { _all: true }, _sum: { rewardAmount: true } }),
-    prisma.pharmacyDraw.aggregate({ where: { campaignId, isDuplicate: true }, _sum: { duplicateQuantity: true } }),
-    prisma.pharmacyRecycleLog.aggregate({ where: { campaignId }, _sum: { requiredCount: true } }),
+    prisma.pharmacyDraw.count({ where: { voidedAt: null, campaignId } }),
+    prisma.pharmacyDraw.groupBy({ by: ['userId'], where: { voidedAt: null, campaignId } }),
+    prisma.pharmacyDraw.aggregate({ where: { voidedAt: null, campaignId }, _sum: { drawCost: true } }),
+    prisma.pharmacyDraw.aggregate({ where: { voidedAt: null, campaignId, resultType: 'POINTS_REWARD' }, _sum: { rewardAmount: true } }),
+    prisma.pharmacyRecycleLog.aggregate({ where: { voidedAt: null, campaignId }, _sum: { rewardAmount: true } }),
+    prisma.pharmacyDraw.groupBy({ by: ['prizeId', 'isNewBadge', 'isDuplicate'], where: { voidedAt: null, campaignId }, _count: { _all: true }, _sum: { rewardAmount: true } }),
+    prisma.pharmacyDraw.aggregate({ where: { voidedAt: null, campaignId, isDuplicate: true }, _sum: { duplicateQuantity: true } }),
+    prisma.pharmacyRecycleLog.aggregate({ where: { voidedAt: null, campaignId }, _sum: { requiredCount: true } }),
     prisma.pharmacyDuplicateInventory.aggregate({ where: { campaignId }, _sum: { quantity: true } }),
   ])
   const statsByPrize = new Map<string, { drawCount: number; newBadgeCount: number; duplicateCount: number; rewardTotal: number }>()
@@ -1723,7 +1728,7 @@ export async function getAdminPharmacyDraws(campaignId: string, options: { page?
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || 20) || 20, 1), 100)
   const page = Math.max(1, Math.trunc(options.page || 1) || 1)
   const rows = await prisma.pharmacyDraw.findMany({
-    where: { campaignId },
+    where: { campaignId, voidedAt: null },
     orderBy: [{ drawAt: 'desc' }, { id: 'desc' }],
     skip: (page - 1) * pageSize,
     take: pageSize + 1,

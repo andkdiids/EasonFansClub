@@ -149,7 +149,7 @@ test('回收页面的一键预览由同一纯规则计算器输出可回收数�
 
 test('抽取次数按当前 userId + active campaignId 的 PharmacyDraw 真实记录统计', () => {
   const pageData = pharmacy.slice(pharmacy.indexOf('export async function getPharmacyPageData'), pharmacy.indexOf('export async function getAdminPharmacyCampaigns'))
-  assert.match(pageData, /userId \? prisma\.pharmacyDraw\.count\(\{ where: \{ userId, campaignId: campaign\.id \} \}\) : Promise\.resolve\(0\)/u)
+  assert.match(pageData, /userId \? prisma\.pharmacyDraw\.count\(\{ where: \{ voidedAt: null, userId, campaignId: campaign\.id \} \}\) : Promise\.resolve\(0\)/u)
   assert.doesNotMatch(pageData, /campaign\.totalDrawLimit === null \? 0 : await prisma\.pharmacyDraw\.count/u)
   assert.match(client, /本期累计抽取 \{user\.totalCount\} 次/u)
 })
@@ -157,14 +157,14 @@ test('抽取次数按当前 userId + active campaignId 的 PharmacyDraw 真实�
 test('各期页面数据按请求 campaignId 返回独立统计', () => {
   const pageData = pharmacy.slice(pharmacy.indexOf('export async function getPharmacyPageData'), pharmacy.indexOf('export async function getAdminPharmacyCampaigns'))
   assert.match(pageData, /const campaign = campaignId \? selectPharmacyCampaign\(selection, campaignId\) : selectableCampaigns\[0\] \|\| null/u)
-  assert.match(pageData, /where: \{ userId, campaignId: campaign\.id \}/u)
+  assert.match(pageData, /where: \{ voidedAt: null, userId, campaignId: campaign\.id \}/u)
   assert.match(pageData, /campaignOptions/u)
-  assert.match(pageData, /where: \{ userId, campaignId: campaign\.id \}/u)
+  assert.match(pageData, /where: \{ voidedAt: null, userId, campaignId: campaign\.id \}/u)
 })
 
 test('本期抽取计数不包含回收日志，并由现有 draw 刷新返回值更新', () => {
   const pageData = pharmacy.slice(pharmacy.indexOf('export async function getPharmacyPageData'), pharmacy.indexOf('export async function getAdminPharmacyCampaigns'))
-  assert.match(pageData, /prisma\.pharmacyDraw\.count\(\{ where: \{ userId, campaignId: campaign\.id \} \}\)/u)
+  assert.match(pageData, /prisma\.pharmacyDraw\.count\(\{ where: \{ voidedAt: null, userId, campaignId: campaign\.id \} \}\)/u)
   assert.doesNotMatch(pageData, /pharmacyRecycleLog\.count/u)
   assert.match(client, /if \(payload\.data\?\.page\?\.campaign\?\.id === campaignId\) cacheAndApplyCampaignPage\(campaignId, payload\.data\.page\)/u)
 })

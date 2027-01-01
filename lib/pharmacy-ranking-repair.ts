@@ -29,7 +29,7 @@ function comparableProjection(row:StoredProjection|ReturnType<typeof rankingProj
 }
 
 async function reconstruct(tx:Db,input:RepairInput,snapshot:ReturnType<typeof readPharmacyRankingSnapshot>,proveActiveLegacy=false){
- const source=await tx.pharmacyDraw.findMany({where:{campaignId:input.campaignId,userId:input.userId},take:MAX_DRAW_ROWS+1,select:{
+ const source=await tx.pharmacyDraw.findMany({where:{voidedAt:null,campaignId:input.campaignId,userId:input.userId},take:MAX_DRAW_ROWS+1,select:{
   id:true,idempotencyKey:true,drawAt:true,drawCost:true,badgeId:true,prizeType:true,isDuplicate:true,balanceBefore:true,balanceAfter:true,rankingOrdinal:true,
   PointLogs:{where:{action:'PHARMACY_DRAW_COST'},select:{userId:true,points:true,before:true,after:true}},
  }})
@@ -52,7 +52,7 @@ async function reconstruct(tx:Db,input:RepairInput,snapshot:ReturnType<typeof re
   }
   state=replayProvenLegacyPharmacyClusters(clusters,snapshot)
  }
- const events=await tx.pharmacyRankingDrawBatch.findMany({where:{campaignId:input.campaignId,userId:input.userId},orderBy:{firstOrdinal:'asc'},take:MAX_DRAW_ROWS+1})
+ const events=await tx.pharmacyRankingDrawBatch.findMany({where:{voidedAt:null,campaignId:input.campaignId,userId:input.userId},orderBy:{firstOrdinal:'asc'},take:MAX_DRAW_ROWS+1})
  for(const event of events){
   if(!event.processedAt||event.firstOrdinal!==state.actualDraws+1||!Array.isArray(event.drawIds)||event.drawIds.length!==event.drawCount||![1,5,10].includes(event.drawCount))throw Error('RANKING_REPAIR_ORDER_EVIDENCE')
   const ordered=event.drawIds.map((id,index)=>{
@@ -79,7 +79,7 @@ export async function repairSealedPharmacyRankingUser(input:RepairInput){
   await tx.$queryRaw`SELECT id FROM User WHERE id=${input.userId} FOR UPDATE`
   await tx.$queryRaw`SELECT id FROM PharmacyCampaign WHERE id=${input.campaignId} FOR UPDATE`
   const period=await tx.pharmacyRankingPeriod.findUnique({where:{campaignId:input.campaignId}})
-  if(!period?.sealedAt||!period.backfillComplete||await tx.pharmacyRankingDrawBatch.count({where:{campaignId:input.campaignId,processedAt:null}}))throw Error('RANKING_REPAIR_PERIOD_NOT_SEALED')
+  if(!period?.sealedAt||!period.backfillComplete||await tx.pharmacyRankingDrawBatch.count({where:{voidedAt:null,campaignId:input.campaignId,processedAt:null}}))throw Error('RANKING_REPAIR_PERIOD_NOT_SEALED')
   const snapshot=readPharmacyRankingSnapshot(period),bands=readPharmacyRankingPointBands(period.pointBands)
   const rebuilt=await reconstruct(tx,input,snapshot),next=rankingProjectionFields(rebuilt.state)
   const all=await tx.pharmacyRankingUserPeriod.findMany({where:{campaignId:input.campaignId},orderBy:{userId:'asc'},take:MAX_PARTICIPANTS+1})
@@ -87,7 +87,7 @@ export async function repairSealedPharmacyRankingUser(input:RepairInput){
   const original=all.find(row=>row.userId===input.userId)??null
   // All unaffected participants must already match the actual source; do not hide
   // unrelated discrepancies when correcting one person's verified projection.
-  const totals=await tx.pharmacyDraw.groupBy({by:['userId'],where:{campaignId:input.campaignId},_count:{_all:true},_sum:{drawCost:true},take:MAX_PARTICIPANTS+1,orderBy:{userId:'asc'}})
+  const totals=await tx.pharmacyDraw.groupBy({by:['userId'],where:{voidedAt:null,campaignId:input.campaignId},_count:{_all:true},_sum:{drawCost:true},take:MAX_PARTICIPANTS+1,orderBy:{userId:'asc'}})
   if(totals.length>MAX_PARTICIPANTS)throw Error('RANKING_REPAIR_IMPACT_LIMIT')
   const expectedSource=new Map(totals.map(r=>[r.userId,{qty:r._count._all,cost:BigInt(r._sum.drawCost??0)}]))
   const projections=[...all.filter(row=>row.userId!==input.userId),{userId:input.userId,...next}]
@@ -95,7 +95,7 @@ export async function repairSealedPharmacyRankingUser(input:RepairInput){
   const existing=await tx.pharmacyRankingSettlement.findMany({where:{campaignId:input.campaignId},orderBy:[{kind:'asc'},{userId:'asc'}],take:MAX_PARTICIPANTS*2+1})
   if(existing.length>MAX_PARTICIPANTS*2)throw Error('RANKING_REPAIR_IMPACT_LIMIT')
   const beforeBoard=comparableBoard(existing)
-  const legacyUsers=new Set((await tx.pharmacyDraw.groupBy({by:['userId'],where:{campaignId:input.campaignId,rankingOrdinal:null}})).map(row=>row.userId))
+  const legacyUsers=new Set((await tx.pharmacyDraw.groupBy({by:['userId'],where:{voidedAt:null,campaignId:input.campaignId,rankingOrdinal:null}})).map(row=>row.userId))
   const provedComplete=(row:{collected:number;completionOrdinal:number|null})=>row.completionOrdinal!==null||snapshot.evidence==='VERIFIED'&&snapshot.targets.length>0&&row.collected===snapshot.targets.length
   const afterRows:SnapshotRow[]=[]
   for(const kind of ['FORTUNE','BLACK'] as const){
@@ -149,7 +149,7 @@ export async function repairActiveLegacyPharmacyRankingUser(input:RepairInput){
   const original=await tx.pharmacyRankingUserPeriod.findUnique({where:{campaignId_userId:{campaignId:input.campaignId,userId:input.userId}}})
   if(!original||original.evidence==='VERIFIED')return {status:'NO_CHANGE' as const}
   if(!snapshot.targets.length||original.collected!==snapshot.targets.length||original.completionOrdinal!==null)return {status:'UNPROVEN' as const}
-  if(await tx.pharmacyRankingDrawBatch.count({where:{campaignId:input.campaignId,userId:input.userId,processedAt:null}}))return {status:'WAITING_EVENTS' as const}
+  if(await tx.pharmacyRankingDrawBatch.count({where:{voidedAt:null,campaignId:input.campaignId,userId:input.userId,processedAt:null}}))return {status:'WAITING_EVENTS' as const}
   let rebuilt:Awaited<ReturnType<typeof reconstruct>>
   try{rebuilt=await reconstruct(tx,input,snapshot,true)}catch(e){if(e instanceof Error&&e.message==='RANKING_ACTIVE_ORDER_UNPROVEN')return {status:'UNPROVEN' as const};throw e}
   const next=rankingProjectionFields(rebuilt.state)
