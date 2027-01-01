@@ -50,3 +50,9 @@ jobs:
           ANGEL_GIFT_CD_BROWSER: '1'
           ANGEL_GIFT_CD_UPCOMING_ONLY: '1'
         run: pnpm exec tsx --test tests/angel-gift-cd-browser.test.ts
+
+      - name: Voided persisted receipt recovery without automatic draw
+        env:
+          ANGEL_GIFT_CD_BROWSER: '1'
+          ANGEL_GIFT_CD_VOID_RECOVERY_ONLY: '1'
+        run: pnpm exec tsx --test tests/angel-gift-cd-browser.test.ts

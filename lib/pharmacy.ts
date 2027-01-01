@@ -55,6 +55,7 @@ export type PharmacyErrorCode =
   | 'RECYCLE_DISABLED'
   | 'RECYCLE_NOT_AVAILABLE'
   | 'DUPLICATE_INSUFFICIENT'
+  | 'DRAW_RESULT_VOIDED'
   | 'IDEMPOTENCY_KEY_INVALID'
   | 'INVALID_DRAW_COUNT'
 
@@ -603,7 +604,11 @@ export async function executePharmacyDraws(input: { userId: string; campaignId: 
     const lockedUser = await lockUser(tx, input.userId)
     const existingRows = await tx.pharmacyDraw.findMany({ where: { userId: input.userId, idempotencyKey: { in: allKeys } }, select: drawSelect })
     if (existingRows.length) {
-      if (existingRows.some(row => row.voidedAt)) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该次异常执药已作废并退款，请重新发起执药。', 409)
+      if (existingRows.some(row => row.voidedAt)) {
+        const expected = new Set(keys)
+        if (existingRows.length === drawCount && existingRows.every(row => row.voidedAt && row.campaignId === campaignId && expected.has(row.idempotencyKey))) throw new PharmacyError('DRAW_RESULT_VOIDED', '该次执药已撤销并退款，请重新选择执药。', 409)
+        throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '执药请求与原记录不一致，请核对。', 409)
+      }
       if (existingRows.some((row) => row.campaignId !== campaignId)) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该执药请求标识已经用于其他主题', 409)
       const expected = new Set(keys)
       if (existingRows.length !== drawCount || existingRows.some((row) => !expected.has(row.idempotencyKey))) {
@@ -759,7 +764,11 @@ export async function readCommittedPharmacyDraw(input: { userId: string; campaig
   const keys = batchIdempotencyKeys(idempotencyKey, count)
   const rows = await prisma.pharmacyDraw.findMany({ where: { userId, idempotencyKey: { in: batchIdempotencyKeys(idempotencyKey, 10) } }, select: drawSelect })
   if (!rows.length) return null
-  if (rows.some(row => row.voidedAt)) throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '该次异常执药已作废并退款，请重新发起执药。', 409)
+  if (rows.some(row => row.voidedAt)) {
+    const expected = new Set(keys)
+    if (rows.length === count && rows.every(row => row.voidedAt && row.campaignId === campaignId && expected.has(row.idempotencyKey))) throw new PharmacyError('DRAW_RESULT_VOIDED', '该次执药已撤销并退款，请重新选择执药。', 409)
+    throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '执药请求与原记录不一致，请核对。', 409)
+  }
   const byKey = new Map(rows.map((row) => [row.idempotencyKey, row]))
   if (rows.length !== count || keys.some((key) => byKey.get(key)?.campaignId !== campaignId)) {
     throw new PharmacyError('IDEMPOTENCY_KEY_INVALID', '本次执药编号已用于其他场次或次数', 409)

@@ -15,6 +15,7 @@ const topOnly = process.env.ANGEL_GIFT_CD_CLEAN_TOP === '1'
 const receiptDepthOnly = process.env.ANGEL_GIFT_CD_RECEIPT_DEPTH_ONLY === '1'
 const motionOnly = process.env.ANGEL_GIFT_CD_MOTION_ONLY === '1'
 const previewOnly = process.env.ANGEL_GIFT_CD_UPCOMING_ONLY === '1'
+const voidRecoveryOnly = process.env.ANGEL_GIFT_CD_VOID_RECOVERY_ONLY === '1'
 const actualArt = process.env.ANGEL_GIFT_CD_ACTUAL_ART === '1'
 const origin = 'http://localhost:56328'
 const now = '2026-12-21T09:00:00.000+08:00'
@@ -135,6 +136,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       let receiptMode: 'normal' | 'hidden' | 'duplicate' = 'normal'
       let balance=2000
       let totalCount=0
+      let voidConfirmed=false
       let portraitGifRequests=0
       if(generatedGif)await context.route('https://cd-test.invalid/**',async route=>{
         if(new URL(route.request().url()).pathname==='/qa-detail-poster.webp'&&terminalPoster)return route.fulfill({body:terminalPoster,contentType:'image/webp',headers:{'access-control-allow-origin':'*'}})
@@ -177,6 +179,7 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
         if (p==='/api/angel-gift/draw-result') {
           reads++
           const request=route.request().postDataJSON()
+          if (voidRecoveryOnly && request.idempotencyKey === 'qa-voided-ten-draw') return route.fulfill({status:409,json:{ok:false,code:voidConfirmed?'DRAW_RESULT_VOIDED':'IDEMPOTENCY_KEY_INVALID',message:voidConfirmed?'该次执药已撤销并退款，请重新选择执药。':'请求标识不一致'}})
           const receipt=receipts.get(request.idempotencyKey)
           return receipt?route.fulfill({json:receipt}):route.fulfill({status:404,json:{ok:false,code:'DRAW_RESULT_PENDING'}})
         }
@@ -207,6 +210,34 @@ test('CD rack integrated browser: draw commit fence, tiers, browsing, all/skip, 
       })
       await page.goto(origin)
       await page.bringToFront()
+      if (voidRecoveryOnly) {
+        const storageKey = 'angel-gift:pending-draw:offline-recording-test:'+first.id
+        await page.evaluate(({storageKey})=>localStorage.setItem(storageKey,JSON.stringify({key:'qa-voided-ten-draw',drawCount:10})),{storageKey})
+        await page.reload()
+        const ten=page.locator('button[data-count="10"]')
+        const one=page.locator('button[data-count="1"]')
+        await ten.waitFor()
+        await page.waitForFunction(()=>document.querySelector('button[data-count="1"]')?.hasAttribute('disabled'))
+        await ten.click()
+        await page.getByRole('alert').waitFor()
+        assert.equal(posts,0);assert.equal(reads,1)
+        assert.ok(await page.evaluate(key=>localStorage.getItem(key),storageKey),'generic conflict must retain key')
+        voidConfirmed=true
+        await page.reload()
+        await page.waitForFunction(()=>document.querySelector('button[data-count="1"]')?.hasAttribute('disabled'))
+        await ten.click()
+        await page.waitForFunction(key=>!localStorage.getItem(key),storageKey)
+        await page.waitForFunction(()=>!document.querySelector('button[data-count="1"]')?.hasAttribute('disabled'))
+        assert.equal(posts,0);assert.equal(reads,2);assert.equal(balance,2000)
+        await page.emulateMedia({reducedMotion:'reduce'})
+        await one.click()
+        await page.waitForFunction(()=>document.querySelector('[role="dialog"]'))
+        assert.equal(posts,1);assert.equal(totalCount,1);assert.equal(balance,1993)
+        assert.equal(receipts.has('qa-voided-ten-draw'),false)
+        assert.deepEqual(errors,[])
+        console.log('VOIDED_PENDING_BROWSER_RECOVERY=PASS',name)
+        await context.close();continue
+      }
       if (topOnly) {
         const firstCard=page.locator('.angel-gift-campaign-card').first()
         await firstCard.waitFor()
