@@ -94,7 +94,7 @@ test('直接保存小数百分比，精确验证 100%，而不是归一化输入
 
 test('不同 Theme 的 Prize 查询严格使用 campaignId 隔离', () => {
   assert.match(pharmacy, /pharmacyCampaign\.findUnique\(\{ where: \{ id: campaignId \}/)
-  assert.match(pharmacy, /pharmacyDraw\.count\(\{ where: \{ campaignId \}/)
+  assert.match(pharmacy, /pharmacyDraw\.count\(\{ where: \{ voidedAt: null, campaignId \}/)
   assert.match(pharmacy, /getEnabledPrizePool\(db, campaignId\)/)
   assert.match(pharmacy, /where: \{ campaignId, enabled: true \}/)
 })
