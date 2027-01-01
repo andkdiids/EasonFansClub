@@ -1,0 +1,23 @@
+{
+  "versionName": "1.0.0-beta.58",
+  "versionCode": 71,
+  "mobileCommit": "23eba0e29e2b9366ab14c8f1b75747b6838e236c",
+  "builtSource": "23eba0e29e2b9366ab14c8f1b75747b6838e236c",
+  "sha256": "C38236AA2D67BC5FB32B40F8322C2353C5C266E88040075E3D77B63AAA076C8A",
+  "size": 189348745,
+  "sourceFile": "ECFC-1.0.0-beta.58-integrated-native-23eba0e.apk",
+  "releaseNotes": [
+    "优化 EasMusic 播放兼容性",
+    "改善音乐播放状态切换",
+    "优化播放时长显示及进度处理",
+    "改善账号切换后的播放器状态",
+    "优化音乐库歌曲播放入口",
+    "Beta.58 内测版本"
+  ],
+  "rollback": {
+    "sha256": "0DBBD1E52CC9496D688F315A016973FF61A2027E728C830EC152DF687BE71F64",
+    "size": 189348745,
+    "versionCode": 70,
+    "objectKey": "android/releases/ECFC-1.0.0-beta.57-internal-code70-15cb4706d438e4b51b91fb12e61d64781ce42410-run52983285654-attempt1.apk"
+  }
+}
