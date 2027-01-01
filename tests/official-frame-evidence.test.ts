@@ -38,8 +38,8 @@ test('incomplete activity registration is not attendance, and automatic games us
   })
   const db = {
     activityRegistration: {
-      async findUnique(input: { where: unknown }) {
-        assert.deepEqual(input.where, { activityId_userId: { userId: 'member-a', activityId: 'ACT-1' } })
+      async findFirst(input: { where: unknown }) {
+        assert.deepEqual(input.where, { userId: 'member-a', activityId: 'ACT-1' })
         return activities
       },
     },

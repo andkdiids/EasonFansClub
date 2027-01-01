@@ -128,6 +128,10 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
   // PROFILE_EXPERIENCE_V1_2 only names the existing UserPostGroup relation so a
   // second cover relation can coexist; columns, FK and onDelete stay identical.
   const namedRelationEquivalents: Record<string, Record<string, string>> = {
+    // The explicitly reviewed registration lifecycle replaces the single-row index with per-attempt uniqueness.
+    ActivityRegistration: {
+      '@@unique([activityId, userId])': '@@unique([activityId, userId, registrationAttempt], map: "ActivityRegistration_activityId_userId_attempt_key")',
+    },
     Post: {
       'UserPostGroup UserPostGroup? @relation(fields: [userPostGroupId], references: [id], onDelete: SetNull)':
         'UserPostGroup UserPostGroup? @relation("UserPostGroupPosts", fields: [userPostGroupId], references: [id], onDelete: SetNull)',
@@ -1366,6 +1370,20 @@ test('Topic Activity V2 additive schema preserves every existing activity field 
     comparableBlocks.set('User', fields.filter(field => field !== addition))
   }
   assert.equal(createHash('sha256').update(read('prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'06e95190fac6e72610b8107899f9d5f0ef95014990c8f20a78f889b3828ea9bc','exact reviewed additive lunar birthday DDL')
+  // Exact reviewed registration attempt extension; revert only these approved changes for the historical schema comparison.
+  const reregistrationField = 'allowReregistration Boolean @default(false)'
+  const activityFields = comparableBlocks.get('Activity')!
+  assert.equal(activityFields.filter(field => field === reregistrationField).length, 1)
+  comparableBlocks.set('Activity', activityFields.filter(field => field !== reregistrationField))
+  const attemptField = 'registrationAttempt Int @default(1)'
+  const attemptUnique = '@@unique([activityId, userId, registrationAttempt], map: "ActivityRegistration_activityId_userId_attempt_key")'
+  const previousUnique = '@@unique([activityId, userId])'
+  const registrations = comparableBlocks.get('ActivityRegistration')!
+  assert.equal(registrations.filter(field => field === attemptField).length, 1)
+  assert.equal(registrations.filter(field => field === attemptUnique).length, 1)
+  assert.ok(!registrations.includes(previousUnique))
+  comparableBlocks.set('ActivityRegistration', registrations.filter(field => field !== attemptField).map(field => field === attemptUnique ? previousUnique : field))
+  assert.equal(createHash('sha256').update(read('prisma/migrations/20270101090000_activity_reregistration/migration.sql').replace(/\r\n/g,'\n')).digest('hex'),'2ee28180d2a80900dd0e82ba17abe30bd8fc8689efec74a559a2fc9aefac52c0','exact reviewed activity re-registration DDL')
   assert.deepEqual([...comparableBlocks], [...currentMainBlocks], 'all unapproved schema content remains unchanged')
   const pushMigration = read('prisma/migrations/20261126040000_add_mobile_push_tokens/migration.sql')
   assert.match(pushMigration, /CREATE TABLE `MobilePushToken`/)

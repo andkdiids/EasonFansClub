@@ -36,7 +36,7 @@ export function activityRegistrationSuccessNotificationKey(activityId: string, u
 }
 
 type RegistrationErrorCode = Exclude<ActivityRegistrationState, 'AVAILABLE'> | typeof ACTIVITY_REGISTRATION_CANCEL_CLOSED | 'ACTIVITY_NOT_FOUND' | 'INVALID_ANSWERS' | 'CONFIRMATION_REQUIRED' | 'ALREADY_VERIFIED' | 'VERIFICATION_DISABLED' | 'INVALID_TOKEN' | 'REGISTRATION_NOT_FOUND' | 'CANNOT_CANCEL' | 'REGISTRATION_ALREADY_CHECKED_IN' | 'ALREADY_CANCELLED' | 'ACTIVITY_CANCELLED' | 'INSUFFICIENT_BALANCE' | 'ACTIVITY_MATERIAL_UNAVAILABLE' | 'ACTIVITY_MATERIAL_INVALID' | 'TOPIC_REWARD_LOCKED'
-  | 'ANNUAL_MEMOIR_ALREADY_PUBLISHED'
+  | 'ANNUAL_MEMOIR_ALREADY_PUBLISHED' | 'REGISTRATION_CHANGED'
 
 export class ActivityRegistrationError extends Error {
   constructor(readonly code: RegistrationErrorCode, message: string, readonly status: number) {
@@ -217,6 +217,7 @@ export function decodeRegistrationAnswer(value: string): string | string[] {
 
 export const activityRegistrationSelect = {
   id: true,
+  registrationAttempt: true,
   status: true,
   paidRegistrationFee: true,
   registeredAt: true,
@@ -246,6 +247,7 @@ export type ActivityRegistrationRow = Prisma.ActivityRegistrationGetPayload<{ se
 export function serializeActivityRegistration(row: ActivityRegistrationRow): ActivityRegistrationView {
   return {
     id: row.id,
+    registrationAttempt: row.registrationAttempt,
     status: row.status,
     paidRegistrationFee: row.paidRegistrationFee,
     registeredAt: row.registeredAt.toISOString(),
@@ -338,6 +340,7 @@ export type ActivityRegistrationCancellationBatchResult = {
 
 const cancellationRegistrationSelect = {
   id: true,
+  registrationAttempt: true,
   activityId: true,
   userId: true,
   status: true,
@@ -375,10 +378,11 @@ async function lockRegistrationForCancellation(
 ) {
   const where: Prisma.ActivityRegistrationWhereInput = { activityId: input.activityId }
   if (input.registrationId) where.id = input.registrationId
-  else if (input.userId) where.userId = input.userId
-  else throw new ActivityRegistrationError('REGISTRATION_NOT_FOUND', '报名记录不存在', 404)
+  if (input.userId) where.userId = input.userId
+  if (!input.registrationId && !input.userId) throw new ActivityRegistrationError('REGISTRATION_NOT_FOUND', '报名记录不存在', 404)
 
-  const initial = await tx.activityRegistration.findFirst({ where, select: cancellationRegistrationSelect })
+  const initial = await tx.activityRegistration.findFirst({ where, orderBy: { registrationAttempt: 'desc' }, select: cancellationRegistrationSelect })
+  if (initial && input.userId && !input.registrationId && initial.registrationAttempt > 1) throw new ActivityRegistrationError('REGISTRATION_CHANGED', '报名记录已更新，请刷新后取消当前报名。', 409)
   if (!initial) throw new ActivityRegistrationError('REGISTRATION_NOT_FOUND', '报名记录不存在', 404)
   await tx.$queryRaw`SELECT \`id\` FROM \`ActivityRegistration\` WHERE \`id\` = ${initial.id} FOR UPDATE`
   const current = await tx.activityRegistration.findUnique({ where: { id: initial.id }, select: cancellationRegistrationSelect })

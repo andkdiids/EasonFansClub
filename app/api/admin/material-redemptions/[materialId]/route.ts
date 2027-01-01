@@ -23,7 +23,7 @@ export async function GET(_request: Request, context: RouteContext) {
     include: {
       rules: { orderBy: { sortOrder: 'asc' } },
       reminder: true,
-      linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true } },
+      linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true, allowReregistration: true } },
     },
   })
   if (!material) return NextResponse.json({ ok: false, code: 'MATERIAL_NOT_FOUND', message: '物料不存在' }, { status: 404 })

@@ -29,7 +29,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
   const canManageTopicForms = Boolean(viewer && view.type === 'TOPIC_ACTIVITY' && await hasAdminPermission(viewer, 'activity_manage'))
   const [registration, questions] = await Promise.all([
     viewer
-      ? prisma.activityRegistration.findUnique({ where: { activityId_userId: { activityId, userId: viewer.id } }, select: activityRegistrationSelect })
+      ? prisma.activityRegistration.findFirst({ where: { activityId, userId: viewer.id }, orderBy: { registrationAttempt: 'desc' }, select: activityRegistrationSelect })
       : Promise.resolve(null),
     getActivityRegistrationQuestions(prisma, activityId),
   ])
@@ -67,7 +67,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ acti
     isRegistered,
     registrationStatus: registration?.status || null,
     registrationState: availability.state,
-    canRegister: availability.canRegister && Boolean(viewer) && !activityCancelled && !isRegistered && !isCancelled && activityMaterialAvailable,
+    canRegister: availability.canRegister && Boolean(viewer) && !activityCancelled && !isRegistered && (!isCancelled || view.allowReregistration === true && !registration?.verifiedAt && (!registration?.LinkedMaterialRedemption || ['CANCELLED', 'REFUNDED'].includes(registration.LinkedMaterialRedemption.status)) && !lotteries.some(lottery => lottery.status === 'DRAWN')) && activityMaterialAvailable,
     lotteries,
     benefits,
     topicParticipation: view.type === 'TOPIC_ACTIVITY' ? {

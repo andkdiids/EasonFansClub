@@ -78,4 +78,5 @@ jobs:
           pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261219230000_add_badge_gif_asset_jobs/migration.sql
           pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql
           pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql
+          pnpm exec prisma db execute --url "$DATABASE_URL" --file prisma/migrations/20270101090000_activity_reregistration/migration.sql
           pnpm exec tsx --test tests/topic-activity-fixed-xp-mysql.test.ts

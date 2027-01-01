@@ -34,6 +34,7 @@ function editableActivity(activity: ActivityRow): ActivityEditableValues {
     locationAddress: activity.locationAddress,
     onlineUrl: activity.onlineUrl,
     registrationFee: activity.registrationFee,
+    allowReregistration: activity.allowReregistration,
     feeDescription: activity.feeDescription,
     linkedMaterialId: activity.linkedMaterial?.id || null,
     startsAt: activity.startsAt,
@@ -53,7 +54,7 @@ function editableActivity(activity: ActivityRow): ActivityEditableValues {
 function changedFields(before: ActivityEditableValues, after: ActivityEditableValues) {
   const keys: Array<keyof ActivityEditableValues> = [
     'title', 'subtitle', 'description', 'type', 'status', 'coverUrl', 'bannerUrl', 'locationName', 'locationAddress', 'onlineUrl',
-    'startsAt', 'endsAt', 'registrationStartAt', 'registrationEndAt', 'verificationMode', 'signupLimit', 'registrationFee', 'feeDescription', 'linkedMaterialId', 'organizer', 'contactInfo', 'isFeatured', 'isPinned', 'sortOrder',
+    'startsAt', 'endsAt', 'registrationStartAt', 'registrationEndAt', 'verificationMode', 'signupLimit', 'registrationFee', 'allowReregistration', 'feeDescription', 'linkedMaterialId', 'organizer', 'contactInfo', 'isFeatured', 'isPinned', 'sortOrder',
   ]
   return keys.filter((key) => {
     const left = before[key]

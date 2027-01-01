@@ -1,0 +1,86 @@
+name: Activity re-registration isolated HTTP QA
+on:
+  pull_request:
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20270101090000_activity_reregistration/**'
+      - 'lib/activity-registration*.ts'
+      - 'app/api/activities/**'
+      - 'components/activities/ActivityRegistrationButton.tsx'
+      - 'tests/activity-reregistration.http.integration.ts'
+      - '.github/workflows/activity-reregistration-mysql.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: ecfc_activity_rereg_qa
+        ports: ['127.0.0.1:33447:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot --silent" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root@127.0.0.1:33447/ecfc_activity_rereg_qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Replay migration against the real preceding schema with legacy records
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DATABASE_URL" == 'mysql://root@127.0.0.1:33447/ecfc_activity_rereg_qa' ]]
+          git fetch --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:prisma/schema.prisma" > prisma/activity_rereg_legacy.prisma
+          if grep -q 'allowReregistration' prisma/activity_rereg_legacy.prisma; then
+            pnpm exec prisma db push --skip-generate
+          else
+            pnpm exec prisma db push --schema prisma/activity_rereg_legacy.prisma --skip-generate
+            mysql --protocol=TCP -h127.0.0.1 -P33447 -uroot ecfc_activity_rereg_qa <<'SQL'
+          INSERT INTO User (id,username,usernameNormalized,nickname,passwordHash,updatedAt) VALUES ('rereg-legacy-user','rereg-legacy-user','rereg-legacy-user','fixture','fixture',NOW(3));
+          INSERT INTO Activity (id,title,description,status,registrationFee,updatedAt) VALUES ('rereg-legacy-activity','legacy fixture','legacy fixture','PUBLISHED',7,NOW(3));
+          INSERT INTO ActivityRegistration (id,activityId,userId,status,paidRegistrationFee,registeredAt,cancelledAt,verificationToken,updatedAt) VALUES ('rereg-legacy-reg','rereg-legacy-activity','rereg-legacy-user','CANCELLED',7,'2026-12-01 00:00:00','2026-12-02 00:00:00','legacy-verification-token',NOW(3));
+          SQL
+            pnpm exec prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20270101090000_activity_reregistration/migration.sql
+            result="$(mysql --protocol=TCP -h127.0.0.1 -P33447 -uroot ecfc_activity_rereg_qa -N -B -e "SELECT CONCAT(a.allowReregistration,':',r.registrationAttempt,':',r.status,':',r.paidRegistrationFee,':',r.verificationToken,':',DATE(r.registeredAt),':',DATE(r.cancelledAt)) FROM Activity a JOIN ActivityRegistration r ON r.activityId=a.id WHERE r.id='rereg-legacy-reg'")"
+            [[ "$result" == '0:1:CANCELLED:7:legacy-verification-token:2026-12-01:2026-12-02' ]]
+          fi
+          rm prisma/activity_rereg_legacy.prisma
+      - run: pnpm exec prisma generate
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Start isolated Next API and test cancellations, repeat registrations and ledgers
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DATABASE_URL" == 'mysql://root@127.0.0.1:33447/ecfc_activity_rereg_qa' ]]
+          export ACTIVITY_REREG_QA_CONFIG="$RUNNER_TEMP/activity-rereg.json"
+          node <<'NODE'
+          const fs=require('fs'),crypto=require('crypto'),{spawn}=require('child_process')
+          const config={databaseUrl:process.env.DATABASE_URL,baseUrl:'http://127.0.0.1:32147',jwtSecret:crypto.randomBytes(32).toString('hex'),mobileSecret:crypto.randomBytes(32).toString('hex')}
+          fs.writeFileSync(process.env.ACTIVITY_REREG_QA_CONFIG,JSON.stringify(config),{mode:0o600})
+          const log=fs.openSync(process.env.RUNNER_TEMP+'/activity-rereg.log','a')
+          const child=spawn(process.execPath,['--max-old-space-size=2048','node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','32147'],{detached:true,stdio:['ignore',log,log],env:{...process.env,NODE_ENV:'development',JWT_SECRET:config.jwtSecret,MOBILE_ACCESS_TOKEN_SECRET:config.mobileSecret}})
+          child.unref()
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/activity-rereg.pid',String(child.pid))
+          NODE
+          node <<'NODE'
+          ;(async()=>{for(let i=0;i<90;i++){try{const r=await fetch('http://127.0.0.1:32147/api/points/history',{signal:AbortSignal.timeout(5000)});if(r.status===401)return}catch{}await new Promise(r=>setTimeout(r,1000))}throw Error('ISOLATED_HTTP_NOT_READY')})().catch(e=>{console.error(e.name);process.exitCode=1})
+          NODE
+          pnpm exec tsx tests/activity-reregistration.http.integration.ts
+      - name: Stop only isolated API
+        if: always()
+        run: if [[ -f "$RUNNER_TEMP/activity-rereg.pid" ]]; then kill "$(cat "$RUNNER_TEMP/activity-rereg.pid")" || true; fi

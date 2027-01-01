@@ -37,8 +37,8 @@ export async function readOfficialFrameProgress(db: FrameEvidenceDb, userId: str
       case 'BADGE':
         return db.userBadge.count({ where: { userId, badgeId: rule.id, grantedAt: within, revokedAt: null } })
       case 'ACTIVITY': {
-        const row = await db.activityRegistration.findUnique({
-          where: { activityId_userId: { activityId: rule.id, userId } },
+        const row = await db.activityRegistration.findFirst({
+          where: { activityId: rule.id, userId }, orderBy: { registrationAttempt: 'desc' },
           select: {
             status: true, checkedInAt: true, verifiedAt: true, checkInSource: true,
             Activity: { select: { endsAt: true, verificationMode: true, status: true } },

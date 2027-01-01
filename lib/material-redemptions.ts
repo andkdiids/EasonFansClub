@@ -93,7 +93,7 @@ type MaterialDb = Prisma.TransactionClient | PrismaClient
 
 const materialWithRulesInclude = {
   rules: { orderBy: { sortOrder: 'asc' as const } },
-  linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true } },
+  linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true, allowReregistration: true } },
 } satisfies Prisma.MaterialRedemptionInclude
 
 type MaterialWithRules = Prisma.MaterialRedemptionGetPayload<{ include: typeof materialWithRulesInclude }>
@@ -101,10 +101,10 @@ type MaterialWithRules = Prisma.MaterialRedemptionGetPayload<{ include: typeof m
 const materialAdminWithRulesInclude = { ...materialWithRulesInclude, reminder: true } satisfies Prisma.MaterialRedemptionInclude
 
 const materialOrderInclude = {
-  material: { include: { linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true } } } },
+  material: { include: { linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true, allowReregistration: true } } } },
   user: { select: { id: true, uid: true, nickname: true, username: true } },
   redeemedByAdmin: { select: { id: true, uid: true, nickname: true, username: true } },
-  linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true } },
+  linkedActivity: { select: { id: true, title: true, status: true, startsAt: true, endsAt: true, registrationFee: true, allowReregistration: true } },
   linkedRegistration: { select: { id: true, activityId: true, status: true, registeredAt: true, cancelledAt: true, verifiedAt: true, checkedInAt: true, checkInSource: true } },
 } satisfies Prisma.MaterialRedemptionOrderInclude
 
@@ -429,8 +429,8 @@ export async function getPublicMaterialRedemption(materialId: string, userId?: s
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { points: true } })
     const currentBalance = user?.points ?? 0
     if (isActivityMaterialRule(material.redemptionRule) && material.linkedActivityId && material.linkedActivity) {
-      const registration = await prisma.activityRegistration.findUnique({
-        where: { activityId_userId: { activityId: material.linkedActivityId, userId } },
+      const registration = await prisma.activityRegistration.findFirst({
+        where: { activityId: material.linkedActivityId, userId }, orderBy: { registrationAttempt: 'desc' },
         select: {
           id: true,
           status: true,
@@ -445,7 +445,7 @@ export async function getPublicMaterialRedemption(materialId: string, userId?: s
       const activeRegistration = registration?.status === 'ACTIVE'
       const priorQuantity = linkedOrder && ['SUCCESS', 'REDEEMED'].includes(linkedOrder.status) ? 1 : 0
       const reasons = registration?.status === 'CANCELLED'
-        ? ['你已取消过本活动报名，无法再次报名']
+        ? [material.linkedActivity.allowReregistration && !registration?.verifiedAt && (!linkedOrder || ['CANCELLED','REFUNDED'].includes(linkedOrder.status)) ? '你已取消过本活动报名，可前往活动页重新确认报名。' : '你已取消过本活动报名，无法再次报名']
         : activeRegistration
           ? linkedOrder ? ['已通过活动报名自动兑换'] : ['报名成功后将自动兑换']
           : [`需报名「${material.linkedActivity.title}」后自动兑换`]

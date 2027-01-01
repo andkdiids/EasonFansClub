@@ -52,6 +52,7 @@ jobs:
           pnpm exec prisma db push --schema "$RUNNER_TEMP/topic-suggestion-base.prisma" --skip-generate
           pnpm exec prisma db execute --file prisma/migrations/20261227100000_topic_suggestion_v1/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma db execute --file prisma/migrations/20261231143000_optional_lunar_birthday/migration.sql --schema prisma/schema.prisma
+          pnpm exec prisma db execute --file prisma/migrations/20270101090000_activity_reregistration/migration.sql --schema prisma/schema.prisma
           pnpm exec prisma generate
       - name: Default-off route blocks all use
         run: |

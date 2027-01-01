@@ -35,6 +35,7 @@ type ActivityForm = {
   registrationStartAt: string
   registrationEndAt: string
   registrationFee: string
+  allowReregistration: boolean
   feeDescription: string
   linkedMaterialId: string
   verificationMode: ActivityVerificationModeValue
@@ -84,7 +85,7 @@ type ActivityManagementSection = 'registrations' | 'notifications'
 
 const emptyForm: ActivityForm = {
   title: '', subtitle: '', description: '', type: 'OTHER', coverUrl: null, bannerUrl: null, locationName: '', locationAddress: '', onlineUrl: '',
-  startsAt: '', endsAt: '', registrationStartAt: '', registrationEndAt: '', registrationFee: '0', feeDescription: '', linkedMaterialId: '', verificationMode: 'NONE', signupLimit: '', organizer: '', contactInfo: '', isFeatured: false, isPinned: false, pinToPlaza: false, participationRule: '', participationMode: 'COMMENT', allowImageAttachments: false, formSchema: { version: TOPIC_ACTIVITY_FORM_VERSION, fields: [] }, rewardGrantMode: 'IMMEDIATE', rewardGrantAt: '', rewardPoints: '', rewardBadgeIds: [], sortOrder: '0',
+  startsAt: '', endsAt: '', registrationStartAt: '', registrationEndAt: '', registrationFee: '0', allowReregistration: false, feeDescription: '', linkedMaterialId: '', verificationMode: 'NONE', signupLimit: '', organizer: '', contactInfo: '', isFeatured: false, isPinned: false, pinToPlaza: false, participationRule: '', participationMode: 'COMMENT', allowImageAttachments: false, formSchema: { version: TOPIC_ACTIVITY_FORM_VERSION, fields: [] }, rewardGrantMode: 'IMMEDIATE', rewardGrantAt: '', rewardPoints: '', rewardBadgeIds: [], sortOrder: '0',
 }
 const emptySelection: ActivityImageSelection = { file: null, removed: false }
 
@@ -114,6 +115,7 @@ function formFromActivity(activity: ActivityView): ActivityForm {
     registrationStartAt: dateInput(activity.registrationStartAt),
     registrationEndAt: dateInput(activity.registrationEndAt),
     registrationFee: String(activity.registrationFee || 0),
+    allowReregistration: activity.allowReregistration === true,
     feeDescription: activity.feeDescription || '',
     linkedMaterialId: activity.linkedMaterial?.id || '',
     verificationMode: activity.verificationMode || 'NONE',
@@ -161,7 +163,7 @@ function toPreview(form: ActivityForm, id: string | null, status: ActivityStatus
     id: id || 'preview', title: form.title || '未命名活动', subtitle: form.subtitle || null, description: form.description,
     type: form.type, status, displayStatus: getActivityDisplayStatus({ status, startsAt, endsAt }), coverUrl: form.coverUrl, bannerUrl: form.bannerUrl,
     locationName: form.locationName || null, locationAddress: form.locationAddress || null, onlineUrl: form.onlineUrl || null,
-    pointsReward: null, registrationFee: Number(form.registrationFee) || 0, feeDescription: form.feeDescription || null, linkedMaterial: null, signupLimit: form.signupLimit ? Number(form.signupLimit) : null, signupCount: 0, startsAt, endsAt,
+    pointsReward: null, registrationFee: Number(form.registrationFee) || 0, allowReregistration: form.allowReregistration, feeDescription: form.feeDescription || null, linkedMaterial: null, signupLimit: form.signupLimit ? Number(form.signupLimit) : null, signupCount: 0, startsAt, endsAt,
     registrationStartAt: form.registrationStartAt ? new Date(`${form.registrationStartAt}:00+08:00`).toISOString() : null,
     registrationEndAt: form.registrationEndAt ? new Date(`${form.registrationEndAt}:00+08:00`).toISOString() : null,
     verificationMode: form.verificationMode,
@@ -730,6 +732,7 @@ export function ActivityAdminManager({ initialActivities, annualMemoirs = {}, in
            <label className="text-sm font-black text-slate-700 dark:text-slate-200">报名开始时间<input type="datetime-local" value={form.registrationStartAt} onChange={(event) => changeForm('registrationStartAt', event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100" /></label>
            <label className="text-sm font-black text-slate-700 dark:text-slate-200">报名结束时间<input type="datetime-local" value={form.registrationEndAt} onChange={(event) => changeForm('registrationEndAt', event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100" /></label>
           <label className="text-sm font-black text-slate-700 dark:text-slate-200">报名挂号费<input type="number" min="0" value={form.registrationFee} onChange={(event) => changeForm('registrationFee', event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100" /><span className="mt-1 block text-xs font-bold text-slate-500">填 0 表示免费报名。</span></label>
+          <label className="flex items-center gap-2 text-sm font-black text-slate-700 dark:text-slate-200"><input type="checkbox" checked={form.allowReregistration} onChange={(event) => changeForm('allowReregistration', event.target.checked)} />允许取消后重新报名</label>
           <label className="text-sm font-black text-slate-700 dark:text-slate-200">费用说明<textarea value={form.feeDescription} onChange={(event) => changeForm('feeDescription', event.target.value)} placeholder="可选；未填写时前台显示基础费用说明" className="mt-1 min-h-24 w-full rounded-xl border border-sky-100 bg-white px-3 py-2 font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100" maxLength={2000} /></label>
           <label className="text-sm font-black text-slate-700 dark:text-slate-200">绑定活动物料<select value={form.linkedMaterialId} onChange={(event) => changeForm('linkedMaterialId', event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100"><option value="">不绑定物料</option>{materialOptions.map((material) => <option key={material.id} value={material.id}>{material.title} · 剩余 {material.stockRemaining}/{material.stockTotal}{material.isCurrent ? ' · 当前绑定' : ''}</option>)}</select><span className="mt-1 block text-xs font-bold text-slate-500">只能选择已设置“需报名指定活动”的物料；报名费用包含这份物料。</span></label>
            <label className="text-sm font-black text-slate-700 dark:text-slate-200">主办方<input value={form.organizer} onChange={(event) => changeForm('organizer', event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-sky-100 bg-white px-3 font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100" /></label>

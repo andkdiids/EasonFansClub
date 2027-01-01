@@ -192,6 +192,7 @@ model Activity {
   onlineUrl                    String?                           @db.VarChar(500)
   pointsReward                 Int?
   registrationFee              Int                               @default(0)
+  allowReregistration          Boolean                           @default(false)
   feeDescription               String?                           @db.Text
   signupLimit                  Int?
   signupCount                  Int                               @default(0)
@@ -457,6 +458,7 @@ model ActivityRegistration {
   note                       String?
   status                     ActivityRegistrationStatus         @default(ACTIVE)
   paidRegistrationFee        Int                                @default(0)
+  registrationAttempt        Int                                @default(1)
   registeredAt               DateTime                           @default(now())
   cancelledAt                DateTime?
   verifiedAt                 DateTime?
@@ -487,7 +489,7 @@ model ActivityRegistration {
   LotteryEntry               LotteryEntry[]
   LotteryCandidateSnapshots  ActivityLotteryCandidateSnapshot[]
 
-  @@unique([activityId, userId])
+  @@unique([activityId, userId, registrationAttempt], map: "ActivityRegistration_activityId_userId_attempt_key")
   @@index([activityId, status])
   @@index([userId, registeredAt])
   @@index([verifiedById, verifiedAt])

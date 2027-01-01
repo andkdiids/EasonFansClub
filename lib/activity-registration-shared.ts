@@ -27,6 +27,7 @@ export type ActivityRegistrationAnswerView = {
 
 export type ActivityRegistrationView = {
   id: string
+  registrationAttempt?: number
   status: 'ACTIVE' | 'CANCELLED'
   paidRegistrationFee: number
   registeredAt: string
