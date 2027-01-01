@@ -37,7 +37,8 @@ test('私信权限走统一关系层且一对用户只有一个 pairKey 会话',
   assert.match(conversations, /prisma\.\$transaction/)
   assert.match(messages, /getMessagePermission\(user\.id, otherUserId\)/)
   assert.match(messages, /reserveFirstMessageQuota\(tx, user\.id, otherUserId/)
-  assert.match(relation, /只能给好友发送私信/)
+  assert.match(relation, /decideMessagePermission\(facts\)/)
+  assert.match(relation, /readMessageFacts\(prisma, senderId, recipientId\)/)
   assert.match(messages, /lastReadAt/)
 })
 

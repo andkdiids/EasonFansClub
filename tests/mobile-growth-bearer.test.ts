@@ -52,7 +52,7 @@ test('Middleware allowlist covers only Mobile Growth and supported conversation 
   assert.equal(middleware.includes("pathname === '/api/direct-conversations/clear'"), false)
 })
 
-test('Conversation creation and message sending keep Server-side mutual-follow and participant checks', () => {
+test('Conversation creation and message sending keep server-side follow-direction and participant checks', () => {
   const conversations = source('app/api/direct-conversations/route.ts')
   const messages = source('app/api/direct-conversations/[conversationId]/messages/route.ts')
   // FRIEND_RELATION_V3: conversation creation is decided by the unified
@@ -60,8 +60,8 @@ test('Conversation creation and message sending keep Server-side mutual-follow a
   // consume the single proactive message quota.
   assert.match(conversations, /const relation = await getConversationRelation\(user\.id, target\.id\)/)
   assert.match(conversations, /if \(relation\.isBlocked\)/)
-  assert.match(conversations, /if \(!relation\.isMutual && !relation\.isFollowing\)/)
-  assert.match(conversations, /code: 'NOT_FRIEND', message: '只能给好友发送私信'/)
+  assert.match(conversations, /if \(!relation\.isMutual && !relation\.isFollowing && !relation\.isFollowedBy\)/)
+  assert.match(conversations, /code: 'NOT_FRIEND'[\s\S]*status: 403/)
   assert.equal(conversations.includes('prisma.friendship.findUnique'), false)
   assert.match(messages, /ConversationParticipant: \{ some: \{ userId, isDeleted: false \} \}/)
   assert.match(messages, /const permission = await getMessagePermission\(user\.id, otherUserId\)/)
