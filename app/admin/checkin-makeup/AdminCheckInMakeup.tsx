@@ -5,7 +5,7 @@ import {
   ADMIN_MAKEUP_DEFAULT_RANGE_DAYS,
   ADMIN_MAKEUP_RANGE_OPTIONS,
   type AdminMakeupRangeDays,
-} from '@/lib/admin-checkin-makeup'
+} from '@/lib/admin-checkin-makeup-options'
 import { getCheckInTypeMeta } from '@/lib/checkin-type-meta'
 
 type UserResult = { id: string; uid: number; nickname: string; points: number }
