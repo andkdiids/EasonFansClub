@@ -2557,11 +2557,11 @@ function FriendDockForViewer({
             </div>
             {newMessageNotice ? <button type="button" className="friend-chat-new-message" onClick={() => scrollToBottom('smooth')}>有新消息 ↓</button> : null}
             {chatRelation?.canSendFirstMessage ? (
-              <div className="friend-chat-relation-notice">你们还不是好友，关注对方并获得回关后即可开始正常聊天。你还可以发送一条主动消息。</div>
+              <div className="friend-chat-relation-notice">你可以发送一条主动消息，对方回复后即可继续聊天。</div>
             ) : null}
             {chatRelation && !chatRelation.canSendFirstMessage && !chatRelation.canSendNormalMessage ? (
               <div className="friend-chat-relation-notice">
-                {chatRelation.isBlocked ? '关系限制，无法发送消息。' : '关注对方并等待回关，即可开始聊天。'}
+                {chatRelation.isBlocked ? '关系限制，无法发送消息。' : '等待对方回复后即可继续聊天。'}
               </div>
             ) : null}
             {quoteDraft ? (
@@ -2579,7 +2579,7 @@ function FriendDockForViewer({
                 className="friend-chat-sticker-btn"
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => setPickerOpen((value) => !value)}
-                disabled={sending || Boolean(chatRelation && (chatRelation.isBlocked || (chatRelation.firstMessageUsed && !chatRelation.canSendNormalMessage)))}
+                disabled={sending || Boolean(chatRelation && (chatRelation.isBlocked || (!chatRelation.canSendFirstMessage && !chatRelation.canSendNormalMessage)))}
                 aria-label="选择表情包"
                 aria-expanded={pickerOpen}
                 title="表情包"
@@ -2630,9 +2630,9 @@ function FriendDockForViewer({
                 }}
                 placeholder="输入私信…"
                 aria-label="私信内容"
-                disabled={Boolean(chatRelation && (chatRelation.isBlocked || (chatRelation.firstMessageUsed && !chatRelation.canSendNormalMessage)))}
+                disabled={Boolean(chatRelation && (chatRelation.isBlocked || (!chatRelation.canSendFirstMessage && !chatRelation.canSendNormalMessage)))}
               />
-              <button type="submit" disabled={(!content.trim() && !pendingSticker) || sending || Boolean(chatRelation && (chatRelation.isBlocked || (chatRelation.firstMessageUsed && !chatRelation.canSendNormalMessage)))}>{sending ? '发送中…' : '发送'}</button>
+              <button type="submit" disabled={(!content.trim() && !pendingSticker) || sending || Boolean(chatRelation && (chatRelation.isBlocked || (!chatRelation.canSendFirstMessage && !chatRelation.canSendNormalMessage)))}>{sending ? '发送中…' : '发送'}</button>
             </form>
             <div className="relative">
               <StickerPicker

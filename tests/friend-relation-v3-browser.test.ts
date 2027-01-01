@@ -145,11 +145,11 @@ test(`FriendDock relation UI fixture at ${width}px`, { skip: !QA }, async () => 
       }
     })
     await openChat(page)
-    await page.getByText('你还可以发送一条主动消息').waitFor({ timeout: 15000 })
+    await page.getByText('你可以发送一条主动消息').waitFor({ timeout: 15000 })
     assert.equal(await header.getByRole('link', { name: /通知中心/ }).count(), 0)
     assert.equal(await page.locator('textarea[aria-label="私信内容"]').isDisabled(), false)
 
-    // 状态 B：额度已使用 → 提示等待回关并锁定输入框。
+    // 状态 B：额度已使用 → 提示等待回复并锁定输入框。
     await page.getByRole('button', { name: '返回好友列表' }).click()
     await page.evaluate(() => {
       (window as unknown as { __relation: unknown }).__relation = {
@@ -158,9 +158,22 @@ test(`FriendDock relation UI fixture at ${width}px`, { skip: !QA }, async () => 
       }
     })
     await openChat(page)
-    await page.getByText('关注对方并等待回关，即可开始聊天。').waitFor({ timeout: 15000 })
+    await page.getByText('等待对方回复后即可继续聊天。').waitFor({ timeout: 15000 })
     assert.equal(await page.locator('textarea[aria-label="私信内容"]').isDisabled(), true)
 
+    // The recipient can reply without following back, and the follower can
+    // continue after that reply even though the one opening quota is used.
+    for (const relation of [
+      { relation: 'FOLLOW_BACK', isFollowing: false, isFollowedBy: true, isMutual: false, isBlocked: false, firstMessageUsed: false, canSendFirstMessage: false, canSendNormalMessage: true },
+      { relation: 'FOLLOWING', isFollowing: true, isFollowedBy: false, isMutual: false, isBlocked: false, firstMessageUsed: true, canSendFirstMessage: false, canSendNormalMessage: true },
+    ]) {
+      await page.getByRole('button', { name: '返回好友列表' }).click()
+      await page.evaluate(value => { (window as unknown as { __relation: unknown }).__relation = value }, relation)
+      await openChat(page)
+      await page.locator('textarea[aria-label="私信内容"]').waitFor({ state: 'visible' })
+      assert.equal(await page.locator('.friend-chat-relation-notice').count(), 0)
+      assert.equal(await page.locator('textarea[aria-label="私信内容"]').isDisabled(), false)
+    }
     // 状态 C：互相关注 → 正常输入。
     await page.getByRole('button', { name: '返回好友列表' }).click()
     await page.evaluate(() => {

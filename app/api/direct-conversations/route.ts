@@ -207,8 +207,8 @@ export async function POST(request: Request) {
   if (relation.isBlocked) {
     return NextResponse.json({ code: 'BLOCKED', message: '关系限制，无法发送消息' }, { status: 403, headers: privateHeaders })
   }
-  if (!relation.isMutual && !relation.isFollowing) {
-    return NextResponse.json({ code: 'NOT_FRIEND', message: '只能给好友发送私信' }, { status: 403, headers: privateHeaders })
+  if (!relation.isMutual && !relation.isFollowing && !relation.isFollowedBy) {
+    return NextResponse.json({ code: 'NOT_FRIEND', message: '请先关注对方，或向关注你的用户发送消息' }, { status: 403, headers: privateHeaders })
   }
   const conversation = await prisma.$transaction((tx) => ensureFriendConversation(tx, user.id, target.id), { timeout: 15_000, maxWait: 5_000 })
   return NextResponse.json({ conversation }, { headers: privateHeaders })

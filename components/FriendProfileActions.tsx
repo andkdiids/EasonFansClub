@@ -154,7 +154,7 @@ export function FriendProfileActions({
     <>
       <div className="profile-actions-groups profile-v2-social-row">
         <div className="profile-actions-main profile-v2-social-left">
-          {hasViewer && (isMutual || relation === 'FOLLOWING') && !initialIsBlocked ? (
+          {hasViewer && (isMutual || relation === 'FOLLOWING' || relation === 'FOLLOW_BACK') && !initialIsBlocked ? (
             <button type="button" className={chatActionClass} onClick={openChat}>
               <ChatIcon />去聊天
             </button>
@@ -172,7 +172,7 @@ export function FriendProfileActions({
           open={confirmOpen}
         title="确定取消关注吗？"
         description={isMutual
-          ? '取消关注后你们将不再互相关注、不再是好友，也无法继续给对方发新的私聊消息；历史聊天记录会保留。'
+          ? '取消关注后你们将不再互相关注、不再是好友；历史聊天记录会保留，私信权限按关注及回复规则判断。'
           : '取消关注后需要重新关注才能再次收到对方的动态。'}
         confirmLabel="取消关注"
         loading={isSubmitting}

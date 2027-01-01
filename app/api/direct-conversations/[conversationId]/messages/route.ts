@@ -168,7 +168,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       }
       const conversation = await getConversation(user.id, conversationId)
       if (!conversation) return messageFailure(404, 'NOT_PARTICIPANT', '会话不存在或无权发送')
-      const otherUserId = conversation.ConversationParticipant.find((participant) => participant.userId !== user.id)?.userId
+      const otherUserId = conversation.ConversationParticipant.length === 2 ? conversation.ConversationParticipant.find((participant) => participant.userId !== user.id)?.userId : undefined
       if (!otherUserId) return messageFailure(409, 'NOT_PARTICIPANT', '会话成员无效')
       const recipient = await prisma.user.findFirst({
         where: { id: otherUserId, status: 'ACTIVE', isDeleted: false },
@@ -229,7 +229,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
       } catch (error) {
         if (isStickerSendUnavailable(error)) return messageFailure(409, 'INVALID_STICKER', '该表情已不可发送，请刷新表情列表。')
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-          return messageFailure(403, 'QUOTA_USED', '关注对方并等待回关，即可开始聊天。')
+          return messageFailure(403, 'QUOTA_USED', '已发送一条主动消息，等待对方回复后即可继续聊天。')
         }
         throw error
       }
@@ -259,7 +259,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
 
     const conversation = await getConversation(user.id, conversationId)
     if (!conversation) return messageFailure(404, 'NOT_PARTICIPANT', '会话不存在或无权发送')
-    const otherUserId = conversation.ConversationParticipant.find((participant) => participant.userId !== user.id)?.userId
+    const otherUserId = conversation.ConversationParticipant.length === 2 ? conversation.ConversationParticipant.find((participant) => participant.userId !== user.id)?.userId : undefined
     if (!otherUserId) return messageFailure(409, 'NOT_PARTICIPANT', '会话成员无效')
     const recipient = await prisma.user.findFirst({
       where: { id: otherUserId, status: 'ACTIVE', isDeleted: false },
@@ -334,7 +334,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
     if (error instanceof Error && error.message === 'DUPLICATE_MESSAGE') return messageFailure(409, 'DUPLICATE_MESSAGE', '该消息标识已被其他内容使用')
     if (error instanceof Error && 'relationCode' in error) return messageFailure(403, String(error.relationCode), '关系已变更，无法发送消息')
     if (error instanceof Error && error.message === 'QUOTA_USED') {
-      return messageFailure(403, 'QUOTA_USED', '关注对方并等待回关，即可开始聊天。')
+      return messageFailure(403, 'QUOTA_USED', '已发送一条主动消息，等待对方回复后即可继续聊天。')
     }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' && senderId && idempotencyKey) {
       const duplicate = await prisma.directMessage.findUnique({
@@ -389,7 +389,7 @@ async function serializeSentMessage(message: SelectedMessage, viewerId: string) 
 async function notifyFirstMessage(tx: Prisma.TransactionClient, senderId: string, recipientId: string, messageId: string) {
   await createNotificationWithDb(tx, { data: {
     recipientId, actorId: senderId, type: 'MESSAGE', title: '收到一条主动消息',
-    content: '对方关注了你并发送了一条消息，回关后即可正常聊天。', link: '/friends', key: `first-message:${messageId}`,
+    content: '对方关注了你并发送了一条消息，回复后即可正常聊天，无需回关。', link: '/friends', key: `first-message:${messageId}`,
   } })
 }
 

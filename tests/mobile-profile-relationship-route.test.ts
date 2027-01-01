@@ -14,6 +14,7 @@ let targetLookups = 0
 let missingTargetId: string | null = null
 let legacyFollowCountReads = 0
 let hiddenSocial = false
+let peerConsent = false
 
 function pair(a: string, b: string) { return `${a}:${b}` }
 function sessionUser(id: string) { return { id, uid: 42, username: id, nickname: id, role: 'USER' as const } }
@@ -28,6 +29,7 @@ const prismaFixture = {
     },
   },
   user: {
+    count: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter(id => id !== missingTargetId).length,
     findFirst: async ({ where }: { where: { id: string } }) => {
       targetLookups += 1
       if (where.id === missingTargetId) return null
@@ -56,9 +58,12 @@ const prismaFixture = {
     },
   },
   block: {
+    count: async () => blocked ? 1 : 0,
     findFirst: async () => blocked ? { id: 'block-1' } : null,
     findMany: async () => blocked ? [{ blockerId: 'target', blockedId: 'some-other-user' }] : [],
   },
+  conversation: { findFirst: async () => peerConsent ? { id: 'direct-pair' } : null },
+  directMessage: { findFirst: async () => peerConsent ? { id: 'reply' } : null },
   openingMessageQuota: {
     findUnique: async () => null,
   },
@@ -78,12 +83,13 @@ const prismaFixture = {
       const { followerId, followedId } = where.followerId_followedId
       return followedPairs.has(pair(followerId, followedId)) ? { id: pair(followerId, followedId) } : null
     },
-    findMany: async ({ where }: { where: { followerId?: string; followedId?: string } }) => {
+    findMany: async ({ where }: { where: { followerId?: string; followedId?: string; OR?: { followerId: string; followedId: string }[] } }) => {
       const rows: Array<{ followedId?: string; followerId?: string }> = []
       for (const key of followedPairs) {
         const [followerId, followedId] = key.split(':')
         if (where.followerId && followerId === where.followerId) rows.push({ followedId })
         if (where.followedId && followedId === where.followedId) rows.push({ followerId })
+        if (where.OR?.some(edge => edge.followerId === followerId && edge.followedId === followedId)) rows.push({ followerId })
       }
       return rows
     },
@@ -119,6 +125,7 @@ beforeEach(() => {
   legacyFollowCountReads = 0
   missingTargetId = null
   hiddenSocial = false
+  peerConsent = false
 })
 
 async function bearer(userId: string) {
@@ -229,12 +236,22 @@ test('non-followed profiles and zero-count profiles return real zero values', as
 test('one-way follow states distinguish followed from following', async () => {
   followedPairs.add(pair('viewer-a', 'target'))
   const following = await route.GET(request(await bearer('viewer-a')), context())
-  assert.equal((await following.json()).relationship.state, 'FOLLOWING')
+  const initial = (await following.json()).relationship
+  assert.equal(initial.state, 'FOLLOWING')
+  assert.equal(initial.canSendFirstMessage, true)
+  assert.equal(initial.canMessage, false)
+  peerConsent = true
+  const replied = (await (await route.GET(request(await bearer('viewer-a')), context())).json()).relationship
+  assert.equal(replied.canMessage, true)
+  assert.equal(replied.mutual, false)
 
   followedPairs.clear()
   followedPairs.add(pair('target', 'viewer-a'))
   const followed = await route.GET(request(await bearer('viewer-a')), context())
-  assert.equal((await followed.json()).relationship.state, 'FOLLOWED_BY')
+  const fan = (await followed.json()).relationship
+  assert.equal(fan.state, 'FOLLOWED_BY')
+  assert.equal(fan.canMessage, true)
+  assert.equal(fan.mutual, false)
 })
 
 test('missing or invisible target does not expose relationship counts', async () => {

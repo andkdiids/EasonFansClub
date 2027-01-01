@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { decideMessagePermission, type RelationFacts } from './direct-message-relation-policy'
+import { lockRelationPair } from './relation-lock'
 
 /**
  * FRIEND_RELATION_V3 — 全站唯一关系判断层。
@@ -168,21 +170,33 @@ export async function firstMessageUsed(senderId: string, recipientId: string) {
   return Boolean(row)
 }
 
-/** 状态 A：单向关注、未拉黑、额度未使用。 */
-export async function canSendFirstMessage(senderId: string, recipientId: string) {
-  if (senderId === recipientId) return false
-  const [following, mutual, blocked, used] = await Promise.all([
-    isFollowing(senderId, recipientId),
-    isMutualFriend(senderId, recipientId),
-    isBlockedBetween(senderId, recipientId),
-    firstMessageUsed(senderId, recipientId),
+/** All permission consumers use the exact same direction-sensitive facts. */
+type MessageRelationDb = Pick<Prisma.TransactionClient, 'user' | 'block' | 'friendFollow' | 'openingMessageQuota' | 'directMessage' | 'conversation'>
+async function readMessageFacts(db: MessageRelationDb, senderId: string, recipientId: string): Promise<RelationFacts> {
+  if (senderId === recipientId) return { active: false, blocked: true, following: false, followedBy: false, openingUsed: false, peerHasConsented: false }
+  const [users, blocks, edges, quota] = await Promise.all([
+    db.user.count({ where: { id: { in: [senderId, recipientId] }, status: 'ACTIVE', isDeleted: false } }),
+    db.block.count({ where: { OR: [{ blockerId: senderId, blockedId: recipientId }, { blockerId: recipientId, blockedId: senderId }] } }),
+    db.friendFollow.findMany({ where: { OR: [{ followerId: senderId, followedId: recipientId }, { followerId: recipientId, followedId: senderId }] }, select: { followerId: true } }),
+    db.openingMessageQuota.findUnique({ where: { senderId_recipientId: { senderId, recipientId } }, select: { id: true } }),
   ])
-  return following && !mutual && !blocked && !used
-}
-
-/** 状态 C：互相关注且未拉黑。 */
-export async function canSendNormalMessage(senderId: string, recipientId: string) {
-  return isMutualFriend(senderId, recipientId)
+  const following = edges.some(row => row.followerId === senderId)
+  const followedBy = edges.some(row => row.followerId === recipientId)
+  let peerHasConsented = false
+  if (users === 2 && !blocks && following && !followedBy) {
+    // Exact direct pair only. A real message from the followed user is their
+    // consent to chat, even if they later recall that message. SYSTEM messages,
+    // moderation violations and group messages cannot establish consent.
+    const pairKey = [senderId, recipientId].sort().join(':')
+    const pair = await db.conversation.findFirst({ where: { AND: [
+      { OR: [{ pairKey }, { pairKey: null }] },
+      { ConversationParticipant: { some: { userId: senderId } } },
+      { ConversationParticipant: { some: { userId: recipientId } } },
+      { ConversationParticipant: { every: { userId: { in: [senderId, recipientId] } } } },
+    ] }, orderBy: [{ pairKey: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }], select: { id: true } })
+    if (pair) peerHasConsented = Boolean(await db.directMessage.findFirst({ where: { conversationId: pair.id, senderId: recipientId, type: { not: 'SYSTEM' }, moderationStatus: 'NORMAL' }, select: { id: true } }))
+  }
+  return { active: users === 2, blocked: Boolean(blocks), following, followedBy, openingUsed: Boolean(quota), peerHasConsented }
 }
 
 export type MessagePermission =
@@ -190,22 +204,21 @@ export type MessagePermission =
   | { mode: 'FIRST'; allowed: true }
   | { mode: 'DENIED'; allowed: false; code: 'BLOCKED' | 'NOT_FRIEND' | 'QUOTA_USED'; message: string }
 
-/** 私聊发送前的唯一服务端判定入口。 */
+function messagePermission(facts: RelationFacts): MessagePermission {
+  const result = decideMessagePermission(facts)
+  if (result.allowed) return result.mode === 'NORMAL' ? { mode: 'NORMAL', allowed: true } : { mode: 'FIRST', allowed: true }
+  const message = result.code === 'BLOCKED' ? '关系限制，无法发送消息' : result.code === 'QUOTA_USED' ? '已发送一条主动消息，等待对方回复后即可继续聊天。' : '请先关注对方，或向关注你的用户发送消息。'
+  return { ...result, message }
+}
+
+export async function canSendFirstMessage(senderId: string, recipientId: string) {
+  return (await getMessagePermission(senderId, recipientId)).mode === 'FIRST'
+}
+export async function canSendNormalMessage(senderId: string, recipientId: string) {
+  return (await getMessagePermission(senderId, recipientId)).mode === 'NORMAL'
+}
 export async function getMessagePermission(senderId: string, recipientId: string): Promise<MessagePermission> {
-  const [blocked, mutual, following, used] = await Promise.all([
-    isBlockedBetween(senderId, recipientId),
-    isMutualFriend(senderId, recipientId),
-    isFollowing(senderId, recipientId),
-    firstMessageUsed(senderId, recipientId),
-  ])
-  if (blocked) return { mode: 'DENIED', allowed: false, code: 'BLOCKED', message: '关系限制，无法发送消息' }
-  if (mutual) return { mode: 'NORMAL', allowed: true }
-  if (following) {
-    return used
-      ? { mode: 'DENIED', allowed: false, code: 'QUOTA_USED', message: '关注对方并等待回关，即可开始聊天。' }
-      : { mode: 'FIRST', allowed: true }
-  }
-  return { mode: 'DENIED', allowed: false, code: 'NOT_FRIEND', message: '只能给好友发送私信' }
+  return messagePermission(await readMessageFacts(prisma, senderId, recipientId))
 }
 
 /** 在消息事务内原子消耗额度；唯一键保证并发/重复请求不会发出第二条。 */
@@ -221,37 +234,28 @@ export async function reserveFirstMessageQuota(
   })
 }
 
-/** 供私聊页面一次取全判定，避免各模块重复查询。 */
+/** Return friendship separately from permission to communicate. */
 export async function getConversationRelation(viewerId: string, otherUserId: string): Promise<ConversationRelation> {
-  const [relation, following, followedBy, mutual, blocked, used] = await Promise.all([
-    getPairRelation(viewerId, otherUserId),
-    isFollowing(viewerId, otherUserId),
-    isFollowing(otherUserId, viewerId),
-    isMutualFriend(viewerId, otherUserId),
-    isBlockedBetween(viewerId, otherUserId),
-    firstMessageUsed(viewerId, otherUserId),
-  ])
-  return {
-    relation,
-    isFollowing: following,
-    isFollowedBy: followedBy,
-    isMutual: mutual,
-    isBlocked: blocked,
-    firstMessageUsed: used,
-    canSendFirstMessage: following && !mutual && !blocked && !used,
-    canSendNormalMessage: mutual && !blocked,
-  }
+  const facts = await readMessageFacts(prisma, viewerId, otherUserId)
+  const permission = messagePermission(facts)
+  const mutual = facts.following && facts.followedBy && !facts.blocked && facts.active
+  const relation: PairRelation = viewerId === otherUserId ? 'SELF' : facts.blocked || !facts.active ? 'BLOCKED' : mutual ? 'MUTUAL' : facts.following ? 'FOLLOWING' : facts.followedBy ? 'FOLLOW_BACK' : 'NONE'
+  return { relation, isFollowing: facts.following, isFollowedBy: facts.followedBy, isMutual: mutual, isBlocked: facts.blocked || !facts.active, firstMessageUsed: facts.openingUsed, canSendFirstMessage: permission.mode === 'FIRST', canSendNormalMessage: permission.mode === 'NORMAL' }
 }
-import { lockRelationPair } from './relation-lock'
+
 /** Caller holds pair locks until its message transaction commits. */
 export async function lockedMessagePermission(tx: Prisma.TransactionClient, senderId: string, recipientId: string): Promise<MessagePermission> {
   await lockRelationPair(tx, senderId, recipientId)
-  const users = await tx.user.count({ where: { id: { in: [senderId, recipientId] }, status: 'ACTIVE', isDeleted: false } })
-  const blocked = await tx.block.count({ where: { OR: [{ blockerId: senderId, blockedId: recipientId }, { blockerId: recipientId, blockedId: senderId }] } })
-  if (users !== 2 || blocked) return { mode: 'DENIED', allowed: false, code: 'BLOCKED', message: '关系限制，无法发送消息' }
-  const edges = await tx.friendFollow.findMany({ where: { OR: [{ followerId: senderId, followedId: recipientId }, { followerId: recipientId, followedId: senderId }] }, select: { followerId: true } })
-  if (edges.length === 2) return { mode: 'NORMAL', allowed: true }
-  const used = await tx.openingMessageQuota.count({ where: { senderId, recipientId } })
-  if (edges.some(r => r.followerId === senderId) && !used) return { mode: 'FIRST', allowed: true }
-  return { mode: 'DENIED', allowed: false, code: used ? 'QUOTA_USED' : 'NOT_FRIEND', message: '关注对方并等待回关，即可开始聊天。' }
+  return messagePermission(await readMessageFacts(tx, senderId, recipientId))
+}
+
+/** Friend grouping is not a messaging permission. Keep its mutual-only predicate. */
+export async function lockedMutualFriend(tx: Prisma.TransactionClient, senderId: string, recipientId: string): Promise<boolean> {
+  await lockRelationPair(tx, senderId, recipientId)
+  const [users, blocks, edges] = await Promise.all([
+    tx.user.count({ where: { id: { in: [senderId, recipientId] }, status: 'ACTIVE', isDeleted: false } }),
+    tx.block.count({ where: { OR: [{ blockerId: senderId, blockedId: recipientId }, { blockerId: recipientId, blockedId: senderId }] } }),
+    tx.friendFollow.count({ where: { OR: [{ followerId: senderId, followedId: recipientId }, { followerId: recipientId, followedId: senderId }] } }),
+  ])
+  return users === 2 && blocks === 0 && edges === 2
 }

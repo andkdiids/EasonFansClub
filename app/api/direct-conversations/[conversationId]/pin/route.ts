@@ -1,15 +1,15 @@
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
-import { isMutualFriend } from '@/lib/relation'
+import { getConversationRelation } from '@/lib/relation'
 import { emitRealtime } from '@/lib/realtime'
 import { prisma } from '@/lib/prisma'
-import { enforceApiRateLimit, unauthenticatedResponse } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0' }
 
 export async function POST(request: Request, { params }: { params: Promise<{ conversationId: string }> }) {
-  const user = await getCurrentUser()
-  if (!user) return unauthenticatedResponse('请先登录', privateHeaders)
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const user = guard.user
   const limited = await enforceApiRateLimit(request, user.id, {
     endpoint: '/api/direct-conversations/pin',
     user: { limit: 120, windowSeconds: 60 },
@@ -35,8 +35,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
   const peerIds = conversation.ConversationParticipant
     .filter((participant) => participant.userId !== user.id && !participant.isDeleted)
     .map((participant) => participant.userId)
-  if (peerIds.length !== 1) return NextResponse.json({ message: '只能置顶好友会话' }, { status: 403, headers: privateHeaders })
-  if (!(await isMutualFriend(user.id, peerIds[0]))) return NextResponse.json({ message: '只能置顶好友会话' }, { status: 403, headers: privateHeaders })
+  if (conversation.ConversationParticipant.length !== 2 || peerIds.length !== 1) return NextResponse.json({ message: '只能置顶有效私聊会话' }, { status: 403, headers: privateHeaders })
+  const relation = await getConversationRelation(user.id, peerIds[0])
+  if (body.pinned && (relation.isBlocked || (!relation.isFollowing && !relation.isFollowedBy))) return NextResponse.json({ message: '关系限制，无法置顶该会话' }, { status: 403, headers: privateHeaders })
 
   const pinnedAt = body.pinned ? new Date() : null
   const participant = await prisma.conversationParticipant.update({
