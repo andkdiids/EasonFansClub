@@ -1,4 +1,4 @@
-export const DIRECT_MESSAGE_RECALL_WINDOW_MS = 60_000
+export const DIRECT_MESSAGE_RECALL_WINDOW_MS = 120_000
 export const RECALLED_DIRECT_MESSAGE_TEXT = '消息已撤回'
 
 export type DirectMessageRecallCandidate = Readonly<{

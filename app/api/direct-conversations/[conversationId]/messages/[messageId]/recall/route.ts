@@ -1,10 +1,9 @@
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
-import { getCurrentUser } from '@/lib/auth'
 import { getDirectMessageRecallCutoff, canRecallDirectMessage } from '@/lib/direct-message-recall'
 import { prisma } from '@/lib/prisma'
 import { emitRealtimeMany } from '@/lib/realtime'
-import { enforceApiRateLimit, unauthenticatedResponse } from '@/lib/security'
+import { enforceApiRateLimit, requireRequestUser } from '@/lib/security'
 
 const privateHeaders = { 'Cache-Control': 'private, no-store, max-age=0' }
 
@@ -12,8 +11,9 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ conversationId: string; messageId: string }> },
 ) {
-  const user = await getCurrentUser()
-  if (!user) return unauthenticatedResponse('请先登录', privateHeaders)
+  const guard = await requireRequestUser(request)
+  if (!guard.user) return guard.response
+  const user = guard.user
   const rateLimited = await enforceApiRateLimit(request, user.id, {
     endpoint: '/api/direct-conversations/messages/recall',
     ip: { limit: 60, windowSeconds: 60 },
@@ -46,7 +46,7 @@ export async function POST(
   if (!decision.ok) {
     if (decision.code === 'NOT_SENDER') return recallFailure(403, decision.code, '只能撤回自己发送的消息')
     if (decision.code === 'NOT_RECALLABLE') return recallFailure(403, decision.code, '该消息不可撤回')
-    return recallFailure(410, decision.code, '消息发送已超过1分钟，无法撤回')
+    return recallFailure(410, decision.code, '消息发送已超过2分钟，无法撤回')
   }
   if (decision.code === 'ALREADY_RECALLED') {
     return NextResponse.json({ success: true, recalled: true, duplicate: true }, { headers: privateHeaders })
@@ -66,7 +66,7 @@ export async function POST(
     if (!changed.count) {
       const current = await prisma.directMessage.findUnique({ where: { id: message.id }, select: { isDeleted: true } })
       if (current?.isDeleted) return NextResponse.json({ success: true, recalled: true, duplicate: true }, { headers: privateHeaders })
-      return recallFailure(410, 'RECALL_WINDOW_EXPIRED', '消息发送已超过1分钟，无法撤回')
+      return recallFailure(410, 'RECALL_WINDOW_EXPIRED', '消息发送已超过2分钟，无法撤回')
     }
   } catch (error) {
     console.error('[direct-message.recall]', {

@@ -23,10 +23,13 @@ type PushToken = { id: string; userId: string; expoPushToken: string; status: st
 const deliveries: Delivery[] = []
 const tokens: PushToken[] = []
 const logErrors: unknown[] = []
+const mutedPairs = new Set<string>()
+const participantFixture = { findUnique: async ({where}: {where:{conversationId_userId:{conversationId:string;userId:string}}}) => ({isDeleted:false,isMuted:mutedPairs.has(where.conversationId_userId.conversationId+':'+where.conversationId_userId.userId)}) }
 let nextId = 0
 
 function deliveryDb() {
   return {
+    conversationParticipant: participantFixture,
     mobilePushDelivery: {
       create: async ({ data }: { data: Omit<Delivery, 'id' | 'status' | 'attempts' | 'nextAttemptAt' | 'tokenCount' | 'lastError'> }) => {
         if (deliveries.some((row) => row.dedupeKey === data.dedupeKey)) {
@@ -51,6 +54,7 @@ function deliveryDb() {
 
 function sweepDb() {
   return {
+    conversationParticipant: participantFixture,
     mobilePushDelivery: {
       findMany: async ({ where }: { where: { status: string; nextAttemptAt: { lte: Date } } }) =>
         deliveries.filter((row) => row.status === where.status && row.nextAttemptAt <= where.nextAttemptAt.lte),
@@ -159,7 +163,7 @@ test('worker marks successful sends, disables stale tokens, and retries total fa
   tokens.length = 0
   const now = new Date('2026-11-26T01:00:00.000Z')
   deliveries.push(
-    { id: 'd-ok', dedupeKey: 'dm:ok', userId: 'user-a', title: 't', body: 'b', payload: { type: 'MESSAGE' }, status: 'PENDING', attempts: 0, nextAttemptAt: new Date('2026-11-26T00:00:00.000Z'), tokenCount: 0, lastError: null },
+    { id: 'd-ok', dedupeKey: 'dm:ok', userId: 'user-a', title: 't', body: 'b', payload: { type: 'MESSAGE', link: '/messages/conv-1' }, status: 'PENDING', attempts: 0, nextAttemptAt: new Date('2026-11-26T00:00:00.000Z'), tokenCount: 0, lastError: null },
     { id: 'd-fail', dedupeKey: 'dm:fail', userId: 'user-b', title: 't', body: 'b', payload: {}, status: 'PENDING', attempts: 0, nextAttemptAt: new Date('2026-11-26T00:00:00.000Z'), tokenCount: 0, lastError: null },
     { id: 'd-notoken', dedupeKey: 'dm:none', userId: 'user-c', title: 't', body: 'b', payload: {}, status: 'PENDING', attempts: 0, nextAttemptAt: new Date('2026-11-26T00:00:00.000Z'), tokenCount: 0, lastError: null },
   )
@@ -215,4 +219,25 @@ test('token routes bind to Bearer user only, and push credentials stay server-si
   assert.match(source('server.ts'), /startMobilePushWorker/)
   assert.match(source('lib/notification-write.ts'), /queueMobilePushForNotificationData/)
   assert.match(source('app/api/direct-conversations/[conversationId]/messages/route.ts'), /queueDirectMessagePush/)
+})
+
+
+test('muted account suppresses its DM queue and pending delivery, not the peer', async () => {
+  deliveries.length=0;tokens.length=0;mutedPairs.clear()
+  const {queueDirectMessagePush}=await import('../lib/mobile-push')
+  const {runMobilePushSweepOnce}=await import('../lib/mobile-push-sender')
+  const db=deliveryDb() as never
+  await queueDirectMessagePush(db,{userId:'user-a',messageId:'pre-mute',conversationId:'conv-1'})
+  mutedPairs.add('conv-1:user-a')
+  await queueDirectMessagePush(db,{userId:'user-a',messageId:'after-mute',conversationId:'conv-1'})
+  await queueDirectMessagePush(db,{userId:'user-b',messageId:'peer',conversationId:'conv-1'})
+  assert.deepEqual(deliveries.map(row=>row.dedupeKey),['dm:pre-mute','dm:peer'])
+  tokens.push({id:'tok-peer',userId:'user-b',expoPushToken:'ExponentPushToken[peer]',status:'ACTIVE',failureCount:0,lastFailureReason:null})
+  const previous=process.env.EXPO_ACCESS_TOKEN;process.env.EXPO_ACCESS_TOKEN='fixture-only'
+  try {
+    const result=await runMobilePushSweepOnce(new Date('2027-01-01T00:00:00Z'),async(endpoint)=>endpoint.includes('getReceipts')?{data:{}}:{data:[{status:'ok',id:'receipt'}]})
+    assert.equal(result.skipped,1);assert.equal(result.sent,1)
+    assert.equal(deliveries[0].lastError,'DM_MUTED_OR_UNAVAILABLE')
+    assert.equal(deliveries[1].status,'SENT')
+  }finally{process.env.EXPO_ACCESS_TOKEN=previous;mutedPairs.clear()}
 })

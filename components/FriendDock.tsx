@@ -2021,7 +2021,7 @@ function FriendDockForViewer({
         ? '只能撤回自己发送的消息'
         : decision.code === 'NOT_RECALLABLE'
           ? '该消息不可撤回'
-          : '消息发送已超过1分钟，无法撤回')
+          : '消息发送已超过2分钟，无法撤回')
       return
     }
     const chatSession = chatSessionRef.current

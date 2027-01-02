@@ -81,7 +81,7 @@ export async function GET(request: Request) {
       { ConversationParticipant: { some: { userId: { not: user.id }, isDeleted: false } } },
     ] },
       include: {
-        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, clearedSequence: true, pinnedAt: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
+        ConversationParticipant: { select: { userId: true, lastReadAt: true, clearedAt: true, clearedSequence: true, pinnedAt: true, isMuted: true, isDeleted: true, User: { select: { id: true, uid: true, nickname: true, usernameModerationStatus: true, nicknameModerationStatus: true, nicknameViolationDisplay: true, bio: true, bioModerationStatus: true, experience: true, isOnline: true, lastActiveAt: true, createdAt: true, avatarUrl: true, Profile: { select: { displayName: true, displayNameModerationStatus: true, avatarUrl: true, bio: true, bioModerationStatus: true } } } } } },
         DirectMessage: { orderBy: directMessageSequenceOrder, take: 1, select: { id: true, content: true, moderationStatus: true, createdAt: true, sequence: true, senderId: true, type: true, imageUrl: true, stickerId: true, metadata: true, isDeleted: true } },
       },
   }) : []
@@ -151,6 +151,7 @@ export async function GET(request: Request) {
       id: row.id,
       lastMessageAt: latestMessage?.createdAt || null,
       pinnedAt: row.ConversationParticipant.find((participant) => participant.userId === user.id)?.pinnedAt || null,
+      isMuted: row.ConversationParticipant.find((participant) => participant.userId === user.id)?.isMuted === true,
       otherUser,
       latestMessage,
       unreadCount: unreadByConversation.get(row.id) || 0,
