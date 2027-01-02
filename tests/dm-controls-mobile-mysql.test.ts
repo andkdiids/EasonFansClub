@@ -26,7 +26,16 @@ test('native Bearer DM controls: own mute/pin, private search scope, recall with
   const conversations: string[] = []
   const origin = HTTP_ORIGIN!
   const request = (path: string, token: string, body?: unknown) => fetch(origin + path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer '+token, origin, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-  const privateOK = async (response: Response) => { assert.equal(response.status, 200); assert.match(response.headers.get('cache-control') || '', /private.*no-store/); return await response.json() }
+  // Next dev replaces route Cache-Control with its own stricter no-store/no-cache
+  // header. Assert the effective HTTP no-store guarantee and forbid public/shared
+  // caching; production handlers separately declare private, no-store.
+  const privateOK = async (response: Response) => {
+    assert.equal(response.status, 200)
+    const cache = response.headers.get('cache-control') || ''
+    assert.match(cache, /(?:^|,\s*)no-store(?:,|$)/i)
+    assert.doesNotMatch(cache, /(?:^|,\s*)(?:public|s-maxage\s*=)/i)
+    return await response.json()
+  }
   try {
     await Promise.all(ids.map(id => prisma.user.create({ data: { id, username: id, usernameNormalized: id, nickname: id, passwordHash: 'fixture-not-a-real-login', status: 'ACTIVE', Profile: { create: { displayName: id } } } })))
     await prisma.friendFollow.create({ data: { followerId: a, followedId: b } })
