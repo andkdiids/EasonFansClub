@@ -3,6 +3,7 @@ import { canPlayFullMusic } from '@/lib/music-playback'
 import { prisma } from '@/lib/prisma'
 import { streamProtectedGuessSongAudio } from '@/lib/protected-audio'
 import { resolveRequestAuth } from '@/lib/security'
+import { MUSIC_LEASE_HEADER, resolveNativeMusicLeaseAudio } from '@/lib/music-native-lease-route'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -10,6 +11,7 @@ export const dynamic = 'force-dynamic'
 type RouteContext = { params: Promise<{ songId: string }> }
 
 async function handle(request: Request, context: RouteContext) {
+  if(request.headers.has(MUSIC_LEASE_HEADER)) return resolveNativeMusicLeaseAudio(request,(await context.params).songId)
   const auth = await resolveRequestAuth(request)
   if (auth.response) return auth.response
   const user = auth.user

@@ -426,6 +426,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/notifications/native-scope/read-all'
       || /^\/api\/notifications\/[^/]+\/read$/.test(pathname)
       || /^\/api\/music\/(?:songs|albums)\/[^/]+\/like$/.test(pathname)
+      || pathname === '/api/music/native-queue'
       || pathname === '/api/music/listening'
       || pathname === '/api/ratings/reviews'
       || /^\/api\/ratings\/reviews\/[^/]+\/like$/.test(pathname)
