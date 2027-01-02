@@ -1,0 +1,44 @@
+name: EasMusic native queue protected stream authenticated HTTP MySQL QA
+on:
+  pull_request:
+    paths:
+      - 'middleware.ts'
+      - 'app/api/music/native-queue/**'
+      - 'app/api/music/songs/**'
+      - 'lib/music-native-*.ts'
+      - 'tests/easmusic-native-queue-http.mysql.integration.ts'
+      - '.github/workflows/easmusic-native-queue-http-mysql.yml'
+permissions:
+  contents: read
+jobs:
+  easmusic-native-queue-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.46
+        env:
+          MYSQL_ROOT_PASSWORD: isolated-native-music-queue-ci-only
+          MYSQL_DATABASE: ecfc_native_music_queue_qa
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33457:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=15
+    env:
+      DATABASE_URL: mysql://root:isolated-native-music-queue-ci-only@127.0.0.1:33457/ecfc_native_music_queue_qa
+      EASMUSIC_NATIVE_QUEUE_HTTP_QA: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.7.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma db push --skip-generate
+      - run: pnpm exec prisma generate
+      - run: pnpm exec tsx --test tests/easmusic-native-queue-http.mysql.integration.ts
