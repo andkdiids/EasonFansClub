@@ -289,7 +289,7 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/admin/review'
       || pathname === '/api/growth'
       || pathname === '/api/direct-conversations'
-      || /^\/api\/direct-conversations\/[^/]+\/messages$/.test(pathname)
+      || /^\/api\/direct-conversations\/[^/]+\/(?:messages|search)$/.test(pathname)
       || pathname === '/api/posts'
       || pathname === '/api/users/me/e-center-preferences'
       || pathname === '/api/checkin'
@@ -404,7 +404,8 @@ function isMobileBearerBusinessRequest(request: NextRequest, pathname: string) {
       || pathname === '/api/growth/refresh'
       || pathname === '/api/growth/actions/share'
       || pathname === '/api/direct-conversations'
-      || /^\/api\/direct-conversations\/[^/]+\/(?:messages|read)$/.test(pathname)
+      || /^\/api\/direct-conversations\/[^/]+\/(?:messages|read|pin|mute)$/.test(pathname)
+      || /^\/api\/direct-conversations\/[^/]+\/messages\/[^/]+\/recall$/.test(pathname)
       || pathname === '/api/checkin'
       || pathname === '/api/entertainment/daily-draw'
       || pathname === '/api/entertainment/guess-song/sessions'

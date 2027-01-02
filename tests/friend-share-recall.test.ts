@@ -9,12 +9,14 @@ import {
 
 const read = (path: string) => readFileSync(path, 'utf8')
 
-test('撤回只允许发送者在 60 秒窗口内操作，并保留软状态幂等', () => {
+test('撤回只允许发送者在 120 秒窗口内操作，并保留软状态幂等', () => {
   const now = new Date('2026-09-12T00:01:00.000Z')
   const message = { senderId: 'user-a', createdAt: new Date(now.getTime() - 30_000), isDeleted: false, type: 'TEXT', clientMessageId: 'client-1' }
-  assert.equal(DIRECT_MESSAGE_RECALL_WINDOW_MS, 60_000)
+  assert.equal(DIRECT_MESSAGE_RECALL_WINDOW_MS, 120_000)
   assert.equal(isWithinDirectMessageRecallWindow(message.createdAt, now), true)
-  assert.equal(isWithinDirectMessageRecallWindow(new Date(now.getTime() - 61_000), now), false)
+  assert.equal(isWithinDirectMessageRecallWindow(new Date(now.getTime()-120_000), now), true)
+  assert.equal(isWithinDirectMessageRecallWindow(new Date(now.getTime()-120_001), now), false)
+  assert.equal(isWithinDirectMessageRecallWindow(new Date(now.getTime() - 121_000), now), false)
   assert.equal(canRecallDirectMessage(message, 'user-a', now).code, 'RECALLABLE')
   assert.equal(canRecallDirectMessage(message, 'user-b', now).code, 'NOT_SENDER')
   assert.equal(canRecallDirectMessage({ ...message, isDeleted: true }, 'user-a', now).code, 'ALREADY_RECALLED')

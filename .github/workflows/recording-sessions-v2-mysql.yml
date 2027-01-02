@@ -68,6 +68,10 @@ on:
       - 'lib/follow-perf-qa.ts'
       - 'tests/follow-latency-mysql.test.ts'
       - 'tests/friend-relation-v3-mysql.test.ts'
+      - 'tests/dm-controls-mobile-mysql.test.ts'
+      - 'app/api/direct-conversations/**'
+      - 'lib/direct-message-recall.ts'
+      - 'lib/mobile-push.ts'
       - 'scripts/database-migration/friend-relation-v3-backfill.ts'
       - 'scripts/database-migration/friend-relation-v3-audit.ts'
       - 'scripts/database-migration/friend-relation-v3-backup.ts'
@@ -385,6 +389,22 @@ jobs:
           mysql --protocol=TCP -h 127.0.0.1 -uroot -precording-sessions-qa-only ecfc_relation_v3_qa \
             -e 'SHOW CREATE TABLE `OpeningMessageQuota`' | grep -q 'OpeningMessageQuota_senderId_recipientId_key'
           pnpm exec tsx --test --test-concurrency=1 tests/friend-relation-v3-mysql.test.ts tests/friend-relation-v3-reconciliation-mysql.test.ts
+          (
+            export JWT_SECRET="$(openssl rand -hex 32)"
+            export AUTH_SECRET="$JWT_SECRET"
+            export MOBILE_ACCESS_TOKEN_SECRET="$(openssl rand -hex 32)"
+            export MOBILE_REFRESH_TOKEN_SECRET="$(openssl rand -hex 32)"
+            export DM_CONTROLS_HTTP_ORIGIN=http://127.0.0.1:3139
+            pnpm exec next dev --hostname 127.0.0.1 --port 3139 > "$RUNNER_TEMP/dm-controls-http.log" 2>&1 &
+            server_pid=$!
+            trap 'kill "$server_pid" 2>/dev/null || true; tail -60 "$RUNNER_TEMP/dm-controls-http.log"' EXIT
+            for attempt in $(seq 1 60); do
+              if curl --silent --output /dev/null "$DM_CONTROLS_HTTP_ORIGIN/api/direct-conversations"; then break; fi
+              kill -0 "$server_pid"
+              sleep 1
+            done
+            pnpm exec tsx --test tests/dm-controls-mobile-mysql.test.ts
+          )
 
       - name: Compare hot-recipient and dispersed follow timing on isolated MySQL 8
         timeout-minutes: 3

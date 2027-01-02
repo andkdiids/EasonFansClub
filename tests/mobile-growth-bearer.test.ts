@@ -47,8 +47,8 @@ test('Middleware allowlist covers only Mobile Growth and supported conversation 
   assert.match(middleware, /pathname === '\/api\/growth\/claim'/)
   assert.match(middleware, /pathname === '\/api\/growth\/refresh'/)
   assert.match(middleware, /pathname === '\/api\/direct-conversations'/)
-  assert.ok(middleware.includes('messages$/.test(pathname)'))
-  assert.ok(middleware.includes('(?:messages|read)$/.test(pathname)'))
+  assert.ok(middleware.includes('(?:messages|search)$/.test(pathname)'))
+  assert.ok(middleware.includes('(?:messages|read|pin|mute)$/.test(pathname)'))
   assert.equal(middleware.includes("pathname === '/api/direct-conversations/clear'"), false)
 })
 

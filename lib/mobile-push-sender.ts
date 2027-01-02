@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { directPushAllowed } from '@/lib/mobile-push'
 import { isDbMaintenanceAllowed, isDeploymentDbMaintenanceHeld } from '@/lib/deployment-db-maintenance-hold'
 
 /**
@@ -105,6 +106,15 @@ export async function runMobilePushSweepOnce(now = new Date(), pushClient: ExpoP
 
   for (const delivery of due) {
     try {
+      const payload=delivery.payload as {type?:unknown;link?:unknown}|null
+      if (delivery.dedupeKey.startsWith('dm:') && payload?.type === 'MESSAGE') {
+        const conversationId=typeof payload.link==='string'?/^\/messages\/([A-Za-z0-9_-]{1,191})$/.exec(payload.link)?.[1]:null
+        if (!conversationId || !await directPushAllowed(prisma,delivery.userId,conversationId)) {
+          await prisma.mobilePushDelivery.update({where:{id:delivery.id},data:{status:'SKIPPED',tokenCount:0,lastError:'DM_MUTED_OR_UNAVAILABLE'}})
+          result.skipped+=1
+          continue
+        }
+      }
       const tokens = await prisma.mobilePushToken.findMany({
         where: { userId: delivery.userId, status: 'ACTIVE' },
         select: { id: true, expoPushToken: true },

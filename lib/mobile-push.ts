@@ -97,12 +97,18 @@ export async function queueMobilePushForNotificationData(
   }
 }
 
+export async function directPushAllowed(db: MobilePushDeliveryDb, userId: string, conversationId: string) {
+  const participant = await db.conversationParticipant.findUnique({ where: { conversationId_userId: { conversationId,userId } },select:{isMuted:true,isDeleted:true} })
+  return Boolean(participant && !participant.isMuted && !participant.isDeleted)
+}
+
 /** Text or sticker direct message push. The body never contains the message. */
 export async function queueDirectMessagePush(
   db: MobilePushDeliveryDb,
   input: { userId: string; messageId: string; conversationId: string },
 ): Promise<void> {
   try {
+    if (!await directPushAllowed(db, input.userId, input.conversationId)) return
     await db.mobilePushDelivery.create({
       data: {
         dedupeKey: `dm:${input.messageId}`,
